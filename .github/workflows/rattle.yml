@@ -2,6 +2,9 @@ name: rattle
 on:
   push:
     branches: [rattle-probe]
+concurrency:
+  group: rattle
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -11,10 +14,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: mikamika06/rattleup@42b966a2ca8f69924090d3b66606c5a963564931
-      - run: rustc --edition 2024 -O -o /tmp/paste rattle/probe/paste.rs && /tmp/paste && /tmp/paste
-      - run: rattle-run --release rattle/probe/paste.rs && rattle-run --release rattle/probe/paste.rs
-      - if: always()
-        run: time rattle-run --proved --release rattle/probe/paste.rs
+      - name: bench
+        run: |
+          B=rattle/probe/bench.rs
+          grep -m1 "model name" /proc/cpuinfo; rustc --version
+          rustc --edition 2024 -O -o /tmp/r3 $B
+          rustc --edition 2024 -O -C target-cpu=x86-64-v3 -C codegen-units=1 -C lto=fat -C panic=abort -o /tmp/r3v3 $B
+          rattle-run --release --build-only -o /tmp/rt $B
+          rattle-run --proved --release --build-only -o /tmp/rtp $B
+          for i in 1 2 3 4 5; do for x in r3 r3v3 rt rtp; do echo "$x $(/tmp/$x)"; done; done
   mac:
     runs-on: macos-latest
     timeout-minutes: 15
@@ -22,6 +30,6 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustc --edition 2024 -O -o /tmp/paste rattle/probe/paste.rs && /tmp/paste && /tmp/paste
       - run: brew install punnerud/rattle/rattle-macos
-      - run: cd rattle/probe && time rattle-mac paste.crates -o /tmp/paste-rattle && /tmp/paste-rattle && /tmp/paste-rattle
+      - run: for i in 1 2 3; do rustc --edition 2024 -O -o /tmp/b rattle/probe/bench.rs; /tmp/b; done; cd rattle/probe && time rattle-mac bench.crates -o /tmp/bench-rattle && /tmp/bench-rattle && time rattle-mac paste.crates -o /tmp/paste-rattle && /tmp/paste-rattle && /tmp/paste-rattle
       - if: always()
         run: cd rattle/probe && time rattle-mac pty.crates -o /tmp/pty-rattle && for i in 1 2 3; do /tmp/pty-rattle; done
