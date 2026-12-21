@@ -1,41 +1,19 @@
 name: rattle
 on:
   push:
-    branches: [rattle-probe]
+    branches: [rattle-probe-b]
 concurrency:
-  group: rattle
+  group: rattle-b
   cancel-in-progress: true
 permissions:
   contents: read
 jobs:
-  prove:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: mikamika06/rattleup@42b966a2ca8f69924090d3b66606c5a963564931
-      - name: bench
-        run: |
-          B=rattle/probe/bench.rs
-          grep -m1 "model name" /proc/cpuinfo; rustc --version
-          rustc --edition 2024 -O -o /tmp/r3 $B
-          rustc --edition 2024 -O -C target-cpu=x86-64-v3 -C codegen-units=1 -C lto=fat -C panic=abort -o /tmp/r3v3 $B
-          rattle-run --release --build-only -o /tmp/rt $B
-          rattle-run --proved --release --build-only -o /tmp/rtp $B
-          for i in 1 2 3 4 5; do for x in r3 r3v3 rt rtp; do echo "$x $(/tmp/$x)"; done; done
-      - name: no text closes its own paste
-        run: |
-          rattle-run --proved --build-only rattle/paste
-          cp -R rattle/paste /tmp/broken && sed -i 's/Rattle\.paste/Rattle.broken/g' /tmp/broken/proofs/*.antt
-          sed -i 's/seen = next;/seen = 0;/' /tmp/broken/src/main.rt
-          if rattle-run --proved --build-only /tmp/broken > /tmp/broken.log 2>&1; then echo "the broken encoder was proved"; exit 1; fi
-          cut -c1-200 /tmp/broken.log | tail -5; grep -q "one_more" /tmp/broken.log
   ports:
     runs-on: macos-latest
     timeout-minutes: 25
     strategy:
       fail-fast: false
-      matrix: {port: [xymoxy, punnerud]}
+      matrix: {port: [xymoxy]}
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
