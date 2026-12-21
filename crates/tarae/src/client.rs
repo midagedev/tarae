@@ -68,12 +68,16 @@ impl Client {
     }
 
     /// Asks the daemon. One that dies before it answers is replaced and asked again, but only where asking twice
-    /// is the same as asking once: a prompt may already have been typed.
+    /// is the same as asking once: a prompt may already have been typed. The others are preceded by a question that
+    /// can be repeated, so what they reach is a daemon that answers and not the socket of one just killed.
     pub fn call(&mut self, method: &str, params: Value) -> io::Result<Result<Value, Refused>> {
         let again = matches!(
             method,
             "list" | "get" | "read" | "wait" | "report" | "events" | "attach"
         );
+        if !again && !method.starts_with("daemon.") {
+            let _ = self.call("get", json!({}))?;
+        }
         let mut tries = if again { 5 } else { 0 };
         loop {
             match self.ask(method, &params) {

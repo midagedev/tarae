@@ -11,8 +11,8 @@ TARAE_BIN=<scratch>/bin/tarae TMPDIR=<scratch>/tmp <scratch>/bin/bench --runtime
     --scenario spawn,send,paste-no-submit,premature-send,read,turn-done --out <scratch>/out --work <scratch>/w
 ```
 
-The two tarae runs differ in one place: `send` returned in 23 ms before the last change to how a submit is
-recognised and in 30 ms after it. An earlier three-way run the same day, in this file's history, was slower for
+`send` got slower that day on purpose: 23 ms, then 30, then 52. Each step closed a case in which an input box
+caught halfway through a redraw passed for an emptied one; the prompt now has to stay gone for 25 ms. An earlier three-way run the same day, in this file's history, was slower for
 every tool.
 
 `comparison.md` is yesterday's baseline (`../2026-12-21-m4pro`) with tarae's rows merged in. The other
@@ -38,7 +38,7 @@ second invocation above replaced those rows.
 
 ## Reading tarae's rows
 
-- **send** returns once the submit was observed. Of its ~30 ms, ~15 ms is the wait for the agent's redraw of
+- **send** returns once the submit was observed. Of its ~52 ms, ~14 ms is the wait for the agent's redraw of
   the paste to go quiet before Enter; hc sleeps a fixed ~202 ms at the same point.
 - **premature-send**: the prompt arrived about 1 ms after the agent turned bracketed paste on, in both the
   normal and the slow start, and all 40 turns ran. The slow-start send takes ~1.16 s because it waited for

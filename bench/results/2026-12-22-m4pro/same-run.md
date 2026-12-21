@@ -1,6 +1,6 @@
 # tarae-bench baseline
 
-- command: bench --runtime tarae,hc,tmux --scenario spawn,send,paste-no-submit,premature-send,read,turn-done --out <out> --work <scratch> ;; bench --runtime tarae --scenario spawn,send,paste-no-submit,premature-send,read,turn-done --out <out> --work <scratch>
+- command: bench --runtime tarae,hc,tmux --scenario spawn,send,paste-no-submit,premature-send,read,turn-done --out <out> --work <scratch> ;; bench --runtime tarae --scenario spawn,send,paste-no-submit,premature-send,read,turn-done --out <out> --work <scratch> ;; bench --runtime tarae --scenario send,memory,survive --out <out> --work <scratch>
 - date: 2026-12-22
 - machine: Apple M4 Pro, 14 cores, macOS 27.2.1
 - tools: hc 0.1.17; tmux 3.6a; zellij 0.43.1; shpool 0.11.8; abduco-0.6 © 2013-2016 Marc André Tanner; dtach - version 0.9, compiled on May  9 2016 at 01:34:34.; agent: tongs 0.1.7 (a531e7b3e aarch64-apple-darwin)
@@ -36,7 +36,7 @@ From invoking the tool's spawn command to: its CLI returning; the probe starting
 |---|---|---|---|---|---|
 | hc | 16.4 / 18.0 / 21.1 / 21.5 | 17.6 / 19.5 / 21.8 / 36.3 | 83.9 / 91.5 / 95.0 / 119 | 84.1 / 91.7 / 95.2 / 119 | yes 20/20 |
 | tmux | 5.71 / 6.34 / 7.10 / 10.1 | 7.90 / 8.61 / 9.71 / 12.4 | 61.7 / 65.9 / 71.3 / 85.6 | 61.9 / 66.1 / 71.4 / 85.7 | yes 20/20 |
-| tarae | 5.95 / 7.16 / 8.94 / 9.21 | 7.93 / 9.45 / 11.2 / 11.3 | 65.7 / 71.1 / 80.2 / 99.5 | 65.8 / 71.2 / 80.3 / 99.7 | yes 20/20 |
+| tarae | 6.17 / 7.36 / 7.94 / 8.01 | 8.08 / 9.26 / 10.2 / 11.2 | 63.2 / 67.6 / 72.8 / 91.3 | 63.4 / 67.8 / 73.0 / 91.5 | yes 20/20 |
 
 ## send
 
@@ -46,7 +46,7 @@ Agent idle and ready. A 3-line prompt (line 2 starts with `/` and ends in two sp
 |---|---|---|---|---|---|---|---|---|
 | hc | 5.06 / 5.90 / 632 / 634 | 206 / 208 / 834 / 836 | 207 / 208 / 834 / 837 | 201 / 202 / 203 / 212 | yes 20/20 | unsupported | unsupported | unsupported |
 | tmux | 4.19 / 4.38 / 5.15 / 5.36 | 4.19 / 4.38 / 5.15 / 5.36 | 4.50 / 4.69 / 5.50 / 5.72 | unsupported | yes 20/20 | 7.94 / 9.43 / 12.1 / 12.4 | 8.21 / 9.73 / 11.4 / 12.7 | yes 20/20 |
-| tarae | 3.13 / 3.48 / 4.20 / 5.19 | 16.3 / 18.0 / 20.4 / 20.5 | 28.0 / 29.8 / 36.4 / 37.0 | 13.1 / 14.5 / 16.2 / 16.7 | yes 20/20 | 17.6 / 20.1 / 22.1 / 22.7 | 17.8 / 20.4 / 22.4 / 22.9 | yes 20/20 |
+| tarae | 2.88 / 3.39 / 4.05 / 4.65 | 15.8 / 17.4 / 19.2 / 19.6 | 46.5 / 52.2 / 56.6 / 58.2 | 12.9 / 14.0 / 15.2 / 15.5 | yes 20/20 | 17.8 / 19.8 / 21.7 / 21.7 | 18.0 / 20.1 / 21.9 / 22.0 | yes 20/20 |
 
 - hc, unsupported (paste+submit: \r in; paste+submit: CLIs return; paste+submit: text intact, one turn): `hc send` always presses Enter after the paste, and `hc keys` takes key names, not text
 - tmux, unsupported (send: paste end to \r): the send was not a bracketed paste, so there is no paste end to measure from
@@ -59,7 +59,7 @@ Paste two lines without submitting; within 1 s no submitting `\r` may arrive and
 |---|---|---|---|---|
 | hc | unsupported | unsupported | unsupported | unsupported |
 | tmux | 4.33 / 4.89 / 5.34 / 5.37 | 4.59 / 5.20 / 5.70 / 5.73 | yes 20/20 | yes 20/20 |
-| tarae | 3.08 / 3.86 / 6.10 / 8.57 | 15.6 / 19.0 / 22.0 / 24.7 | yes 20/20 | yes 20/20 |
+| tarae | 3.25 / 3.44 / 3.96 / 3.99 | 15.7 / 17.3 / 18.8 / 18.9 | yes 20/20 | yes 20/20 |
 
 - hc, unsupported (first byte in; CLI returns; not submitted within 1s; text on screen): `hc send` always presses Enter after the paste, and `hc keys` takes key names, not text
 
@@ -71,7 +71,7 @@ Spawn and send at once, as a naive caller does. `slow` variants start the agent 
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | hc | 20 | 0 | 0 | 0 | 0 | 1094 / 1102 / 1149 / 1151 | 820 / 823 / 869 / 872 | 0 | 20 | 0 | 0 | 20 | 992 / 995 / 1044 / 1044 | -316 / -308 / -257 / -255 |
 | tmux | 0 | 20 | 0 | 0 | 20 | 3.91 / 4.47 / 5.08 / 6.52 | -65.8 / -61.0 / -56.0 / -55.8 | 0 | 20 | 0 | 0 | 20 | 4.04 / 4.40 / 4.95 / 5.08 | -1192 / -1072 / -1066 / -1063 |
-| tarae | 20 | 0 | 0 | 0 | 0 | 93.2 / 99.0 / 109 / 110 | 1.21 / 1.47 / 1.75 / 1.86 | 20 | 0 | 0 | 0 | 0 | 1109 / 1115 / 1126 / 1135 | 1.26 / 1.50 / 2.09 / 3.64 |
+| tarae | 20 | 0 | 0 | 0 | 0 | 96.6 / 103 / 106 / 108 | 1.09 / 1.53 / 1.86 / 2.07 | 20 | 0 | 0 | 0 | 0 | 1103 / 1115 / 1125 / 1128 | 1.20 / 1.50 / 1.77 / 1.83 |
 
 ## turn-done
 
@@ -81,7 +81,7 @@ Each turn runs `sleep 0.5` in the agent's shell tool. Ground truth for the end o
 |---|---|---|---|---|---|---|---|---|---|---|
 | hc | 1 | 0 | all 1 failed | all 5 failed | all 5 failed | 2 | 1 | all 1 failed | all 5 failed | all 5 failed |
 | tmux | 1 | 0 | unsupported | unsupported | unsupported | 2 | 1 | unsupported | unsupported | unsupported |
-| tarae | 1 | 0 | 3.18 | 1601 / 1603 / 1611 / 1611 | 1594 / 1605 / 1609 / 1609 | 2 | 1 | 3.88 | 1596 / 1603 / 1613 / 1613 | 1604 / 1607 / 1613 / 1613 |
+| tarae | 1 | 0 | 3.66 | 1587 / 1598 / 1610 / 1610 | 1592 / 1602 / 1614 / 1614 | 2 | 1 | 3.51 | 1588 / 1603 / 1612 / 1612 | 1603 / 1606 / 1624 / 1624 |
 
 - hc, wait on an idle agent returns: 1x did not return within 3s although the agent was idle: {"children":[],"ended":false,"exit_code":null,"reason":"timeout","signal":null,"status":null,"terminal":"t1","turn":0}
 - hc, wait returns after turn end: 5x did not return within 10 s although the turn had ended
@@ -100,7 +100,25 @@ Time to read the screen, and the screen with history, of a shell that printed 10
 |---|---|---|---|---|
 | hc | 6.06 / 7.05 / 8.16 / 9.86 | 6.37 / 6.96 / 7.51 / 8.07 | 2658 | 5.08 / 5.32 / 5.80 / 5.83 |
 | tmux | 3.07 / 3.59 / 3.98 / 4.07 | 21.3 / 22.0 / 24.4 / 24.6 | 100000 | 3.49 / 3.86 / 4.11 / 4.32 |
-| tarae | 1.88 / 2.16 / 2.32 / 2.36 | 9.61 / 9.94 / 10.3 / 10.6 | 10039 | 2.15 / 2.33 / 2.68 / 2.68 |
+| tarae | 1.92 / 2.15 / 2.41 / 2.53 | 9.32 / 9.58 / 9.79 / 9.97 | 10039 | 1.88 / 2.22 / 2.53 / 2.63 |
+
+## memory
+
+Resident size (`ps -o rss`) of the runtime's own processes with 0, 10 and 30 idle `sleep 3600` sessions; a fresh runtime for each repetition.
+
+| runtime | 0 sessions (MB) | 10 sessions (MB) | 30 sessions (MB) | per session (0 to 30) (KB) |
+|---|---|---|---|---|
+| tarae | 2.22 / 2.22 / 2.22 / 2.22 | 23.8 / 23.8 / 23.8 / 23.8 | 64.3 / 64.7 / 64.7 / 64.7 | 2119 / 2133 / 2133 / 2133 |
+
+## survive
+
+(a) kill -9 an attached client; (b) restart the server the tool's own way; (c) kill -9 the server and start it again. After each: is the program still running, and does input still reach it.
+
+| runtime | client kill -9: program alive | client kill -9: input arrives | server restart: program alive | server restart: input arrives | server kill -9 + start: program alive | server kill -9 + start: input arrives |
+|---|---|---|---|---|---|---|
+| tarae | unsupported | unsupported | yes 3/3 | yes 3/3 | yes 3/3 | yes 3/3 |
+
+- tarae, unsupported (client kill -9: program alive; client kill -9: input arrives): no attach client yet: a caller holds no connection between calls, so there is no client to lose
 
 ## Findings
 
@@ -155,23 +173,23 @@ Every behaviour the run observed, with the line it was read from.
 - **tmux / turn-done**: helper child: processes below the agent, 250 ms into a turn and 1.5 s after it ended
   - evidence: mid-turn: ["sleep 0.500", "sleep 100000.14690"]; idle: ["sleep 100000.14690"]
 - **tarae / turn-done**: wait on an agent that has not been given anything said
-  - evidence: {"blocked_kind":null,"bracketed_paste":true,"busy_children":0,"draft":false,"quiet_ms":988,"reached":true,"ready":true,"source":"output","state":"quiet","waited_ms":0}
+  - evidence: {"blocked_kind":null,"bracketed_paste":true,"busy_children":0,"draft":false,"quiet_ms":989,"reached":true,"ready":true,"source":"output","state":"quiet","waited_ms":0}
 - **tarae / turn-done**: processes below the agent, 250 ms into a turn and 1.5 s after it ended
   - evidence: mid-turn: ["sleep 0.500"]; idle: []
 - **tarae / turn-done**: wait after a send returned, saying
-  - evidence: {"blocked_kind":null,"bracketed_paste":true,"busy_children":0,"draft":false,"quiet_ms":612,"reached":true,"ready":true,"source":"output","state":"quiet","waited_ms":2138}
+  - evidence: {"blocked_kind":null,"bracketed_paste":true,"busy_children":0,"draft":false,"quiet_ms":602,"reached":true,"ready":true,"source":"output","state":"quiet","waited_ms":2127}
 - **tarae / turn-done**: send+wait returned, saying
-  - evidence: {"echoed":true,"evidence":"output","paste_ms":14.363708,"pasted":true,"ready_ms":0,"submit_ms":7.728042,"submitted":"observed","total_ms":23.604375}
-{"blocked_kind":null,"bracketed_paste":true,"busy_children":0,"draft":false,"quiet_ms":607,"reached":true,"ready":true,"source":"output","state":"quiet","waited_ms":2139}
+  - evidence: {"echoed":true,"evidence":"children","paste_ms":14.413208,"pasted":true,"ready_ms":0,"submit_ms":20.072458,"submitted":"observed","total_ms":35.88925}
+{"blocked_kind":null,"bracketed_paste":true,"busy_children":0,"draft":false,"quiet_ms":612,"reached":true,"ready":true,"source":"output","state":"quiet","waited_ms":2133}
 - **tarae / turn-done**: helper child: wait on an agent that has not been given anything said
-  - evidence: {"blocked_kind":null,"bracketed_paste":true,"busy_children":0,"draft":false,"quiet_ms":988,"reached":true,"ready":true,"source":"output","state":"quiet","waited_ms":0}
+  - evidence: {"blocked_kind":null,"bracketed_paste":true,"busy_children":0,"draft":false,"quiet_ms":991,"reached":true,"ready":true,"source":"output","state":"quiet","waited_ms":0}
 - **tarae / turn-done**: helper child: processes below the agent, 250 ms into a turn and 1.5 s after it ended
-  - evidence: mid-turn: ["sleep 0.500", "sleep 100000.48116"]; idle: ["sleep 100000.48116"]
+  - evidence: mid-turn: ["sleep 0.500", "sleep 100000.91145"]; idle: ["sleep 100000.91145"]
 - **tarae / turn-done**: helper child: wait after a send returned, saying
-  - evidence: {"blocked_kind":null,"bracketed_paste":true,"busy_children":0,"draft":false,"quiet_ms":628,"reached":true,"ready":true,"source":"output","state":"quiet","waited_ms":2151}
+  - evidence: {"blocked_kind":null,"bracketed_paste":true,"busy_children":0,"draft":false,"quiet_ms":612,"reached":true,"ready":true,"source":"output","state":"quiet","waited_ms":2129}
 - **tarae / turn-done**: helper child: send+wait returned, saying
-  - evidence: {"echoed":true,"evidence":"children","paste_ms":15.239375,"pasted":true,"ready_ms":0,"submit_ms":9.62125,"submitted":"observed","total_ms":26.349333}
-{"blocked_kind":null,"bracketed_paste":true,"busy_children":0,"draft":false,"quiet_ms":624,"reached":true,"ready":true,"source":"output","state":"quiet","waited_ms":2154}
+  - evidence: {"echoed":true,"evidence":"children","paste_ms":12.296667,"pasted":true,"ready_ms":0,"submit_ms":8.120041,"submitted":"observed","total_ms":21.86625}
+{"blocked_kind":null,"bracketed_paste":true,"busy_children":0,"draft":false,"quiet_ms":620,"reached":true,"ready":true,"source":"output","state":"quiet","waited_ms":2152}
 - **hc / read**: screen read of the 100k-line shell returned
   - evidence: 120 lines, 721 bytes, last number shown: 100000
 - **hc / read**: history read of the 100k-line shell returned
@@ -190,3 +208,9 @@ Every behaviour the run observed, with the line it was read from.
   - evidence: 10039 lines (10039 of the 100000 numbered ones), 60235 bytes, first number: 89962
 - **tarae / read**: screen read of the agent returned
   - evidence: 40 lines, 930 bytes
+- **tarae / memory**: processes counted as the runtime
+  - evidence: 1 at 0 sessions, 11 at 10, 31 at 30; the daemon pid from `tarae daemon info`, and for every session `tarae ls` lists, the parent of its program (the keeper)
+- **tarae / survive**: after server restart
+  - evidence: exit 0: {"stopping":true}; next call started a daemon; daemon before Some(81559), after None; program pid 81564 is running and the probe logged no exit; send of "poke-b0" reached the program
+- **tarae / survive**: after server kill -9 + start
+  - evidence: SIGKILL to daemon 81790; next call started a daemon; daemon before Some(81790), after None; program pid 81795 is running and the probe logged no exit; send of "poke-b0" reached the program

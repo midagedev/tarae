@@ -69,6 +69,12 @@ modes (bracketed paste, alternate screen), the title, the status, the events. It
 rebuilt: after a crash, `kill -9` or an upgrade it scans the state directory, reconnects to the keepers, replays
 each ring, and is back with the same screens. Callers auto-start it.
 
+It answers nobody until that replay is done, five seconds at most, because a screen half replayed would pass for
+the program's. A caller whose daemon dies under it is connected to the next one and asks again if asking twice is
+the same as asking once (`get`, `read`, `wait`, `events`, ...). `run`, `send`, `paste`, `keys` and `type` are never
+asked twice; they first ask something harmless, so that they are not handed to a socket whose daemon was just
+killed. A program that calls back while `run` is still recording it waits for that.
+
 Why not one process per session doing everything (abduco plus a parser)? A parser bug would take the program with
 it. Why not one daemon owning the ptys (tmux, the usual shape)? Then the daemon cannot be replaced while sessions
 run. The split puts all the code that grows on the side that is allowed to die.
@@ -129,7 +135,8 @@ returns on `quiet` + no children instead of hanging, and says that is what it re
 - `send` — paste, then submit. No fixed sleep: after the paste tarae waits for the program's echo to settle
   (output following the paste, then a short quiet gap, bounded), presses Enter, and watches for evidence that the
   submit was taken: a stated status, a new child process, or output after which the prompt is no longer at the
-  cursor. The answer says which: `{"submitted":"observed","evidence":"osc7501"}`. Output with the prompt still at
+  cursor. The answer says which: `{"submitted":"observed","evidence":"osc7501"}`. The prompt
+  has to stay gone from the cursor for 25 ms, or a redraw caught halfway would count. Output with the prompt still at
   the cursor is `"unconfirmed"` (an Enter taken as a line break looks like that), no output is `"unobserved"`, and
   the command exits 3 for both. tarae never presses Enter a second time on its own: the first may only be slow.
 - At a question (`blocked`), Enter picks the highlighted answer. `send` and `paste` refuse there unless `--force`.

@@ -604,6 +604,7 @@ impl Session {
             (state.output_seq, pids, line_at_cursor(&state.term))
         };
         self.input(b"\r")?;
+        let mut gone_since = None;
         let evidence = self.until(started + watch, Duration::from_millis(5), |state| {
             let status = self.status_of(state);
             if status.is_stated() && status.state == "working" {
@@ -618,12 +619,20 @@ impl Session {
                 return Some("children");
             }
             // Output alone proves little: an Enter taken as a line break redraws the input box too, with the
-            // prompt still in it. It counts once the text has left the cursor, and not halfway through a redraw,
-            // when an erased line looks the same as an emptied box.
-            (state.output_seq != before
-                && (line_input || status.quiet_ms >= 5)
-                && (line_input || !still_at_cursor(&state.term, &held)))
-            .then_some("output")
+            // prompt still in it. It counts once the text has left the cursor and stayed away: halfway through a
+            // redraw an erased line looks the same as an emptied box, for longer the busier the machine is.
+            if state.output_seq == before {
+                return None;
+            }
+            if line_input {
+                return Some("output");
+            }
+            if still_at_cursor(&state.term, &held) {
+                gone_since = None;
+                return None;
+            }
+            let since = *gone_since.get_or_insert_with(Instant::now);
+            (since.elapsed() >= STAYS_GONE).then_some("output")
         });
         let redrew = self.lock().output_seq != before;
         Ok(SubmitOutcome {
@@ -708,6 +717,8 @@ fn line_at_cursor(term: &Terminal) -> String {
 }
 
 /// Whether what stood on the cursor's line before Enter is still there, or was pushed up a line by it.
+const STAYS_GONE: Duration = Duration::from_millis(25);
+
 fn still_at_cursor(term: &Terminal, held: &str) -> bool {
     // A bare prompt sign is on that line whether or not anything was sent.
     if held.chars().count() < 4 {

@@ -728,7 +728,7 @@ fn a_box_erased_and_drawn_again_with_the_prompt_in_it_is_not_a_submit() {
     let id = home.run(
         "stty raw -echo; printf '\\033[?2004h'; exec perl -e '$|=1; $t=\"\"; \
          while (sysread STDIN, $c, 4096) { \
-         if ($c eq \"\\r\") { print \"\\r\\033[K\"; select undef,undef,undef,0.002; print \"$t\\r\\n\"; } \
+         if ($c eq \"\\r\") { print \"\\r\\033[K\"; select undef,undef,undef,0.008; print \"$t\\r\\n\"; } \
          else { $c =~ s/\\033\\[20[01]~//g; $t .= $c; print $c } }'",
     );
     home.until(&id, "start-up", |_| {
@@ -758,4 +758,20 @@ fn a_wait_goes_on_through_the_death_of_the_daemon() {
         "{}",
         text(&waited.stdout)
     );
+}
+
+#[test]
+fn a_command_that_must_not_run_twice_still_finds_the_next_daemon() {
+    let home = Home::new();
+    let id = home.run("printf '\\033[?2004hready'; cat");
+    home.until(&id, "ready", |s| s.contains("ready"));
+    for n in 0..10 {
+        // SAFETY: the pid is this test's own daemon.
+        unsafe { libc::kill(home.daemon_pid(), libc::SIGKILL) };
+        home.ok(&["type", &id, &format!("mark{n} ")]);
+    }
+    let screen = home.until(&id, "the last mark", |s| s.contains("mark9"));
+    for n in 0..10 {
+        assert!(screen.contains(&format!("mark{n}")), "{n}:\n{screen}");
+    }
 }

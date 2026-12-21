@@ -30,8 +30,8 @@ The four ways:
 | claude | ready | long | paste-buffer -p, 0.5 s, Enter | 5/5 | 0 |
 | claude | ready | long | tarae | 5/5 | 0 |
 | claude | at once | long | send-keys | 0/5 | 5 |
-| claude | at once | long | send-keys, 0.5 s, Enter | 1/5 | 4 |
-| claude | at once | long | paste-buffer -p, 0.5 s, Enter | 4/5 | 1 |
+| claude | at once | long | send-keys, 0.5 s, Enter | 4/5 | 1 |
+| claude | at once | long | paste-buffer -p, 0.5 s, Enter | 1/5 | 4 |
 | claude | at once | long | tarae | 5/5 | 0 |
 | codex | ready | short | send-keys | 0/5 | 5 |
 | codex | ready | short | send-keys, 0.5 s, Enter | 5/5 | 0 |
@@ -42,8 +42,8 @@ The four ways:
 | codex | ready | long | paste-buffer -p, 0.5 s, Enter | 5/5 | 0 |
 | codex | ready | long | tarae | 5/5 | 0 |
 | codex | at once | long | send-keys | 0/5 | 5 |
-| codex | at once | long | send-keys, 0.5 s, Enter | 4/5 | 1 |
-| codex | at once | long | paste-buffer -p, 0.5 s, Enter | 4/5 | 1 |
+| codex | at once | long | send-keys, 0.5 s, Enter | 2/5 | 3 |
+| codex | at once | long | paste-buffer -p, 0.5 s, Enter | 5/5 | 0 |
 | codex | at once | long | tarae | 5/5 | 0 |
 
 ## Reading it
@@ -55,7 +55,8 @@ The four ways:
   and is taken as part of a paste.
 - A bracketed paste with a sleep before Enter works once the agent is up. If you stay on tmux, do that.
 - Sent at once, the tmux rows are a race against the agent's start, and a race gives a different number each time:
-  the run before this one gave 5/5 for Claude Code with `send-keys`, 0.5 s, Enter, where this one gave 1/5.
+  over three runs the same day Claude Code gave 5/5, 1/5 and 4/5 with `send-keys`, 0.5 s, Enter, and 4/5, 4/5 and
+  1/5 with `paste-buffer`. The table is the last run; tarae had 30 of 30 in each.
   Five trials show that the race exists, not how often it is lost.
 - tarae's rows have no sleep in them. `send` exits 0 only after it saw the submit taken, which is why its last
   column can be zero without the third being full.
