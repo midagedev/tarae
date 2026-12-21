@@ -13,7 +13,7 @@ jobs:
     timeout-minutes: 25
     strategy:
       fail-fast: false
-      matrix: {arm: [test, old-lowering, bench, regress]}
+      matrix: {arm: [test, old-lowering, regress]}
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}

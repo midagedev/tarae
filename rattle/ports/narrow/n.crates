@@ -1,0 +1,2 @@
+native c:n.c
+app n.rs std

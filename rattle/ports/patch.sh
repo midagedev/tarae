@@ -7,9 +7,11 @@ git clone -q --depth 2 -b unproved-o3 --filter=blob:none --sparse https://github
 git -C src sparse-checkout set rattle antt/lib antt/port antt/third_party x86-model; git -C src log -1 --format='branch %H'
 export RATTLE_BIN=$(brew --prefix)/opt/rattle-macos/bin/rattle; V=$T/src/rattle
 case $1 in
-  test) bash $V/tests/rattle-mac/unproved-o3.sh $T/w; echo "RESULT new test rc=$?" ;;
+  test) bash $V/tests/rattle-mac/unproved-o3.sh $T/w; echo "RESULT new test rc=$?"; for f in $T/w/*/*.build/llvm.log $T/w/refused.log; do echo "LOG $f"; tail -25 $f | cut -c1-300 | sed 's/^/LOG /'; done
+    bash $V/tools/rattle-mac/build.sh $P/../ports/narrow/n.crates -o n --unproved-o3 > n.log 2>&1; echo "RESULT narrow build rc=$?"; ./n | sed 's/^/RESULT narrow new: /' ;;
   old-lowering) git -C src checkout -q HEAD~1 -- rattle/tools/variant-b-llvm/mir2ll.py
-    for c in app struct; do bash $V/tools/rattle-mac/build.sh $V/tests/rattle-mac/unproved-o3/$c.crates -o $c --unproved-o3 > $c.log 2>&1; echo "RESULT old lowering $c build rc=$?"; [ -x $c ] && ./$c | sed "s/^/RESULT old lowering $c: /"; done ;;
+    for c in app struct; do bash $V/tools/rattle-mac/build.sh $V/tests/rattle-mac/unproved-o3/$c.crates -o $c --unproved-o3 > $c.log 2>&1; echo "RESULT old lowering $c build rc=$?"; [ -x $c ] && ./$c | sed "s/^/RESULT old lowering $c: /"; tail -25 $c.build/llvm.log | cut -c1-300 | sed 's/^/LOG /'; done
+    bash $V/tools/rattle-mac/build.sh $P/../ports/narrow/n.crates -o n --unproved-o3 > n.log 2>&1; echo "RESULT narrow build rc=$?"; ./n | sed 's/^/RESULT narrow old: /' ;;
   bench) for n in bench pty; do printf '%s %s std\n' $n $P/$n.rs > $n.crates
       for m in baseline unproved-o3; do f=(); [ $m = baseline ] || f=(--unproved-o3); s=$SECONDS
         bash $V/tools/rattle-mac/build.sh $n.crates -o $n-$m ${f[@]+"${f[@]}"} > $n-$m.log 2>&1; echo "RESULT $n $m build rc=$? $((SECONDS-s))s"; tail -3 $n-$m.log | cut -c1-250
