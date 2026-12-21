@@ -592,8 +592,14 @@ impl Session {
     }
 
     /// Presses Enter and watches for a sign that the program took it as a submit. `line_input` says the program
-    /// reads lines off a plain terminal, where the text staying on screen is only the terminal's echo.
-    pub fn submit(&self, watch: Duration, line_input: bool) -> io::Result<SubmitOutcome> {
+    /// reads lines off a plain terminal, where the text staying on screen is only the terminal's echo. `echoed` says the
+    /// paste was seen on the screen; one that was not may still turn up, and would look like an answer to Enter.
+    pub fn submit(
+        &self,
+        watch: Duration,
+        line_input: bool,
+        echoed: bool,
+    ) -> io::Result<SubmitOutcome> {
         let started = Instant::now();
         let (before, baseline, held) = {
             let mut state = self.lock();
@@ -627,12 +633,19 @@ impl Session {
             if line_input {
                 return Some("output");
             }
-            if still_at_cursor(&state.term, &held) {
+            if !echoed || still_at_cursor(&state.term, &held) {
                 gone_since = None;
                 return None;
             }
             let since = *gone_since.get_or_insert_with(Instant::now);
-            (since.elapsed() >= STAYS_GONE).then_some("output")
+            // An emptied box still has its prompt sign or frame. A line with nothing on it is more likely one that
+            // has been erased and not yet drawn again.
+            let long_enough = if line_at_cursor(&state.term).is_empty() {
+                STAYS_BLANK
+            } else {
+                STAYS_GONE
+            };
+            (since.elapsed() >= long_enough).then_some("output")
         });
         let redrew = self.lock().output_seq != before;
         Ok(SubmitOutcome {
@@ -716,9 +729,11 @@ fn line_at_cursor(term: &Terminal) -> String {
     near_cursor(term, 0)
 }
 
-/// Whether what stood on the cursor's line before Enter is still there, or was pushed up a line by it.
+/// How long the prompt has to be gone before output counts as the submit, and how long if the line is blank.
 const STAYS_GONE: Duration = Duration::from_millis(25);
+const STAYS_BLANK: Duration = Duration::from_millis(250);
 
+/// Whether what stood on the cursor's line before Enter is still there, or was pushed up a line by it.
 fn still_at_cursor(term: &Terminal, held: &str) -> bool {
     // A bare prompt sign is on that line whether or not anything was sent.
     if held.chars().count() < 4 {

@@ -23,11 +23,11 @@ started agent, five trials each, counted as submitted when the whole prompt reac
 | | `send-keys … Enter` | `send-keys`, 0.5 s, Enter | `paste-buffer -p`, 0.5 s, Enter | `tarae send` |
 |---|---|---|---|---|
 | Claude Code, ready, one line | 5/5 | 5/5 | 5/5 | 5/5 |
-| Claude Code, ready, 19 lines | **0/5** | **0/5** | 5/5 | 5/5 |
-| Claude Code, just started, 19 lines | **0/5** | 4/5 | **1/5** | 5/5 |
+| Claude Code, ready, 19 lines | **0/5** | **1/5** | 5/5 | 5/5 |
+| Claude Code, just started, 19 lines | **0/5** | 3/5 | 2/5 | 5/5 |
 | Codex, ready, one line | **0/5** | 5/5 | 5/5 | 5/5 |
 | Codex, ready, 19 lines | **0/5** | **0/5** | 5/5 | 5/5 |
-| Codex, just started, 19 lines | **0/5** | 2/5 | 5/5 | 5/5 |
+| Codex, just started, 19 lines | **0/5** | 4/5 | 2/5 | 5/5 |
 
 Every tmux command in that table exited 0. If you stay on tmux, use `paste-buffer -p` and wait before Enter; the
 "just started" rows are a race and come out differently each time. Versions, method and the script to repeat it:
@@ -75,14 +75,14 @@ The agent is tongs with a scripted model. hc is another daemon that hosts agent 
 | | tarae | hc 0.1.17 | tmux 3.6a |
 |---|---|---|---|
 | start a session, command returns | 7.4 ms | 18 ms | 6.3 ms |
-| send a three-line prompt, command returns | 52 ms | 208 ms | 4.7 ms |
+| send a three-line prompt, command returns | 56 ms | 208 ms | 4.7 ms |
 | sent right after start: turns that ran | 20/20 | 20/20 | 0/20 |
 | the same, agent one second slower to start | 20/20 | 0/20 | 0/20 |
 | read the agent's screen | 2.2 ms | 5.3 ms | 3.9 ms |
 | `wait`, for an agent that reports no status | 1.6 s after the turn ended | not within 10 s, 5 of 5 | no such command |
 | memory per session, 3 samples | 2.1 MB | 0.44 MB | 0.04 MB |
 
-tmux sends faster because it waits for nothing; the third and fourth rows are what that costs. Of tarae's 52 ms, 25 are spent
+tmux sends faster because it waits for nothing; the third and fourth rows are what that costs. Of tarae's 56 ms, 25 are spent
 making sure the prompt stays gone from the input box; an agent that reports its status can end that sooner. tarae uses the
 most memory of the three: a process per session, plus the screen and its history. Method and full tables:
 [`bench/results/2026-12-22-m4pro`](bench/results/2026-12-22-m4pro/README.md).

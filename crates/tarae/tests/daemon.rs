@@ -734,7 +734,7 @@ fn a_box_erased_and_drawn_again_with_the_prompt_in_it_is_not_a_submit() {
     home.until(&id, "start-up", |_| {
         home.json(&["get", &id])["status"]["bracketed_paste"] == true
     });
-    let sent = home.cmd(&["send", "--watch", "300", &id, "please fix the build"]);
+    let sent = home.cmd(&["send", "--watch", "1000", &id, "please fix the build"]);
     assert_eq!(sent.status.code(), Some(3), "{}", text(&sent.stdout));
 }
 
@@ -774,4 +774,18 @@ fn a_command_that_must_not_run_twice_still_finds_the_next_daemon() {
     for n in 0..10 {
         assert!(screen.contains(&format!("mark{n}")), "{n}:\n{screen}");
     }
+}
+
+#[test]
+fn a_paste_drawn_late_is_not_taken_for_the_answer_to_enter() {
+    let home = Home::new();
+    // It takes its time to draw what was pasted, and then keeps it: Enter is only another character to it.
+    let id = home.run(
+        "stty raw -echo; printf '\\033[?2004h> '; exec perl -e '$|=1; \
+         while (sysread STDIN, $c, 4096) { \
+         $c =~ s/\\033\\[20[01]~|\\r//g; select undef,undef,undef,0.4; print $c }'",
+    );
+    home.until(&id, "start-up", |s| s.contains('>'));
+    let sent = home.cmd(&["send", "--watch", "1000", &id, "please fix the build"]);
+    assert_eq!(sent.status.code(), Some(3), "{}", text(&sent.stdout));
 }

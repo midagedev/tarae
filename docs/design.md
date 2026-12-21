@@ -136,7 +136,8 @@ returns on `quiet` + no children instead of hanging, and says that is what it re
   (output following the paste, then a short quiet gap, bounded), presses Enter, and watches for evidence that the
   submit was taken: a stated status, a new child process, or output after which the prompt is no longer at the
   cursor. The answer says which: `{"submitted":"observed","evidence":"osc7501"}`. The prompt
-  has to stay gone from the cursor for 25 ms, or a redraw caught halfway would count. Output with the prompt still at
+  has to stay gone from the cursor for 25 ms, or 250 ms when the cursor's line is blank, or a redraw caught halfway
+  would count; and output is no evidence when the paste itself was never seen on the screen. Output with the prompt still at
   the cursor is `"unconfirmed"` (an Enter taken as a line break looks like that), no output is `"unobserved"`, and
   the command exits 3 for both. tarae never presses Enter a second time on its own: the first may only be slow.
 - At a question (`blocked`), Enter picks the highlighted answer. `send` and `paste` refuse there unless `--force`.

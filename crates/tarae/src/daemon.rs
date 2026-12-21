@@ -622,7 +622,12 @@ impl Daemon {
             if let Some(refusal) = at_a_question() {
                 return Err(refusal);
             }
-            let outcome = session.submit(Duration::from_millis(uint(p, "watch_ms", 1_000)), raw)?;
+            let echoed = pasted.as_ref().is_none_or(|o| o.echoed);
+            let outcome = session.submit(
+                Duration::from_millis(uint(p, "watch_ms", 1_000)),
+                raw,
+                echoed,
+            )?;
             out["submitted"] = json!(match (outcome.evidence, outcome.redrew) {
                 (Some(_), _) => "observed",
                 // It drew, and the prompt is still where the cursor is: most likely a line break.

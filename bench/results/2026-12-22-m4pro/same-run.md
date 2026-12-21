@@ -1,6 +1,6 @@
 # tarae-bench baseline
 
-- command: bench --runtime tarae,hc,tmux --scenario spawn,send,paste-no-submit,premature-send,read,turn-done --out <out> --work <scratch> ;; bench --runtime tarae --scenario spawn,send,paste-no-submit,premature-send,read,turn-done --out <out> --work <scratch> ;; bench --runtime tarae --scenario send,memory,survive --out <out> --work <scratch>
+- command: bench --runtime tarae,hc,tmux --scenario spawn,send,paste-no-submit,premature-send,read,turn-done --out <out> --work <scratch> ;; bench --runtime tarae --scenario spawn,send,paste-no-submit,premature-send,read,turn-done --out <out> --work <scratch> ;; bench --runtime tarae --scenario send,memory,survive --out <out> --work <scratch> ;; bench --runtime tarae --scenario send,paste-no-submit,premature-send --out <out> --work <scratch>
 - date: 2026-12-22
 - machine: Apple M4 Pro, 14 cores, macOS 27.2.1
 - tools: hc 0.1.17; tmux 3.6a; zellij 0.43.1; shpool 0.11.8; abduco-0.6 © 2013-2016 Marc André Tanner; dtach - version 0.9, compiled on May  9 2016 at 01:34:34.; agent: tongs 0.1.7 (a531e7b3e aarch64-apple-darwin)
@@ -46,7 +46,7 @@ Agent idle and ready. A 3-line prompt (line 2 starts with `/` and ends in two sp
 |---|---|---|---|---|---|---|---|---|
 | hc | 5.06 / 5.90 / 632 / 634 | 206 / 208 / 834 / 836 | 207 / 208 / 834 / 837 | 201 / 202 / 203 / 212 | yes 20/20 | unsupported | unsupported | unsupported |
 | tmux | 4.19 / 4.38 / 5.15 / 5.36 | 4.19 / 4.38 / 5.15 / 5.36 | 4.50 / 4.69 / 5.50 / 5.72 | unsupported | yes 20/20 | 7.94 / 9.43 / 12.1 / 12.4 | 8.21 / 9.73 / 11.4 / 12.7 | yes 20/20 |
-| tarae | 2.88 / 3.39 / 4.05 / 4.65 | 15.8 / 17.4 / 19.2 / 19.6 | 46.5 / 52.2 / 56.6 / 58.2 | 12.9 / 14.0 / 15.2 / 15.5 | yes 20/20 | 17.8 / 19.8 / 21.7 / 21.7 | 18.0 / 20.1 / 21.9 / 22.0 | yes 20/20 |
+| tarae | 2.92 / 3.52 / 12.9 / 13.4 | 16.2 / 18.3 / 31.0 / 31.7 | 47.2 / 55.7 / 68.0 / 91.4 | 13.2 / 14.9 / 18.2 / 18.4 | yes 20/20 | 28.2 / 34.2 / 40.6 / 41.9 | 28.9 / 35.2 / 41.4 / 42.5 | yes 20/20 |
 
 - hc, unsupported (paste+submit: \r in; paste+submit: CLIs return; paste+submit: text intact, one turn): `hc send` always presses Enter after the paste, and `hc keys` takes key names, not text
 - tmux, unsupported (send: paste end to \r): the send was not a bracketed paste, so there is no paste end to measure from
@@ -59,7 +59,7 @@ Paste two lines without submitting; within 1 s no submitting `\r` may arrive and
 |---|---|---|---|---|
 | hc | unsupported | unsupported | unsupported | unsupported |
 | tmux | 4.33 / 4.89 / 5.34 / 5.37 | 4.59 / 5.20 / 5.70 / 5.73 | yes 20/20 | yes 20/20 |
-| tarae | 3.25 / 3.44 / 3.96 / 3.99 | 15.7 / 17.3 / 18.8 / 18.9 | yes 20/20 | yes 20/20 |
+| tarae | 7.22 / 12.8 / 16.0 / 16.0 | 22.9 / 27.1 / 33.4 / 34.4 | yes 20/20 | yes 20/20 |
 
 - hc, unsupported (first byte in; CLI returns; not submitted within 1s; text on screen): `hc send` always presses Enter after the paste, and `hc keys` takes key names, not text
 
@@ -71,7 +71,7 @@ Spawn and send at once, as a naive caller does. `slow` variants start the agent 
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | hc | 20 | 0 | 0 | 0 | 0 | 1094 / 1102 / 1149 / 1151 | 820 / 823 / 869 / 872 | 0 | 20 | 0 | 0 | 20 | 992 / 995 / 1044 / 1044 | -316 / -308 / -257 / -255 |
 | tmux | 0 | 20 | 0 | 0 | 20 | 3.91 / 4.47 / 5.08 / 6.52 | -65.8 / -61.0 / -56.0 / -55.8 | 0 | 20 | 0 | 0 | 20 | 4.04 / 4.40 / 4.95 / 5.08 | -1192 / -1072 / -1066 / -1063 |
-| tarae | 20 | 0 | 0 | 0 | 0 | 96.6 / 103 / 106 / 108 | 1.09 / 1.53 / 1.86 / 2.07 | 20 | 0 | 0 | 0 | 0 | 1103 / 1115 / 1125 / 1128 | 1.20 / 1.50 / 1.77 / 1.83 |
+| tarae | 20 | 0 | 0 | 0 | 0 | 90.8 / 102 / 261 / 408 | 1.22 / 1.41 / 2.07 / 2.31 | 20 | 0 | 0 | 0 | 0 | 1130 / 1144 / 1213 / 1215 | 1.32 / 1.85 / 2.56 / 2.64 |
 
 ## turn-done
 
