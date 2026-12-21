@@ -3,9 +3,12 @@
 //! The binary is three programs in one: the keeper (one per session, holds the terminal), the daemon (derives
 //! screens and status from what keepers recorded) and the command line. See `docs/design.md`.
 
+pub mod attach;
 pub mod cli;
 pub mod client;
 pub mod daemon;
+pub mod draft;
+pub mod filter;
 pub mod home;
 pub mod keeper;
 pub mod session;

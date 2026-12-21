@@ -7,12 +7,14 @@ use std::collections::HashSet;
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use tarae_ring::{Backing, ChildState, Modes as LatchedModes, Reader};
 use tarae_vt::{Effect, SessionState, SnapshotOpts, StatusSource, TaskStatus, Terminal, TextOpts};
 
+use crate::draft::Draft;
 use crate::sys::proc;
 use crate::wire::{self, Spec, to_daemon, to_keeper};
 
@@ -33,6 +35,8 @@ pub struct Session {
     /// The way to the keeper; `None` once it is gone.
     keeper: Mutex<Option<UnixStream>>,
     epoch: Instant,
+    /// People attached right now.
+    pub attached: AtomicUsize,
 }
 
 struct State {
@@ -52,6 +56,7 @@ struct State {
     /// about whether a turn is running.
     baseline: Option<HashSet<i32>>,
     last_checkpoint: u64,
+    draft: Draft,
 }
 
 /// What a caller is told about a session's state, and how tarae knows.
@@ -68,6 +73,8 @@ pub struct Status {
     /// A paste will be taken as a paste, and nothing says the program is in the middle of a turn.
     pub ready: bool,
     pub bracketed_paste: bool,
+    /// An attached person has typed something and not sent it.
+    pub draft: bool,
     pub child: ChildState,
 }
 
@@ -75,6 +82,16 @@ impl Status {
     /// The source is the program's own word, not an inference.
     pub fn is_stated(&self) -> bool {
         matches!(self.source, "reported" | "osc7501" | "osc133")
+    }
+
+    /// The program is not in the middle of a turn: it says so, or it has been quiet for `quiet` with nothing
+    /// it started still running.
+    pub fn is_settled(&self, quiet: Duration) -> bool {
+        match self.state {
+            "working" => false,
+            "quiet" => self.quiet_ms >= quiet.as_millis() as u64,
+            _ => true,
+        }
     }
 }
 
@@ -159,10 +176,12 @@ impl Session {
                 ended: false,
                 baseline: None,
                 last_checkpoint: pos,
+                draft: Draft::default(),
             }),
             changed: Condvar::new(),
             keeper: Mutex::new(keeper),
             epoch: Instant::now(),
+            attached: AtomicUsize::new(0),
         });
         let pump = Arc::clone(&session);
         std::thread::Builder::new()
@@ -318,6 +337,7 @@ impl Session {
             quiet_ms,
             ready: false,
             bracketed_paste,
+            draft: state.draft.present(),
             child,
         };
         if !matches!(child, ChildState::Running { .. }) || state.ended {
@@ -383,6 +403,70 @@ impl Session {
     /// Types raw bytes at the program.
     pub fn input(&self, bytes: &[u8]) -> io::Result<()> {
         self.to_keeper(to_keeper::INPUT, bytes)
+    }
+
+    /// Types what an attached person's terminal sent, and remembers whether it leaves a draft behind.
+    pub fn typed_by_person(&self, bytes: &[u8]) -> io::Result<()> {
+        {
+            let mut state = self.lock();
+            // A key pressed at a permission prompt picks an answer; it is not the start of a message.
+            if state.term.status().state != SessionState::Blocked {
+                state.draft.typed(bytes);
+            }
+        }
+        self.input(bytes)
+    }
+
+    pub fn has_draft(&self) -> bool {
+        self.lock().draft.present()
+    }
+
+    /// The escape sequences that paint the current screen, and the ring position they stand for.
+    pub fn picture(&self) -> (Vec<u8>, u64) {
+        // Taken inside an escape sequence, the picture would be followed by the rest of it as text. Programs
+        // write sequences whole, so the next few bytes end it.
+        let whole = |state: &State| {
+            (state.ended || !state.term.mid_sequence()).then(|| {
+                let opts = SnapshotOpts { history_lines: 0 };
+                (state.term.snapshot(opts), state.pos)
+            })
+        };
+        let deadline = Instant::now() + Duration::from_millis(200);
+        self.until(deadline, Duration::from_millis(20), whole)
+            .unwrap_or_else(|| {
+                let state = self.lock();
+                let opts = SnapshotOpts { history_lines: 0 };
+                (state.term.snapshot(opts), state.pos)
+            })
+    }
+
+    /// Reads the program's output from `pos` on, waiting up to `patience` for some.
+    pub fn follow(&self, pos: u64, buf: &mut [u8], patience: Duration) -> Follow {
+        let deadline = Instant::now() + patience;
+        let more = self.until(deadline, patience, |state| {
+            if state.pos > pos {
+                Some(state.pos)
+            } else {
+                state.ended.then_some(pos)
+            }
+        });
+        match more {
+            None => Follow::Nothing,
+            Some(end) if end == pos => Follow::Ended,
+            // Never past what the screen has taken in, so a repaint and the stream agree on where they are.
+            Some(end) => {
+                let want = buf.len().min((end - pos) as usize);
+                match self.reader.read_at(pos, &mut buf[..want]) {
+                    Ok(n) => Follow::Bytes(n),
+                    Err(_) => Follow::Behind,
+                }
+            }
+        }
+    }
+
+    /// Wakes everyone waiting on this session, to look again.
+    pub fn nudge(&self) {
+        self.changed.notify_all();
     }
 
     pub fn resize(&self, cols: u16, rows: u16) -> io::Result<()> {
@@ -473,15 +557,17 @@ impl Session {
         })
     }
 
-    /// Presses Enter and watches for a sign that the program took it as a submit.
-    pub fn submit(&self, watch: Duration) -> io::Result<SubmitOutcome> {
+    /// Presses Enter and watches for a sign that the program took it as a submit. `line_input` says the program
+    /// reads lines off a plain terminal, where the text staying on screen is only the terminal's echo.
+    pub fn submit(&self, watch: Duration, line_input: bool) -> io::Result<SubmitOutcome> {
         let started = Instant::now();
-        let (before, baseline) = {
+        let (before, baseline, held) = {
             let mut state = self.lock();
+            state.draft.clear();
             // Whatever runs under the program right now was there before this prompt.
             let pids = self.descendant_pids();
             state.baseline = Some(pids.clone());
-            (state.output_seq, pids)
+            (state.output_seq, pids, line_at_cursor(&state.term))
         };
         self.input(b"\r")?;
         let evidence = self.until(started + watch, Duration::from_millis(5), |state| {
@@ -497,10 +583,15 @@ impl Session {
             {
                 return Some("children");
             }
-            (state.output_seq != before).then_some("output")
+            // Output alone proves little: an Enter taken as a line break redraws the input box too, with the
+            // prompt still in it. It counts once the text has left the cursor.
+            (state.output_seq != before && (line_input || !still_at_cursor(&state.term, &held)))
+                .then_some("output")
         });
+        let redrew = self.lock().output_seq != before;
         Ok(SubmitOutcome {
             evidence,
+            redrew,
             took: started.elapsed(),
         })
     }
@@ -513,13 +604,7 @@ impl Session {
         let deadline = Instant::now() + timeout;
         let reached = self.until(deadline, Duration::from_millis(20), |state| {
             let status = self.status_of(state);
-            let over = match status.state {
-                "exited" | "lost" => true,
-                "working" => false,
-                "quiet" => status.quiet_ms >= quiet.as_millis() as u64,
-                _ => true,
-            };
-            over.then_some(status)
+            status.is_settled(quiet).then_some(status)
         });
         match reached {
             Some(status) => (status, true),
@@ -547,6 +632,14 @@ pub struct Screen {
     pub partial: bool,
 }
 
+pub enum Follow {
+    Bytes(usize),
+    Nothing,
+    /// The bytes at that position have been overwritten; start again from a new picture.
+    Behind,
+    Ended,
+}
+
 pub struct PasteOutcome {
     /// The program redrew after the paste. False for a program that shows nothing for a paste.
     pub echoed: bool,
@@ -554,9 +647,33 @@ pub struct PasteOutcome {
 }
 
 pub struct SubmitOutcome {
+    /// The program drew something after the Enter.
+    pub redrew: bool,
     /// What showed that the Enter was taken, if anything did within the watch.
     pub evidence: Option<&'static str>,
     pub took: Duration,
+}
+
+/// The rows from two above the cursor down to it, without blanks, so that wrapping and padding do not matter.
+fn near_cursor(term: &Terminal, above: u16) -> String {
+    let row = term.cursor().1;
+    let text = term.text(TextOpts::default());
+    text.lines()
+        .skip(row.saturating_sub(above).into())
+        .take(usize::from(above.min(row)) + 1)
+        .flat_map(str::chars)
+        .filter(|c| !c.is_whitespace())
+        .collect()
+}
+
+fn line_at_cursor(term: &Terminal) -> String {
+    near_cursor(term, 0)
+}
+
+/// Whether what stood on the cursor's line before Enter is still there, or was pushed up a line by it.
+fn still_at_cursor(term: &Terminal, held: &str) -> bool {
+    // A bare prompt sign is on that line whether or not anything was sent.
+    held.chars().count() >= 4 && near_cursor(term, 1).contains(held)
 }
 
 /// `text` as a terminal would send a paste: bracketed, with line ends as carriage returns, and with nothing

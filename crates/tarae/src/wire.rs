@@ -28,6 +28,25 @@ pub mod to_daemon {
     pub const GONE: u8 = 0x81;
 }
 
+/// Frame kinds, daemon to an attached client, after the one-line answer to `attach`.
+pub mod to_client {
+    /// Bytes the program wrote.
+    pub const OUTPUT: u8 = 1;
+    /// Bytes that paint the whole screen from nothing: the first frame, and again whenever the client fell so
+    /// far behind that the bytes between are gone.
+    pub const REPAINT: u8 = 2;
+    /// The program is gone; the payload is the session as `get` describes it. The last frame.
+    pub const ENDED: u8 = 3;
+}
+
+/// Frame kinds, attached client to daemon. Closing the connection detaches.
+pub mod from_client {
+    /// Bytes a person typed.
+    pub const INPUT: u8 = 1;
+    /// `cols: u16, rows: u16`, little-endian.
+    pub const RESIZE: u8 = 2;
+}
+
 pub const FRAME_HEADER: usize = 5;
 /// No frame is larger than this; a header that claims more is a protocol error, not an allocation.
 pub const FRAME_MAX: usize = 1 << 20;

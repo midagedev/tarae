@@ -56,6 +56,17 @@ impl Client {
         })
     }
 
+    /// Gives up the connection, with whatever the daemon has already sent on it.
+    pub fn into_stream(self) -> BufReader<UnixStream> {
+        self.stream
+    }
+
+    /// The next line of a call that answers with more than one.
+    pub fn next_line(&mut self) -> io::Result<Option<String>> {
+        let mut line = String::new();
+        Ok((self.stream.read_line(&mut line)? > 0).then_some(line))
+    }
+
     pub fn call(&mut self, method: &str, params: Value) -> io::Result<Result<Value, Refused>> {
         let id = self.next;
         self.next += 1;

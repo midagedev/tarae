@@ -19,6 +19,12 @@ tarae keeps terminal programs alive and lets other programs talk to them.
   tarae paste SESSION [TEXT]     put text in the program's input; does not submit
   tarae send SESSION [TEXT]      paste, then submit; says whether the submit was seen
                                  --wait [--timeout MS] then blocks until the program stops working
+                                 exit 3 when nothing shows the submit was taken
+                                 --force pastes even over what an attached person is writing
+  tarae attach SESSION [--read-only] [--no-resize] [--detach-key ctrl-]]
+                                 look in on it from this terminal; ctrl-] leaves, the program stays
+  tarae events [SESSION] [--quiet MS]
+                                 one JSON line per change of status, as it happens; no polling
   tarae keys SESSION KEY…        press keys: enter esc tab up down ctrl-c …
   tarae type SESSION [TEXT]      type text as keystrokes, no bracketed paste
   tarae wait SESSION [--timeout MS] [--quiet MS]
@@ -142,7 +148,14 @@ fn run(mut argv: Vec<String>) -> Result<ExitCode, String> {
                 };
                 return finish("daemon.stop", client.call("daemon.stop", json!({})));
             }
-            Some("info") => ("daemon.info", json!({})),
+            Some("info") => {
+                // Asking whether a daemon runs must not start one.
+                let Ok(mut client) = Client::connect_existing() else {
+                    println!("{}", json!({"running": false}));
+                    return Ok(ExitCode::from(1));
+                };
+                return finish("daemon.info", client.call("daemon.info", json!({})));
+            }
             Some(other) => return Err(format!("daemon: unknown subcommand {other:?}")),
         },
         "run" => {
@@ -194,6 +207,7 @@ fn run(mut argv: Vec<String>) -> Result<ExitCode, String> {
         }
         "paste" | "send" | "type" => {
             let raw = args.flag("--raw");
+            let force = args.flag("--force");
             let and_wait = verb == "send" && args.flag("--wait");
             let wait_timeout = args.number("--timeout")?;
             let wait_quiet = args.number("--quiet")?;
@@ -207,16 +221,17 @@ fn run(mut argv: Vec<String>) -> Result<ExitCode, String> {
                 "send" => "send",
                 _ => "type",
             };
-            let params = json!({"session": session, "text": text, "raw": raw, "ready_timeout_ms": ready, "settle_ms": settle, "watch_ms": watch});
+            let params = json!({"session": session, "text": text, "raw": raw, "force": force, "ready_timeout_ms": ready, "settle_ms": settle, "watch_ms": watch});
             if and_wait {
                 // Two calls on one connection: the send's own answer, then the wait's, one line each.
                 let mut client =
                     Client::connect().map_err(|e| format!("cannot reach the daemon: {e}"))?;
                 let sent = client.call("send", params).map_err(|e| e.to_string())?;
-                if sent.is_err() {
-                    return Ok(print_answer(sent));
+                let code = print_answer(sent);
+                // Refused, or perhaps never taken: there is no turn to wait for.
+                if code != ExitCode::SUCCESS {
+                    return Ok(code);
                 }
-                print_answer(sent);
                 let waited = client.call(
                     "wait",
                     json!({"session": session, "timeout_ms": wait_timeout, "quiet_ms": wait_quiet}),
@@ -224,6 +239,42 @@ fn run(mut argv: Vec<String>) -> Result<ExitCode, String> {
                 return finish("wait", waited);
             }
             (method, params)
+        }
+        "attach" => {
+            let key = args.option("--detach-key").unwrap_or("ctrl-]".into());
+            let detach = crate::attach::detach_key(&key).ok_or_else(|| {
+                format!("attach: {key:?} cannot be a detach key; use ctrl- and a letter")
+            })?;
+            let options = crate::attach::Options {
+                read_only: args.flag("--read-only"),
+                resize: !args.flag("--no-resize"),
+                detach,
+                session: args.next("the session")?,
+            };
+            return crate::attach::run(options);
+        }
+        "events" => {
+            let quiet = args.number("--quiet")?;
+            let session = args.next("the session").ok();
+            let mut client =
+                Client::connect().map_err(|e| format!("cannot reach the daemon: {e}"))?;
+            let started = client
+                .call("events", json!({"session": session, "quiet_ms": quiet}))
+                .map_err(|e| e.to_string())?;
+            if started.is_err() {
+                return Ok(print_answer(started));
+            }
+            let mut out = std::io::stdout();
+            while let Ok(Some(line)) = client.next_line() {
+                if out
+                    .write_all(line.as_bytes())
+                    .and_then(|()| out.flush())
+                    .is_err()
+                {
+                    return Ok(ExitCode::SUCCESS);
+                }
+            }
+            return Err("events: the daemon went away".into());
         }
         "keys" => {
             let session = args.next("the session")?;
@@ -324,6 +375,9 @@ fn print_answer(answer: Result<Value, crate::client::Refused>) -> ExitCode {
             // A wait that ran out of time is an answer, and also not what was asked for.
             if value.get("reached") == Some(&Value::Bool(false)) {
                 ExitCode::from(124)
+            } else if value.get("submitted").is_some_and(|s| s != "observed") {
+                // The silent failure this tool exists to end: the text is in the box and nobody sent it.
+                ExitCode::from(3)
             } else {
                 ExitCode::SUCCESS
             }

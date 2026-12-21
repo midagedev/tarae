@@ -1,0 +1,347 @@
+//! A person's terminal joined to a session: raw keys in, the program's output out, and a clean way to leave.
+
+use std::io::{self, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use crate::client::Client;
+use crate::filter::QueryFilter;
+use crate::wire::{self, from_client, to_client};
+
+/// Undoes every mode a program may have left on, without erasing what is on the screen.
+const RESET: &[u8] = b"\x1b[?2026l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1004l\
+\x1b[?2004l\x1b[?2031l\x1b[<99u\x1b[=0u\x1b[>4;0m\x1b[?1l\x1b>\x1b[?6l\x1b[?7h\x1b[4l\x1b[20l\x1b(B\x0f\
+\x1b[r\x1b[0m\x1b[0 q\x1b[?25h";
+const LEAVE_ALT: &[u8] = b"\x1b[?1049l";
+
+pub struct Options {
+    pub session: String,
+    /// Watch without typing and without changing the session's size.
+    pub read_only: bool,
+    pub resize: bool,
+    /// The control byte that detaches.
+    pub detach: u8,
+}
+
+/// `ctrl-]` and its like as the byte a terminal sends.
+pub fn detach_key(name: &str) -> Option<u8> {
+    let key = name.to_ascii_lowercase();
+    let key = key
+        .strip_prefix("ctrl-")
+        .or_else(|| key.strip_prefix("c-"))?;
+    match key.as_bytes() {
+        // Enter, tab and escape are these bytes too; a detach on them would be a trap.
+        b"i" | b"j" | b"m" | b"[" => None,
+        [c @ b'a'..=b'z'] => Some(c - b'a' + 1),
+        [c @ (b'\\' | b']' | b'^' | b'_')] => Some(c - 0x40),
+        _ => None,
+    }
+}
+
+/// Where in `input` the detach key is, in either spelling: the control byte, or the key as the kitty protocol
+/// and xterm's modifyOtherKeys write it once a program has asked for that.
+fn find_detach(input: &[u8], key: u8) -> Option<usize> {
+    let code = u32::from(key) + if key <= 26 { 0x60 } else { 0x40 };
+    let xterm = format!("\x1b[27;5;{code}~").into_bytes();
+    let kitty = format!("\x1b[{code}").into_bytes();
+    let mut pasting = false;
+    for at in 0..input.len() {
+        let rest = &input[at..];
+        if rest.starts_with(b"\x1b[200~") {
+            pasting = true;
+        } else if rest.starts_with(b"\x1b[201~") {
+            pasting = false;
+        }
+        if pasting {
+            continue;
+        }
+        if rest[0] == key || rest.starts_with(&xterm) {
+            return Some(at);
+        }
+        if let Some(tail) = rest.strip_prefix(kitty.as_slice()) {
+            // `:shifted:base` may follow the code; then `;5`, perhaps with `:event`.
+            let end = tail.iter().position(|b| (0x40..=0x7e).contains(b));
+            if let Some(end) = end.filter(|end| tail[*end] == b'u') {
+                let mut fields = tail[..end].split(|b| *b == b';');
+                let alternates = fields.next().unwrap_or(b"");
+                let modifiers = fields.next().unwrap_or(b"");
+                if (alternates.is_empty() || alternates[0] == b':')
+                    && modifiers.split(|b| *b == b':').next() == Some(b"5")
+                {
+                    return Some(at);
+                }
+            }
+        }
+    }
+    None
+}
+
+struct RawTerminal(libc::termios);
+
+impl RawTerminal {
+    fn enter() -> io::Result<RawTerminal> {
+        // SAFETY: zeroed termios is a valid out-parameter; both calls only touch it.
+        unsafe {
+            let mut saved: libc::termios = std::mem::zeroed();
+            if libc::tcgetattr(0, &mut saved) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let mut raw = saved;
+            libc::cfmakeraw(&mut raw);
+            if libc::tcsetattr(0, libc::TCSADRAIN, &raw) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(RawTerminal(saved))
+        }
+    }
+}
+
+impl Drop for RawTerminal {
+    fn drop(&mut self) {
+        // The release of the detach key, or a mouse report already on its way, is not for the shell.
+        std::thread::sleep(Duration::from_millis(30));
+        // SAFETY: restores what tcgetattr gave.
+        unsafe { libc::tcsetattr(0, libc::TCSAFLUSH, &self.0) };
+    }
+}
+
+fn window_size() -> Option<(u16, u16)> {
+    // SAFETY: TIOCGWINSZ writes a winsize through a valid pointer.
+    let size = unsafe {
+        let mut size: libc::winsize = std::mem::zeroed();
+        (libc::ioctl(1, libc::TIOCGWINSZ, &mut size) == 0).then_some(size)
+    }?;
+    (size.ws_col > 0 && size.ws_row > 0).then_some((size.ws_col, size.ws_row))
+}
+
+struct Shared {
+    stream: Mutex<UnixStream>,
+    detached: AtomicBool,
+}
+
+impl Shared {
+    fn send(&self, kind: u8, payload: &[u8]) {
+        let mut out = Vec::with_capacity(payload.len() + wire::FRAME_HEADER);
+        wire::frame(kind, payload, &mut out);
+        // A daemon that is gone is noticed, and replaced, by the side that reads.
+        let _ = self
+            .stream
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .write_all(&out);
+    }
+}
+
+fn open(options: &Options) -> Result<(Value, std::io::BufReader<UnixStream>), String> {
+    let size = window_size().filter(|_| options.resize && !options.read_only);
+    let mut client = Client::connect().map_err(|e| format!("cannot reach the daemon: {e}"))?;
+    let answer = client
+        .call(
+            "attach",
+            json!({"session": options.session, "read_only": options.read_only,
+                   "cols": size.map(|s| s.0), "rows": size.map(|s| s.1)}),
+        )
+        .map_err(|e| e.to_string())?
+        .map_err(|r| r.message)?;
+    Ok((answer, client.into_stream()))
+}
+
+pub fn run(options: Options) -> Result<ExitCode, String> {
+    // SAFETY: isatty only inspects the descriptor.
+    if unsafe { libc::isatty(0) != 1 || libc::isatty(1) != 1 } {
+        return Err("attach: needs a terminal; use read, send and events from a program".into());
+    }
+    let (joined, mut stream) = open(&options)?;
+    let id = joined["id"].as_str().unwrap_or("").to_owned();
+    if std::env::var("TARAE_SESSION").is_ok_and(|own| own == id) {
+        return Err("attach: this terminal is that session; it would show itself to itself".into());
+    }
+    let name = joined["label"].as_str().unwrap_or(&id).to_owned();
+    let raw = RawTerminal::enter().map_err(|e| format!("attach: {e}"))?;
+    let shared = Arc::new(Shared {
+        stream: Mutex::new(stream.get_ref().try_clone().map_err(|e| e.to_string())?),
+        detached: AtomicBool::new(false),
+    });
+    {
+        let shared = Arc::clone(&shared);
+        let (detach, read_only, resize) = (options.detach, options.read_only, options.resize);
+        std::thread::spawn(move || keyboard(&shared, detach, read_only, resize));
+    }
+
+    let mut out = io::stdout();
+    // What the shell had on screen goes to the scrollback instead of being painted over.
+    let lines = window_size().map_or(24, |s| s.1);
+    let _ = out.write_all(b"\x1b[22;2t\x1b[999;1H");
+    let _ = out.write_all("\n".repeat(lines.into()).as_bytes());
+
+    let mut filter = QueryFilter::default();
+    let mut buf = Vec::new();
+    let ended = 'session: loop {
+        match read_frame(&mut stream) {
+            Ok((to_client::OUTPUT, bytes)) => {
+                buf.clear();
+                filter.feed(&bytes, &mut buf);
+                let _ = out.write_all(&buf);
+                let _ = out.flush();
+            }
+            Ok((to_client::REPAINT, snapshot)) => {
+                buf.clear();
+                if filter.alt_screen() {
+                    buf.extend_from_slice(LEAVE_ALT);
+                }
+                buf.extend_from_slice(RESET);
+                buf.extend_from_slice(b"\x1b[H\x1b[2J");
+                filter = QueryFilter::default();
+                filter.feed(&snapshot, &mut buf);
+                let _ = out.write_all(&buf);
+                let _ = out.flush();
+            }
+            Ok((to_client::ENDED, about)) => {
+                break Some(serde_json::from_slice::<Value>(&about).unwrap_or(Value::Null));
+            }
+            Ok(_) => {}
+            Err(_) if shared.detached.load(Ordering::Acquire) => break None,
+            Err(_) => {
+                // The daemon went away; the session did not. Come back to it through the next daemon.
+                for _ in 0..20 {
+                    if let Ok((_, next)) = open(&options)
+                        && let Ok(writer) = next.get_ref().try_clone()
+                    {
+                        *shared.stream.lock().unwrap_or_else(PoisonError::into_inner) = writer;
+                        stream = next;
+                        continue 'session;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                break Some(json!({"lost": true}));
+            }
+        }
+    };
+
+    if filter.alt_screen() {
+        let _ = out.write_all(LEAVE_ALT);
+    }
+    let _ = out.write_all(RESET);
+    let _ = out.write_all(b"\x1b[23;2t\x1b[999;1H\r\n");
+    let _ = out.flush();
+    drop(raw);
+    Ok(match ended {
+        None => {
+            eprintln!("[detached from {name}; it keeps running]");
+            ExitCode::SUCCESS
+        }
+        Some(about) if about.get("lost").is_some() => {
+            eprintln!("[lost the daemon while attached to {name}]");
+            ExitCode::from(1)
+        }
+        Some(about) => {
+            eprintln!("[{name} ended]");
+            match (
+                about["exit"]["code"].as_u64(),
+                about["exit"]["signal"].as_u64(),
+            ) {
+                (Some(code), _) => ExitCode::from(code as u8),
+                (_, Some(signal)) => ExitCode::from((128 + signal) as u8),
+                _ => ExitCode::from(1),
+            }
+        }
+    })
+}
+
+/// Reads keys until the detach key or the end of the terminal, and tells the session when the window changes.
+fn keyboard(shared: &Shared, detach: u8, read_only: bool, resize: bool) {
+    let mut size = window_size();
+    let mut buf = [0u8; 16 << 10];
+    let leave = || {
+        shared.detached.store(true, Ordering::Release);
+        let _ = shared
+            .stream
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .shutdown(std::net::Shutdown::Both);
+    };
+    loop {
+        let mut poll = libc::pollfd {
+            fd: 0,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one valid pollfd. The timeout is how soon a resized window is noticed.
+        let ready = unsafe { libc::poll(&mut poll, 1, 150) };
+        let now = window_size();
+        if resize && !read_only && now != size {
+            size = now;
+            if let Some((cols, rows)) = now {
+                let payload = [cols.to_le_bytes(), rows.to_le_bytes()].concat();
+                shared.send(from_client::RESIZE, &payload);
+            }
+        }
+        if ready <= 0 {
+            continue;
+        }
+        let n = match io::stdin().read(&mut buf) {
+            Ok(0) => return leave(),
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => return leave(),
+        };
+        let cut = find_detach(&buf[..n], detach);
+        let typed = &buf[..cut.unwrap_or(n)];
+        if !read_only && !typed.is_empty() {
+            shared.send(from_client::INPUT, typed);
+        }
+        if cut.is_some() {
+            return leave();
+        }
+    }
+}
+
+pub fn read_frame(stream: &mut impl Read) -> io::Result<(u8, Vec<u8>)> {
+    let mut header = [0u8; wire::FRAME_HEADER];
+    stream.read_exact(&mut header)?;
+    let len = u32::from_le_bytes([header[1], header[2], header[3], header[4]]) as usize;
+    if len > wire::FRAME_MAX {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "frame too large",
+        ));
+    }
+    let mut payload = vec![0u8; len];
+    stream.read_exact(&mut payload)?;
+    Ok((header[0], payload))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_detach_key_is_found_however_the_terminal_spells_it() {
+        let key = detach_key("ctrl-]").unwrap();
+        assert_eq!(key, 0x1d);
+        assert_eq!(find_detach(b"ab\x1dcd", key), Some(2));
+        assert_eq!(find_detach(b"\x1b[93;5u", key), Some(0));
+        assert_eq!(find_detach(b"x\x1b[93;5:1u", key), Some(1));
+        assert_eq!(find_detach(b"\x1b[93:125;5u", key), Some(0));
+        assert_eq!(find_detach(b"\x1b[27;5;93~", key), Some(0));
+        assert_eq!(
+            find_detach(b"\x1b[113;5u", detach_key("c-q").unwrap()),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn nothing_else_detaches() {
+        let key = detach_key("ctrl-]").unwrap();
+        assert_eq!(find_detach(b"]", key), None);
+        assert_eq!(find_detach(b"\x1b[93u\x1b[93;2u\x1b[935;5u", key), None);
+        assert_eq!(find_detach(b"\x1b[200~a\x1db\x1b[201~", key), None);
+        assert!(detach_key("ctrl-m").is_none());
+        assert!(detach_key("q").is_none());
+    }
+}

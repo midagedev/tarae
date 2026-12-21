@@ -78,6 +78,7 @@ impl Home {
     }
 
     fn daemon_pid(&self) -> i32 {
+        self.cmd(&["ls"]);
         self.json(&["daemon", "info"])["pid"].as_i64().unwrap() as i32
     }
 }
@@ -157,9 +158,10 @@ fn a_send_is_the_paste_then_one_enter_with_no_fixed_wait() {
         home.json(&["get", &id])["status"]["bracketed_paste"] == true
     });
     let started = Instant::now();
-    let answer = home.json(&["send", &id, "hello"]);
+    // This program only echoes, so no submit can be seen; what is measured is what was typed, and how soon.
+    let sent = home.cmd(&["send", "--watch", "20", &id, "hello"]);
     let took = started.elapsed();
-    assert_eq!(answer["submitted"], "observed", "{answer}");
+    let answer = text(&sent.stdout);
     assert_eq!(home.screen(&id).trim(), "^[[200~hello^[[201~^M");
     // The tools this is measured against sleep 200 ms between the paste and the Enter.
     assert!(
@@ -178,7 +180,7 @@ fn a_send_before_the_program_is_ready_waits_instead_of_typing_into_the_void() {
         gate.display()
     ));
     let answer = std::thread::scope(|scope| {
-        let sending = scope.spawn(|| home.json(&["send", &id, "kept"]));
+        let sending = scope.spawn(|| home.cmd(&["send", "--watch", "20", &id, "kept"]));
         std::thread::sleep(Duration::from_millis(300));
         assert!(
             !sending.is_finished(),
@@ -190,7 +192,7 @@ fn a_send_before_the_program_is_ready_waits_instead_of_typing_into_the_void() {
             "typed before the program was ready"
         );
         std::fs::write(&gate, "").unwrap();
-        sending.join().unwrap()
+        serde_json::from_slice::<Value>(&sending.join().unwrap().stdout).unwrap()
     });
     assert!(answer["ready_ms"].as_u64().unwrap() >= 250, "{answer}");
     assert_eq!(home.screen(&id).trim(), "^[[200~kept^[[201~^M");
@@ -416,4 +418,247 @@ fn a_program_that_is_not_there_is_refused_with_the_reason() {
         text(&out.stderr)
     );
     assert_eq!(home.ok(&["ls"]), "", "a session was left behind");
+}
+
+/// A person's terminal: `tarae attach` on a pty of its own, whose output the test reads.
+struct Person {
+    child: std::process::Child,
+    master: std::fs::File,
+    seen: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+}
+
+impl Person {
+    fn attach(home: &Home, args: &[&str], cols: u16, rows: u16) -> Person {
+        use std::io::Read;
+        use std::os::fd::{FromRawFd, OwnedFd};
+        let (mut master, mut slave) = (0, 0);
+        let mut size = libc::winsize {
+            ws_row: rows,
+            ws_col: cols,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        // SAFETY: openpty fills the two descriptors; the name and termios arguments may be null.
+        let (master, slave) = unsafe {
+            let null = std::ptr::null_mut();
+            assert_eq!(
+                libc::openpty(&mut master, &mut slave, null, null.cast(), &mut size),
+                0
+            );
+            (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave))
+        };
+        let child = Command::new(env!("CARGO_BIN_EXE_tarae"))
+            .arg("attach")
+            .args(args)
+            .env("TARAE_HOME", &home.0)
+            .env_remove("TARAE_SESSION")
+            .stdin(slave.try_clone().unwrap())
+            .stdout(slave.try_clone().unwrap())
+            .stderr(slave)
+            .spawn()
+            .unwrap();
+        let master = std::fs::File::from(master);
+        let seen: std::sync::Arc<std::sync::Mutex<Vec<u8>>> = std::sync::Arc::default();
+        let (mut from, into) = (master.try_clone().unwrap(), std::sync::Arc::clone(&seen));
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 4096];
+            while let Ok(n @ 1..) = from.read(&mut buf) {
+                into.lock().unwrap().extend_from_slice(&buf[..n]);
+            }
+        });
+        Person {
+            child,
+            master,
+            seen,
+        }
+    }
+
+    fn types(&mut self, bytes: &[u8]) {
+        use std::io::Write;
+        self.master.write_all(bytes).unwrap();
+    }
+
+    fn sees(&self, what: &str) -> String {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let seen = text(&self.seen.lock().unwrap());
+            if seen.contains(what) {
+                return seen;
+            }
+            assert!(Instant::now() < deadline, "never saw {what:?} in {seen:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn leaves(&mut self) -> Option<i32> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                return status.code();
+            }
+            assert!(Instant::now() < deadline, "attach never returned");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+impl Drop for Person {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[test]
+fn a_person_can_look_in_type_leave_and_come_back() {
+    let home = Home::new();
+    let id = home
+        .run("stty -echo; echo was here before; while read l; do echo \"got $l\"; stty size; done");
+    home.until(&id, "the first line", |s| s.contains("was here before"));
+
+    let mut person = Person::attach(&home, &[&id], 77, 21);
+    person.sees("was here before");
+    person.types(b"hello\r");
+    person.sees("got hello");
+    person.sees("21 77");
+    assert_eq!(home.json(&["get", &id])["attached"], 1);
+    person.types(b"\x1d");
+    assert_eq!(person.leaves(), Some(0));
+    person.sees("detached");
+
+    let mut again = Person::attach(&home, &[&id], 77, 21);
+    again.sees("got hello");
+    // The key as a terminal in the kitty keyboard mode spells it.
+    again.types(b"\x1b[93;5u");
+    assert_eq!(again.leaves(), Some(0));
+    assert_eq!(home.json(&["get", &id])["exit"], Value::Null);
+}
+
+#[test]
+fn an_attached_person_gets_the_programs_exit_code() {
+    let home = Home::new();
+    let id = home.run("stty -echo; echo up; read l; exit 7");
+    let mut person = Person::attach(&home, &[&id], 80, 24);
+    person.sees("up");
+    person.types(b"\r");
+    assert_eq!(person.leaves(), Some(7));
+}
+
+#[test]
+fn a_watcher_neither_types_nor_resizes() {
+    let home = Home::new();
+    let id = home.run("stty -echo; echo up; while read l; do echo \"got $l\"; done");
+    let mut watcher = Person::attach(&home, &[&id, "--read-only"], 40, 10);
+    watcher.sees("up");
+    watcher.types(b"mine\r");
+    home.ok(&["send", "--raw", &id, "theirs"]);
+    let seen = watcher.sees("got theirs");
+    assert!(!seen.contains("got mine"), "{seen}");
+    assert!(!home.screen(&id).contains("got mine"));
+}
+
+#[test]
+fn a_question_the_program_asks_does_not_reach_the_persons_terminal() {
+    let home = Home::new();
+    let id = home
+        .run("stty raw -echo; echo up; read l; printf '\\033[c\\033[6nasked\\r\\n'; exec cat -v");
+    let mut person = Person::attach(&home, &[&id], 80, 24);
+    person.sees("up");
+    person.types(b"\n");
+    let seen = person.sees("asked");
+    assert!(
+        !seen.contains("\x1b[c") && !seen.contains("\x1b[6n"),
+        "{seen:?}"
+    );
+}
+
+#[test]
+fn an_attached_person_stays_attached_when_the_daemon_is_killed() {
+    let home = Home::new();
+    let id = home.run("stty -echo; echo up; while read l; do echo \"got $l\"; done");
+    let mut person = Person::attach(&home, &[&id], 80, 24);
+    person.sees("up");
+    // SAFETY: the pid is this test's own daemon.
+    unsafe { libc::kill(home.daemon_pid(), libc::SIGKILL) };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    // Keys pressed in the gap are lost with the daemon, so press until one lands.
+    while !text(&person.seen.lock().unwrap()).contains("got again") {
+        assert!(Instant::now() < deadline);
+        person.types(b"again\r");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    person.types(b"\x1d");
+    assert_eq!(person.leaves(), Some(0));
+}
+
+#[test]
+fn a_prompt_does_not_land_in_what_a_person_is_writing() {
+    let home = Home::new();
+    let id = home.run(SHOWS_INPUT);
+    let mut person = Person::attach(&home, &[&id], 80, 24);
+    person.types(b"half a sent");
+    home.until(&id, "the draft", |s| s.contains("half a sent"));
+
+    for verb in ["send", "paste"] {
+        let refused = home.cmd(&[verb, &id, "a prompt"]);
+        assert_eq!(refused.status.code(), Some(1));
+        let answer: Value = serde_json::from_slice(&refused.stdout).unwrap();
+        assert_eq!(answer["error"]["code"], "draft_present");
+    }
+    assert!(!home.screen(&id).contains("a prompt"));
+    home.ok(&["paste", "--force", &id, "forced"]);
+
+    person.types(b"\r");
+    home.until(&id, "the Enter", |s| s.contains("^M"));
+    home.ok(&["paste", &id, "after"]);
+    home.until(&id, "the paste", |s| s.contains("after"));
+}
+
+#[test]
+fn an_enter_that_only_broke_the_line_is_not_called_a_submit() {
+    let home = Home::new();
+    // Echoes everything, Enter included, and never acts on it: an input box that took the Enter as text.
+    let id = home.run(SHOWS_INPUT);
+    let sent = home.cmd(&["send", "--watch", "300", &id, "please fix the build"]);
+    let answer: Value = serde_json::from_slice(&sent.stdout).unwrap();
+    assert_eq!(answer["submitted"], "unconfirmed", "{answer}");
+    assert_eq!(sent.status.code(), Some(3));
+}
+
+#[test]
+fn events_tell_a_turn_from_start_to_end_without_being_asked() {
+    use std::io::{BufRead, BufReader};
+    let home = Home::new();
+    let id = home.run(WORKS_ON_ENTER);
+    home.until(&id, "ready", |s| s.contains("ready"));
+    let mut events = Command::new(env!("CARGO_BIN_EXE_tarae"))
+        .args(["events", &id])
+        .env("TARAE_HOME", &home.0)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(events.stdout.take().unwrap()).lines();
+    let mut next = |state: &str, settled: bool| loop {
+        let line: Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+        assert_eq!(line["session"], id.as_str());
+        if line["state"] == state && line["settled"] == settled {
+            break;
+        }
+    };
+    next("quiet", true);
+    home.ok(&["send", &id, "go"]);
+    next("working", false);
+    next("quiet", true);
+    home.ok(&["kill", &id]);
+    next("exited", true);
+    let _ = events.kill();
+    let _ = events.wait();
+}
+
+#[test]
+fn asking_about_the_daemon_does_not_start_one() {
+    let home = Home::new();
+    let info = home.cmd(&["daemon", "info"]);
+    assert_eq!(info.status.code(), Some(1));
+    assert!(!home.0.join("daemon.sock").exists());
 }

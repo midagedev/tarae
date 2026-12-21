@@ -9,6 +9,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -17,9 +18,9 @@ use tarae_ring::{ChildState, Writer};
 use tarae_vt::{BlockedKind, TaskState, TaskStatus};
 
 use crate::home;
-use crate::session::Session;
+use crate::session::{Follow, Session};
 use crate::sys::pty;
-use crate::wire::Spec;
+use crate::wire::{self, Spec, from_client, to_client};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -170,8 +171,12 @@ impl Daemon {
             return;
         };
         let mut out = stream;
-        for line in BufReader::new(read_half).lines() {
-            let Ok(line) = line else { return };
+        let mut requests = BufReader::new(read_half);
+        loop {
+            let mut line = String::new();
+            if !matches!(requests.read_line(&mut line), Ok(n) if n > 0) {
+                return;
+            }
             if line.trim().is_empty() {
                 continue;
             }
@@ -179,6 +184,27 @@ impl Daemon {
             let id = request.get("id").cloned().unwrap_or(Value::Null);
             let method = request.get("method").and_then(Value::as_str).unwrap_or("");
             let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
+            // These two take the connection over.
+            if matches!(method, "attach" | "events") {
+                let session = p_session(&params).then(|| self.find(&params)).transpose();
+                let refusal = match (method, session) {
+                    (_, Err(r)) => r,
+                    ("events", Ok(session)) => {
+                        self.events(&mut out, &id, session.as_deref(), &params);
+                        return;
+                    }
+                    (_, Ok(Some(session))) => {
+                        let _ = attach(&session, requests, out, &id, &params);
+                        return;
+                    }
+                    (_, Ok(None)) => refuse("bad_request", "which session? pass its id or label"),
+                };
+                let error = json!({"code": refusal.code, "message": refusal.message});
+                if writeln!(out, "{}", json!({"id": id, "error": error})).is_err() {
+                    return;
+                }
+                continue;
+            }
             let stop = method == "daemon.stop";
             let response = match self.call(method, &params) {
                 Ok(result) => json!({"id": id, "result": result}),
@@ -324,6 +350,56 @@ impl Daemon {
         }
     }
 
+    /// Writes a line whenever a session starts, ends, or changes what it can say about itself, until the caller
+    /// hangs up. The first lines describe the sessions as they are, so a caller needs no separate `list` that
+    /// something could slip past.
+    fn events(&self, out: &mut UnixStream, id: &Value, only: Option<&Session>, p: &Value) {
+        let quiet = Duration::from_millis(uint(p, "quiet_ms", 600));
+        let mut told: BTreeMap<String, Value> = BTreeMap::new();
+        if writeln!(out, "{}", json!({"id": id, "result": {"subscribed": true}})).is_err() {
+            return;
+        }
+        let _ = out.set_nonblocking(true);
+        loop {
+            let sessions: Vec<_> = self.sessions().values().cloned().collect();
+            let mut lines = Vec::new();
+            told.retain(|id, _| {
+                let here = sessions.iter().any(|s| s.id == *id);
+                if !here {
+                    lines.push(json!({"event": "removed", "session": id}));
+                }
+                here
+            });
+            for s in &sessions {
+                if only.is_some_and(|o| o.id != s.id) {
+                    continue;
+                }
+                let status = s.status();
+                let now = json!({
+                    "event": "status", "session": s.id, "label": s.label,
+                    "state": status.state, "source": status.source,
+                    "blocked_kind": status.blocked_kind, "settled": status.is_settled(quiet),
+                });
+                if told.get(&s.id) != Some(&now) {
+                    lines.push(now.clone());
+                    told.insert(s.id.clone(), now);
+                }
+            }
+            let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+            // A caller that does not read must not hold a thread for ever; it is cut off instead.
+            if !text.is_empty() && out.write_all(text.as_bytes()).is_err() {
+                return;
+            }
+            // Nothing is expected from the caller: an end of file is it hanging up.
+            match out.read(&mut [0u8; 256]) {
+                Ok(0) => return,
+                Err(e) if e.kind() != io::ErrorKind::WouldBlock => return,
+                _ => {}
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
     fn find(&self, p: &Value) -> Result<Arc<Session>, Refusal> {
         let wanted = match p.get("session") {
             Some(Value::String(s)) => s.clone(),
@@ -412,7 +488,7 @@ impl Daemon {
 
         let dir = home::session_dir(&self.home, &id);
         std::fs::create_dir_all(&dir)?;
-        let spec = Spec {
+        let mut spec = Spec {
             socket: dir.join("k.sock"),
             ring: home::ring_name(&self.home, &id).into(),
             ring_is_file: false,
@@ -425,7 +501,17 @@ impl Daemon {
             env,
         };
         let label = p.get("label").and_then(Value::as_str).map(str::to_owned);
-        let started = start_keeper(&spec).and_then(|pid| {
+        let mut keeper = start_keeper(&spec);
+        if keeper
+            .as_ref()
+            .is_err_and(|e| e.to_string().starts_with("ring:"))
+        {
+            // Containers get 64 MB of shared memory by default, a handful of sessions. A file works anywhere.
+            spec.ring = dir.join("ring").into();
+            spec.ring_is_file = true;
+            keeper = start_keeper(&spec);
+        }
+        let started = keeper.and_then(|pid| {
             write_meta(&dir, &spec, label.as_deref())?;
             let session = Session::adopt_new(id.clone(), label, dir.clone(), spec)?;
             Ok((pid, session))
@@ -447,6 +533,7 @@ impl Daemon {
         let text = text_of(p)?;
         let started = std::time::Instant::now();
         let raw = p.get("raw").and_then(Value::as_bool) == Some(true);
+        let force = p.get("force").and_then(Value::as_bool) == Some(true);
         if !raw {
             // A multi-line paste into something that is not taking pastes is a script run line by line.
             let ready = Duration::from_millis(uint(p, "ready_timeout_ms", 15_000));
@@ -459,6 +546,12 @@ impl Daemon {
             })?;
         }
         let waited_ready = started.elapsed();
+        if !force && session.has_draft() {
+            return Err(refuse(
+                "draft_present",
+                "a person attached to this session is writing something; pass force to paste into it anyway",
+            ));
+        }
         let settle = Duration::from_millis(uint(p, "settle_ms", 12));
         let settle_max = Duration::from_millis(uint(p, "settle_max_ms", 400));
         let pasted = if raw {
@@ -474,11 +567,12 @@ impl Daemon {
             "paste_ms": pasted.as_ref().map(|o| o.took.as_secs_f64() * 1000.0),
         });
         if submit {
-            let outcome = session.submit(Duration::from_millis(uint(p, "watch_ms", 1_000)))?;
-            out["submitted"] = json!(if outcome.evidence.is_some() {
-                "observed"
-            } else {
-                "unobserved"
+            let outcome = session.submit(Duration::from_millis(uint(p, "watch_ms", 1_000)), raw)?;
+            out["submitted"] = json!(match (outcome.evidence, outcome.redrew) {
+                (Some(_), _) => "observed",
+                // It drew, and the prompt is still where the cursor is: most likely a line break.
+                (None, true) => "unconfirmed",
+                (None, false) => "unobserved",
             });
             out["evidence"] = json!(outcome.evidence);
             out["submit_ms"] = json!(outcome.took.as_secs_f64() * 1000.0);
@@ -495,6 +589,102 @@ impl Daemon {
             session.wait_ended(Duration::from_millis(1_500));
         }
     }
+}
+
+/// Joins a person's terminal to `session` until either side leaves.
+fn attach(
+    session: &Arc<Session>,
+    mut requests: BufReader<UnixStream>,
+    mut out: UnixStream,
+    id: &Value,
+    p: &Value,
+) -> io::Result<()> {
+    struct Joined<'a>(&'a Session);
+    impl Drop for Joined<'_> {
+        fn drop(&mut self) {
+            self.0.attached.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+    session.attached.fetch_add(1, Ordering::Relaxed);
+    let _joined = Joined(session);
+
+    let read_only = p.get("read_only").and_then(Value::as_bool) == Some(true);
+    let (cols, rows) = (uint(p, "cols", 0) as u16, uint(p, "rows", 0) as u16);
+    if !read_only && cols > 1 && rows > 0 {
+        let _ = session.resize(cols, rows);
+    }
+    let answer = json!({"id": session.id, "label": session.label});
+    writeln!(out, "{}", json!({"id": id, "result": answer}))?;
+
+    let left = Arc::new(AtomicBool::new(false));
+    {
+        let (session, left) = (Arc::clone(session), Arc::clone(&left));
+        std::thread::Builder::new()
+            .name("attached".into())
+            .spawn(move || {
+                while let Ok((kind, payload)) = crate::attach::read_frame(&mut requests) {
+                    let done = match (kind, payload.as_slice()) {
+                        _ if read_only => Ok(()),
+                        (from_client::INPUT, bytes) => session.typed_by_person(bytes),
+                        (from_client::RESIZE, &[a, b, c, d]) => {
+                            let (cols, rows) =
+                                (u16::from_le_bytes([a, b]), u16::from_le_bytes([c, d]));
+                            if cols > 1 && rows > 0 {
+                                session.resize(cols, rows)
+                            } else {
+                                Ok(())
+                            }
+                        }
+                        _ => Ok(()),
+                    };
+                    if done.is_err() {
+                        break;
+                    }
+                }
+                left.store(true, Ordering::Release);
+                session.nudge();
+            })?;
+    }
+
+    let mut send = |kind: u8, payload: &[u8]| {
+        let mut framed = Vec::with_capacity(payload.len() + wire::FRAME_HEADER);
+        // Only a picture can be larger than a frame, and only as a run of frames does it still paint once.
+        let mut kind = kind;
+        for part in payload
+            .chunks(wire::FRAME_MAX)
+            .chain(payload.is_empty().then_some(&[][..]))
+        {
+            wire::frame(kind, part, &mut framed);
+            kind = to_client::OUTPUT;
+        }
+        out.write_all(&framed)
+    };
+    let (picture, mut pos) = session.picture();
+    send(to_client::REPAINT, &picture)?;
+    let mut buf = vec![0u8; 64 << 10];
+    while !left.load(Ordering::Acquire) {
+        match session.follow(pos, &mut buf, Duration::from_millis(500)) {
+            Follow::Bytes(n) => {
+                send(to_client::OUTPUT, &buf[..n])?;
+                pos += n as u64;
+            }
+            Follow::Nothing => {}
+            Follow::Behind => {
+                let (picture, at) = session.picture();
+                send(to_client::REPAINT, &picture)?;
+                pos = at;
+            }
+            Follow::Ended => {
+                send(to_client::ENDED, describe(session).to_string().as_bytes())?;
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn p_session(p: &Value) -> bool {
+    p.get("session").is_some_and(|s| !s.is_null())
 }
 
 fn uint(p: &Value, key: &str, default: u64) -> u64 {
@@ -517,6 +707,7 @@ fn status_json(status: &crate::session::Status) -> Value {
         "quiet_ms": status.quiet_ms,
         "ready": status.ready,
         "bracketed_paste": status.bracketed_paste,
+        "draft": status.draft,
     })
 }
 
@@ -536,6 +727,7 @@ fn describe(session: &Session) -> Value {
         "cwd": session.spec.cwd,
         "argv": session.spec.argv.iter().map(|a| a.to_string_lossy()).collect::<Vec<_>>(),
         "status": status_json(&status),
+        "attached": session.attached.load(Ordering::Relaxed),
         "output_bytes": session.head(),
     })
 }
