@@ -1,0 +1,18 @@
+[package]
+name = "tarae-ring"
+description = "The per-session shared ring between a tarae keeper (writer) and the daemon (reader)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# Only for shm_open / shm_unlink / mmap / munmap. Files go through std.
+libc = "0.2"
+
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true
