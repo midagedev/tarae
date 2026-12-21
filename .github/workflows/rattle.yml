@@ -23,6 +23,13 @@ jobs:
           rattle-run --release --build-only -o /tmp/rt $B
           rattle-run --proved --release --build-only -o /tmp/rtp $B
           for i in 1 2 3 4 5; do for x in r3 r3v3 rt rtp; do echo "$x $(/tmp/$x)"; done; done
+      - name: no text closes its own paste
+        run: |
+          rattle-run --proved --build-only rattle/paste
+          cp -R rattle/paste /tmp/broken && sed -i 's/Rattle\.paste/Rattle.broken/g' /tmp/broken/proofs/*.antt
+          sed -i 's/if next < 6 {/if next < 7 {/' /tmp/broken/src/main.rt
+          if rattle-run --proved --build-only /tmp/broken > /tmp/broken.log 2>&1; then echo "the broken encoder was proved"; exit 1; fi
+          grep -q "goal" /tmp/broken.log
   mac:
     runs-on: macos-latest
     timeout-minutes: 15

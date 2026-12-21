@@ -1,0 +1,20 @@
+-- What a terminal does with pasted bytes: it leaves the paste when it has read ESC [ 2 0 1 ~.
+
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb
+from std.Bool use cond
+from std.List use List, foldl
+
+-- How much of the closing sequence the bytes so far end with. ESC is only its first byte,
+-- so after a mismatch only an ESC can begin it again. Six is outside the paste, for good.
+abbrev pub step : ℕ → ℕ → ℕ
+step seen byte =
+  cond (eqb seen 6) 6 (cond (eqb byte 27) 1
+    (cond (eqb seen 1) (cond (eqb byte 91) 2 0)
+    (cond (eqb seen 2) (cond (eqb byte 50) 3 0)
+    (cond (eqb seen 3) (cond (eqb byte 48) 4 0)
+    (cond (eqb seen 4) (cond (eqb byte 49) 5 0)
+    (cond (eqb seen 5) (cond (eqb byte 126) 6 0) 0))))))
+
+abbrev pub reads : List ℕ → ℕ
+reads bytes = foldl step 0 bytes

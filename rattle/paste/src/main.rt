@@ -1,0 +1,49 @@
+//! The bytes of a paste, with a proof that no text can close its own bracket.
+
+#[total]
+fn step(seen: u8, byte: u8) -> u8
+    ensures { result ≡ specs.step seen byte }
+{
+    if seen == 6 {
+        6
+    } else if byte == 27 {
+        1
+    } else if seen == 1 {
+        if byte == 91 { 2 } else { 0 }
+    } else if seen == 2 {
+        if byte == 50 { 3 } else { 0 }
+    } else if seen == 3 {
+        if byte == 48 { 4 } else { 0 }
+    } else if seen == 4 {
+        if byte == 49 { 5 } else { 0 }
+    } else if seen == 5 {
+        if byte == 126 { 6 } else { 0 }
+    } else {
+        0
+    }
+}
+
+/// The text without the bytes that would close the paste.
+fn inside(text: &[u8]) -> Vec<u8>
+    ensures { specs.reads result < 6 }
+{
+    let mut out = Vec::new();
+    let mut seen = 0;
+    for &byte in text {
+        let next = step(seen, byte);
+        if next < 6 {
+            out.push(byte);
+            seen = next;
+        }
+    }
+    out
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let out = inside(b"a\x1b\x1b[201~[201~b");
+    for &byte in out.as_slice() {
+        println!("{}", byte);
+    }
+    0
+}

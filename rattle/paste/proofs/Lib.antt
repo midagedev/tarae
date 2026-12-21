@@ -1,0 +1,24 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from Rattle.paste.crate.needs use inside-loop-byte-preserved-goal
+from Rattle.paste.specs use reads, step
+from Prim.Native.Nat use ℕ
+from std.List use List, [], foldl, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ◌≡◌, refl
+
+-- Reading one more byte is one more step.
+one_more-from : (seen : ℕ) (bytes : List ℕ) (byte : ℕ)
+    → foldl step seen (bytes ++ [ byte ]) ≡ step (foldl step seen bytes) byte
+one_more-from seen [] byte = refl
+one_more-from seen (first ∷ rest) byte = one_more-from (step seen first) rest byte
+
+one_more : (bytes : List ℕ) (byte : ℕ) → reads (bytes ++ [ byte ]) ≡ step (reads bytes) byte
+one_more = one_more-from 0
+
+pub inside-loop-byte-preserved {𝓁} : inside-loop-byte-preserved-goal {𝓁}
+inside-loop-byte-preserved known = elim known.if-next-lt6.branch [
+    inl way ↦ grind_qf (one_more known.loop-byte.out known.in-Some.field-0.now)
+  | inr way ↦ grind_qf ]

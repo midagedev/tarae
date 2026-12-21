@@ -1,0 +1,12 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.paste.crate.given use inside-given
+from Rattle.paste.specs use reads
+from Prim.Native.Nat use ℕ, ◌<◌
+from std.Path use ◌≡◌
+
+abbrev pub inside {𝓁} : inside-given {𝓁, _}
+inside = record {
+  loop-byte = λ now. (now.seen ≡ reads now.out) × (now.seen < 6);
+}
