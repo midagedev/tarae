@@ -1,0 +1,218 @@
+//! The processes below a program, read from the OS.
+//!
+//! This is how tarae knows an agent is busy when the agent does not say so: a build, a test run or a `sleep` the
+//! turn started is a live descendant. An agent's permanent helpers (language servers, MCP servers) are
+//! descendants too, which is why every entry carries when it started: the caller compares against the moment a
+//! prompt was submitted.
+
+use std::collections::HashMap;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Proc {
+    pub pid: i32,
+    pub ppid: i32,
+    /// Microseconds since the Unix epoch.
+    pub started_us: u64,
+}
+
+/// Every live process below `root`, at any depth. `root` itself is not included.
+///
+/// The table is read once, so a process forked during the read may be missing; the caller polls.
+pub fn descendants(root: i32) -> Vec<Proc> {
+    below(root, &table())
+}
+
+fn below(root: i32, all: &[Proc]) -> Vec<Proc> {
+    let mut children: HashMap<i32, Vec<Proc>> = HashMap::new();
+    for p in all {
+        children.entry(p.ppid).or_default().push(*p);
+    }
+    let mut out = Vec::new();
+    let mut stack = vec![root];
+    while let Some(pid) = stack.pop() {
+        for child in children.get(&pid).into_iter().flatten() {
+            // A pid that is its own ancestor cannot happen in a consistent table, but the table is not a
+            // snapshot; never loop on it.
+            if child.pid != root && !out.iter().any(|p: &Proc| p.pid == child.pid) {
+                out.push(*child);
+                stack.push(child.pid);
+            }
+        }
+    }
+    out
+}
+
+#[cfg(target_os = "macos")]
+fn table() -> Vec<Proc> {
+    // SAFETY: a null buffer asks for the count.
+    let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+    if count <= 0 {
+        return Vec::new();
+    }
+    // Room for processes born between the two calls.
+    let mut pids = vec![0 as libc::pid_t; count as usize + 64];
+    let bytes = (pids.len() * size_of::<libc::pid_t>()) as libc::c_int;
+    // SAFETY: the buffer is valid for `bytes`.
+    let filled = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
+    if filled <= 0 {
+        return Vec::new();
+    }
+    pids.truncate(filled as usize);
+    let mut out = Vec::with_capacity(pids.len());
+    for pid in pids {
+        // SAFETY: zeroed is a valid proc_bsdinfo, and the kernel writes at most its size.
+        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let size = size_of::<libc::proc_bsdinfo>() as libc::c_int;
+        // SAFETY: the out-pointer is valid for `size` bytes.
+        let n = unsafe {
+            libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size)
+        };
+        // Other users' processes answer nothing; they cannot be descendants of ours.
+        if n == size {
+            out.push(Proc {
+                pid,
+                ppid: info.pbi_ppid as i32,
+                started_us: info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec,
+            });
+        }
+    }
+    out
+}
+
+#[cfg(target_os = "linux")]
+fn table() -> Vec<Proc> {
+    let Ok(dir) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    let boot_us = boot_time_us();
+    // SAFETY: sysconf has no preconditions.
+    let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as u64;
+    let mut out = Vec::new();
+    for entry in dir.flatten() {
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|s| s.parse::<i32>().ok())
+        else {
+            continue;
+        };
+        let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {
+            continue;
+        };
+        if let Some((ppid, start_ticks)) = parse_stat(&stat) {
+            out.push(Proc {
+                pid,
+                ppid,
+                started_us: boot_us + start_ticks * 1_000_000 / ticks,
+            });
+        }
+    }
+    out
+}
+
+/// `ppid` and `starttime` from a `/proc/<pid>/stat` line. The command name sits in parentheses and may contain
+/// spaces and parentheses, so fields are counted from the last `)`.
+#[cfg(any(target_os = "linux", test))]
+fn parse_stat(stat: &str) -> Option<(i32, u64)> {
+    let rest = &stat[stat.rfind(')')? + 1..];
+    let mut fields = rest.split_ascii_whitespace();
+    // After the name: state(3) ppid(4) … starttime(22).
+    let ppid = fields.nth(1)?.parse().ok()?;
+    let start = fields.nth(17)?.parse().ok()?;
+    Some((ppid, start))
+}
+
+#[cfg(target_os = "linux")]
+fn boot_time_us() -> u64 {
+    std::fs::read_to_string("/proc/stat")
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find_map(|l| l.strip_prefix("btime ")?.trim().parse::<u64>().ok())
+        })
+        .unwrap_or(0)
+        * 1_000_000
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::{Command, Stdio};
+
+    #[test]
+    fn a_grandchild_is_found_and_gone_once_it_exits() {
+        let before = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_micros() as u64;
+        let mut sh = Command::new("/bin/sh")
+            .args(["-c", "sleep 30 & wait"])
+            .stdin(Stdio::null())
+            .spawn()
+            .expect("sh");
+        let me = std::process::id() as i32;
+        let found = (0..200).find_map(|_| {
+            let all = descendants(me);
+            let child = all.iter().find(|p| p.pid == sh.id() as i32)?;
+            let grand = all.iter().find(|p| p.ppid == child.pid)?;
+            Some((*child, *grand))
+        });
+        let (child, grand) = found.unwrap_or_else(|| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            panic!("no grandchild below {me}: {:?}", descendants(me))
+        });
+        assert_eq!(child.ppid, me);
+        // Start times are what tell a turn's work from a permanent helper; one second of slack for clock grain.
+        assert!(
+            grand.started_us + 1_000_000 >= before,
+            "{grand:?} vs {before}"
+        );
+
+        // SAFETY: signals the two processes this test started.
+        unsafe {
+            libc::kill(grand.pid, libc::SIGKILL);
+        }
+        sh.wait().expect("wait");
+        assert!(
+            descendants(me)
+                .iter()
+                .all(|p| p.pid != grand.pid && p.pid != child.pid)
+        );
+    }
+
+    #[test]
+    fn a_table_with_a_cycle_does_not_loop() {
+        let all = [
+            Proc {
+                pid: 2,
+                ppid: 1,
+                started_us: 0,
+            },
+            Proc {
+                pid: 3,
+                ppid: 2,
+                started_us: 0,
+            },
+            Proc {
+                pid: 1,
+                ppid: 3,
+                started_us: 0,
+            },
+            Proc {
+                pid: 9,
+                ppid: 8,
+                started_us: 0,
+            },
+        ];
+        let mut pids: Vec<i32> = below(1, &all).iter().map(|p| p.pid).collect();
+        pids.sort_unstable();
+        assert_eq!(pids, [2, 3]);
+    }
+
+    #[test]
+    fn a_stat_line_with_parentheses_in_the_name_parses() {
+        let line = "4242 (a b) c)) S 17 4242 4242 0 -1 4194304 1 2 3 4 5 6 7 8 20 0 1 0 987654 1 2";
+        assert_eq!(parse_stat(line), Some((17, 987_654)));
+        assert_eq!(parse_stat("garbage"), None);
+    }
+}

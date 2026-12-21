@@ -1,0 +1,23 @@
+[package]
+name = "tarae"
+version = "0.0.0"
+description = "Keeps terminal programs alive and lets other programs talk to them"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+# MIT/Apache-2.0. The pty, fork/exec, process table and socket calls have no std equivalent.
+libc = "0.2"
+tarae-ring = { path = "../tarae-ring" }
+tarae-vt = { path = "../tarae-vt" }
+# MIT/Apache-2.0. The public API is JSON, one object per line; the keeper never touches it.
+serde_json = "1"
+
+[dev-dependencies]
+libc = "0.2"
+serde_json = "1"
+
+[lints]
+workspace = true

@@ -1,0 +1,13 @@
+//! tarae keeps terminal programs alive and lets other programs talk to them.
+//!
+//! The binary is three programs in one: the keeper (one per session, holds the terminal), the daemon (derives
+//! screens and status from what keepers recorded) and the command line. See `docs/design.md`.
+
+pub mod cli;
+pub mod client;
+pub mod daemon;
+pub mod home;
+pub mod keeper;
+pub mod session;
+pub mod sys;
+pub mod wire;

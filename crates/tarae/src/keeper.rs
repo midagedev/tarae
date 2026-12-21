@@ -1,0 +1,490 @@
+//! The keeper: one process per session, and the only one that ever holds the terminal.
+//!
+//! It copies what the program prints into the session's ring, types what the daemon hands it, and says when the
+//! program is gone. It interprets nothing beyond the mode latch, has one thread, allocates no more than its two
+//! bounded queues after start-up, and depends on no daemon being alive: with nobody connected it keeps copying.
+
+use std::collections::VecDeque;
+use std::io::{self, Read, Write};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::sync::atomic::{AtomicI32, Ordering};
+
+use tarae_ring::{Backing, ChildState, Layout, ModeLatch, Writer};
+
+use crate::sys::pty;
+use crate::wire::{self, Parsed, Spec, to_daemon, to_keeper};
+
+/// Input accepted from the daemon but not yet taken by the program. Past this the keeper stops reading the
+/// daemon, so a program that never reads its input stalls its sender, not the keeper's memory.
+const INPUT_QUEUE_MAX: usize = 4 << 20;
+const READ_CHUNK: usize = 64 << 10;
+
+/// Entry point of `tarae __keeper`: the spec arrives on stdin, one line of verdict leaves on stdout.
+///
+/// The process that was started exits at once and the session continues in its orphaned child, so whoever
+/// started the keeper has nothing to reap and nothing to keep alive.
+pub fn main() -> ! {
+    let mut raw = Vec::new();
+    if io::stdin().lock().read_to_end(&mut raw).is_err() {
+        verdict_and_exit("err reading the spec");
+    }
+    let Some(spec) = Spec::decode(&raw) else {
+        verdict_and_exit("err the spec does not parse")
+    };
+
+    // SAFETY: this process has one thread and the child continues with a full copy of it.
+    match unsafe { libc::fork() } {
+        -1 => verdict_and_exit("err fork"),
+        0 => {}
+        // SAFETY: nothing here needs unwinding or flushing; the child owns the session from now on.
+        _ => unsafe { libc::_exit(0) },
+    }
+    // SAFETY: a new session, so no terminal hang-up or job-control signal of the starter reaches the keeper.
+    unsafe { libc::setsid() };
+
+    match Keeper::start(&spec) {
+        Ok(mut keeper) => {
+            let pid = keeper.child_pid;
+            verdict(&format!("ok {pid}"));
+            detach_stdio();
+            keeper.run();
+            let _ = std::fs::remove_file(&spec.socket);
+            std::process::exit(0)
+        }
+        Err(why) => verdict_and_exit(&format!("err {why}")),
+    }
+}
+
+fn verdict(line: &str) {
+    let mut out = io::stdout().lock();
+    let _ = writeln!(out, "{line}");
+    let _ = out.flush();
+}
+
+fn verdict_and_exit(line: &str) -> ! {
+    verdict(line);
+    std::process::exit(1)
+}
+
+/// Lets go of whatever the starter passed as stdio, so its pipes see end-of-file once the verdict is out.
+fn detach_stdio() {
+    if let Ok(null) = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/null")
+    {
+        for fd in 0..3 {
+            // SAFETY: dup2 onto the three standard descriptors of this process.
+            unsafe { libc::dup2(null.as_raw_fd(), fd) };
+        }
+    }
+}
+
+/// Write end of the pipe the signal handler pokes.
+static SIGNAL_PIPE: AtomicI32 = AtomicI32::new(-1);
+
+extern "C" fn on_signal(signal: libc::c_int) {
+    let fd = SIGNAL_PIPE.load(Ordering::Relaxed);
+    let byte = [if signal == libc::SIGCHLD { b'c' } else { b't' }];
+    // SAFETY: write is async-signal-safe; the pipe is non-blocking, and a full pipe already holds a wake-up.
+    unsafe { libc::write(fd, byte.as_ptr().cast(), 1) };
+}
+
+struct Keeper {
+    ring: Writer,
+    latch: ModeLatch,
+    modes: u32,
+    master: OwnedFd,
+    /// False once the terminal reported end of output.
+    master_open: bool,
+    child_pid: libc::pid_t,
+    child_gone: bool,
+    listener: UnixListener,
+    daemon: Option<Daemon>,
+    signals: OwnedFd,
+    /// Bytes for the program, oldest first.
+    input: VecDeque<u8>,
+}
+
+struct Daemon {
+    stream: UnixStream,
+    /// Bytes received and not yet a whole frame.
+    inbox: Vec<u8>,
+    /// Frames for the daemon that its socket would not take yet.
+    outbox: Vec<u8>,
+}
+
+impl Keeper {
+    fn start(spec: &Spec) -> Result<Keeper, String> {
+        let backing = if spec.ring_is_file {
+            Backing::File {
+                path: spec.ring.clone().into(),
+            }
+        } else {
+            Backing::Shm {
+                name: spec.ring.to_string_lossy().into_owned(),
+            }
+        };
+        let layout = Layout {
+            ring_bytes: spec.ring_bytes as usize,
+            checkpoint_bytes: spec.checkpoint_bytes as usize,
+        };
+        let ring = Writer::create(&backing, layout).map_err(|e| format!("ring: {e}"))?;
+        // From here on a failure leaves no ring behind: nothing was ever written to it.
+        let fail = |what: String| {
+            let _ = Writer::unlink(&backing);
+            what
+        };
+
+        let _ = std::fs::remove_file(&spec.socket);
+        let listener =
+            UnixListener::bind(&spec.socket).map_err(|e| fail(format!("socket: {e}")))?;
+        listener
+            .set_nonblocking(true)
+            .map_err(|e| fail(format!("socket: {e}")))?;
+
+        let signals = signal_pipe().map_err(|e| fail(format!("signals: {e}")))?;
+
+        let child = pty::spawn(&pty::Command {
+            argv: &spec.argv,
+            cwd: &spec.cwd,
+            env: &spec.env,
+            cols: spec.cols,
+            rows: spec.rows,
+        })
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&spec.socket);
+            fail(e.to_string())
+        })?;
+        set_nonblocking(child.master.as_raw_fd());
+        ring.set_child(ChildState::Running {
+            pid: child.pid as u32,
+        });
+
+        Ok(Keeper {
+            ring,
+            latch: ModeLatch::default(),
+            modes: 0,
+            master: child.master,
+            master_open: true,
+            child_pid: child.pid,
+            child_gone: false,
+            listener,
+            daemon: None,
+            signals,
+            input: VecDeque::new(),
+        })
+    }
+
+    /// Runs until the program is gone and its last byte is in the ring.
+    fn run(&mut self) {
+        let mut chunk = vec![0u8; READ_CHUNK];
+        while self.master_open || !self.child_gone {
+            let mut fds = [
+                pollfd(self.signals.as_raw_fd(), libc::POLLIN),
+                pollfd(self.listener.as_raw_fd(), libc::POLLIN),
+                pollfd(-1, 0),
+                pollfd(-1, 0),
+            ];
+            if self.master_open {
+                let want = if self.input.is_empty() {
+                    libc::POLLIN
+                } else {
+                    libc::POLLIN | libc::POLLOUT
+                };
+                fds[2] = pollfd(self.master.as_raw_fd(), want);
+            }
+            if let Some(daemon) = &self.daemon {
+                let mut want = 0;
+                if self.input.len() < INPUT_QUEUE_MAX {
+                    want |= libc::POLLIN;
+                }
+                if !daemon.outbox.is_empty() {
+                    want |= libc::POLLOUT;
+                }
+                fds[3] = pollfd(daemon.stream.as_raw_fd(), want);
+            }
+            // SAFETY: the array is valid for its length.
+            if unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, -1) } < 0 {
+                continue; // interrupted by a signal; its byte is in the pipe
+            }
+
+            // Output first: a program's last words must reach the ring before its exit is acted on.
+            if fds[2].revents != 0 {
+                if fds[2].revents & libc::POLLOUT != 0 {
+                    self.type_input();
+                }
+                self.copy_output(&mut chunk);
+            }
+            if fds[0].revents != 0 {
+                self.on_signals();
+            }
+            if fds[1].revents != 0 {
+                self.accept();
+            }
+            if fds[3].revents != 0 {
+                self.serve_daemon();
+            }
+            self.wake_reader();
+        }
+        self.say(to_daemon::GONE);
+        if let Some(daemon) = &mut self.daemon {
+            // The last frame, and the keeper is about to exit: this one write may wait for the daemon.
+            let _ = daemon.stream.set_nonblocking(false);
+            let _ = daemon
+                .stream
+                .set_write_timeout(Some(std::time::Duration::from_secs(2)));
+            let _ = daemon.stream.write_all(&daemon.outbox);
+        }
+    }
+
+    fn copy_output(&mut self, chunk: &mut [u8]) {
+        loop {
+            // SAFETY: the buffer is valid for its length.
+            let n = unsafe {
+                libc::read(
+                    self.master.as_raw_fd(),
+                    chunk.as_mut_ptr().cast(),
+                    chunk.len(),
+                )
+            };
+            if n > 0 {
+                let bytes = &chunk[..n as usize];
+                self.ring.write(bytes);
+                let modes = self.latch.feed(bytes);
+                if modes.bits() != self.modes {
+                    self.modes = modes.bits();
+                    self.ring.set_modes(modes);
+                }
+                if (n as usize) < chunk.len() {
+                    return;
+                }
+                continue;
+            }
+            let err = io::Error::last_os_error();
+            if n < 0
+                && matches!(
+                    err.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                )
+            {
+                return;
+            }
+            // Zero bytes, or EIO: the last process holding the terminal let go of it.
+            self.master_open = false;
+            self.input.clear();
+            return;
+        }
+    }
+
+    fn type_input(&mut self) {
+        while !self.input.is_empty() {
+            let (front, _) = self.input.as_slices();
+            // SAFETY: the slice is valid for its length.
+            let n =
+                unsafe { libc::write(self.master.as_raw_fd(), front.as_ptr().cast(), front.len()) };
+            if n <= 0 {
+                return; // full, or gone; either way the poll loop decides what happens next
+            }
+            self.input.drain(..n as usize);
+        }
+    }
+
+    fn on_signals(&mut self) {
+        let mut buf = [0u8; 64];
+        // SAFETY: the buffer is valid for its length; the pipe is non-blocking.
+        let n = unsafe { libc::read(self.signals.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
+        if n <= 0 {
+            return;
+        }
+        if buf[..n as usize].contains(&b't') {
+            // Asked to stop: the session ends the way a closed terminal window ends it.
+            self.signal_program(libc::SIGHUP);
+        }
+        let mut status = 0;
+        // SAFETY: reaps only the program this keeper started.
+        if !self.child_gone
+            && unsafe { libc::waitpid(self.child_pid, &mut status, libc::WNOHANG) }
+                == self.child_pid
+        {
+            self.child_gone = true;
+            let pid = self.child_pid as u32;
+            self.ring.set_child(if libc::WIFSIGNALED(status) {
+                ChildState::Signaled {
+                    pid,
+                    signal: libc::WTERMSIG(status),
+                }
+            } else {
+                ChildState::Exited {
+                    pid,
+                    code: libc::WEXITSTATUS(status),
+                }
+            });
+        }
+    }
+
+    fn signal_program(&self, signal: i32) {
+        if !self.child_gone {
+            // SAFETY: the program leads its own process group (it is a session leader), and it has not been
+            // reaped, so the group id still names it.
+            unsafe { libc::kill(-self.child_pid, signal) };
+        }
+    }
+
+    fn accept(&mut self) {
+        // The newest connection is the daemon: an older one belongs to a daemon that restarted or died.
+        while let Ok((stream, _)) = self.listener.accept() {
+            if stream.set_nonblocking(true).is_ok() {
+                self.daemon = Some(Daemon {
+                    stream,
+                    inbox: Vec::new(),
+                    outbox: Vec::new(),
+                });
+            }
+        }
+    }
+
+    fn serve_daemon(&mut self) {
+        let Some(daemon) = &mut self.daemon else {
+            return;
+        };
+        if !daemon.outbox.is_empty() {
+            match daemon.stream.write(&daemon.outbox) {
+                Ok(n) => drop(daemon.outbox.drain(..n)),
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                    ) => {}
+                Err(_) => return self.daemon = None,
+            }
+        }
+        if self.input.len() >= INPUT_QUEUE_MAX {
+            return;
+        }
+        let mut buf = [0u8; 16 << 10];
+        match daemon.stream.read(&mut buf) {
+            Ok(0) => return self.daemon = None,
+            Ok(n) => daemon.inbox.extend_from_slice(&buf[..n]),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                ) =>
+            {
+                return;
+            }
+            Err(_) => return self.daemon = None,
+        }
+        let mut inbox = std::mem::take(&mut daemon.inbox);
+        let mut at = 0;
+        loop {
+            match wire::parse(&inbox[at..]) {
+                Parsed::Frame {
+                    kind,
+                    payload,
+                    used,
+                } => {
+                    self.obey(kind, payload);
+                    at += used;
+                }
+                Parsed::NeedMore => break,
+                Parsed::TooLarge => return self.daemon = None,
+            }
+        }
+        inbox.drain(..at);
+        if let Some(daemon) = &mut self.daemon {
+            daemon.inbox = inbox;
+        }
+        if !self.input.is_empty() {
+            self.type_input();
+        }
+    }
+
+    fn obey(&mut self, kind: u8, payload: &[u8]) {
+        match kind {
+            to_keeper::INPUT if self.master_open => self.input.extend(payload),
+            to_keeper::RESIZE if payload.len() == 4 => {
+                let cols = u16::from_le_bytes([payload[0], payload[1]]);
+                let rows = u16::from_le_bytes([payload[2], payload[3]]);
+                let _ = pty::resize(&self.master, cols, rows);
+            }
+            to_keeper::SIGNAL if payload.len() == 4 => {
+                self.signal_program(i32::from_le_bytes([
+                    payload[0], payload[1], payload[2], payload[3],
+                ]));
+            }
+            // A newer daemon may know frames this keeper does not.
+            _ => {}
+        }
+    }
+
+    /// One wake-up frame per time the reader parked, sent only when there is something new for it.
+    fn wake_reader(&mut self) {
+        if self.daemon.is_some() && self.ring.take_reader_waiting() {
+            self.say(to_daemon::WAKE);
+        }
+    }
+
+    fn say(&mut self, kind: u8) {
+        let Some(daemon) = &mut self.daemon else {
+            return;
+        };
+        wire::frame(kind, &[], &mut daemon.outbox);
+        match daemon.stream.write(&daemon.outbox) {
+            Ok(n) => drop(daemon.outbox.drain(..n)),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                ) => {}
+            Err(_) => self.daemon = None,
+        }
+    }
+}
+
+fn pollfd(fd: RawFd, events: libc::c_short) -> libc::pollfd {
+    libc::pollfd {
+        fd,
+        events,
+        revents: 0,
+    }
+}
+
+fn set_nonblocking(fd: RawFd) {
+    // SAFETY: fcntl on a descriptor this process owns.
+    unsafe {
+        let flags = libc::fcntl(fd, libc::F_GETFL);
+        libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
+    }
+}
+
+/// Routes SIGCHLD and SIGTERM into a pipe the poll loop reads, and makes the keeper deaf to the signals that
+/// kill bystanders: a closed terminal, a Ctrl-C in the shell that started the daemon, a vanished daemon socket.
+fn signal_pipe() -> io::Result<OwnedFd> {
+    let mut fds = [-1 as RawFd; 2];
+    // SAFETY: the array has room for both descriptors.
+    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    for fd in fds {
+        set_nonblocking(fd);
+        // SAFETY: fcntl on a descriptor this process owns.
+        unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
+    }
+    SIGNAL_PIPE.store(fds[1], Ordering::Relaxed);
+    // SAFETY: the handler only calls write(2); zeroed sigaction is a valid starting value.
+    unsafe {
+        let mut action: libc::sigaction = std::mem::zeroed();
+        action.sa_sigaction = on_signal as extern "C" fn(libc::c_int) as usize;
+        action.sa_flags = libc::SA_RESTART | libc::SA_NOCLDSTOP;
+        libc::sigemptyset(&mut action.sa_mask);
+        libc::sigaction(libc::SIGCHLD, &action, std::ptr::null_mut());
+        libc::sigaction(libc::SIGTERM, &action, std::ptr::null_mut());
+        for ignored in [libc::SIGHUP, libc::SIGINT, libc::SIGPIPE, libc::SIGQUIT] {
+            libc::signal(ignored, libc::SIG_IGN);
+        }
+        Ok(OwnedFd::from_raw_fd(fds[0]))
+    }
+}

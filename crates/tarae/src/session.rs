@@ -1,0 +1,658 @@
+//! One session as the daemon holds it: the ring it reads, the screen it derives, and what it tells callers.
+//!
+//! Nothing here is the session itself. The keeper and its ring are; this is a view that can be dropped and
+//! rebuilt at any time, which is what lets the daemon crash or be upgraded under running programs.
+
+use std::collections::HashSet;
+use std::io::{self, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use tarae_ring::{Backing, ChildState, Modes as LatchedModes, Reader};
+use tarae_vt::{Effect, SessionState, SnapshotOpts, StatusSource, TaskStatus, Terminal, TextOpts};
+
+use crate::sys::proc;
+use crate::wire::{self, Spec, to_daemon, to_keeper};
+
+const SCROLLBACK_LINES: usize = 10_000;
+/// How much scrollback a checkpoint tries to carry; it falls back to the screen alone when that does not fit.
+const CHECKPOINT_HISTORY: usize = 2_000;
+
+pub struct Session {
+    pub id: String,
+    pub label: Option<String>,
+    pub dir: PathBuf,
+    pub backing: Backing,
+    pub spec: Spec,
+    reader: Reader,
+    state: Mutex<State>,
+    /// Signalled whenever the screen, the status or the life of the session changed.
+    changed: Condvar,
+    /// The way to the keeper; `None` once it is gone.
+    keeper: Mutex<Option<UnixStream>>,
+    epoch: Instant,
+}
+
+struct State {
+    term: Terminal,
+    /// Ring position the terminal has been fed up to.
+    pos: u64,
+    /// Positions below this were replayed history: nothing in them may be answered.
+    live_from: u64,
+    /// Bumped on every feed, so a waiter can tell "new output" from a spurious wake-up.
+    output_seq: u64,
+    last_output: Instant,
+    /// True when the ring had already dropped bytes the screen would have needed.
+    partial: bool,
+    /// The keeper said the program is gone, or the keeper itself is.
+    ended: bool,
+    /// The program's helpers: descendants that were alive before a prompt was submitted, and so say nothing
+    /// about whether a turn is running.
+    baseline: Option<HashSet<i32>>,
+    last_checkpoint: u64,
+}
+
+/// What a caller is told about a session's state, and how tarae knows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Status {
+    /// `working`, `idle`, `done`, `blocked`, `error`, `quiet`, `exited` or `lost`.
+    pub state: &'static str,
+    /// `reported`, `osc7501`, `osc133`, `children`, `output` or `keeper`.
+    pub source: &'static str,
+    pub blocked_kind: Option<&'static str>,
+    /// Descendants of the program that the last submit, or the program's start-up, cannot account for.
+    pub busy_children: usize,
+    pub quiet_ms: u64,
+    /// A paste will be taken as a paste, and nothing says the program is in the middle of a turn.
+    pub ready: bool,
+    pub bracketed_paste: bool,
+    pub child: ChildState,
+}
+
+impl Status {
+    /// The source is the program's own word, not an inference.
+    pub fn is_stated(&self) -> bool {
+        matches!(self.source, "reported" | "osc7501" | "osc133")
+    }
+}
+
+impl Session {
+    /// Attaches to a session whose keeper has just been started by this daemon: everything in the ring is live.
+    pub fn adopt_new(
+        id: String,
+        label: Option<String>,
+        dir: PathBuf,
+        spec: Spec,
+    ) -> io::Result<Arc<Session>> {
+        Self::open(id, label, dir, spec, true)
+    }
+
+    /// Attaches to a session found on disk after a daemon start: what the ring already holds is history.
+    pub fn recover(
+        id: String,
+        label: Option<String>,
+        dir: PathBuf,
+        spec: Spec,
+    ) -> io::Result<Arc<Session>> {
+        Self::open(id, label, dir, spec, false)
+    }
+
+    fn open(
+        id: String,
+        label: Option<String>,
+        dir: PathBuf,
+        spec: Spec,
+        fresh: bool,
+    ) -> io::Result<Arc<Session>> {
+        let backing = if spec.ring_is_file {
+            Backing::File {
+                path: spec.ring.clone().into(),
+            }
+        } else {
+            Backing::Shm {
+                name: spec.ring.to_string_lossy().into_owned(),
+            }
+        };
+        let reader = Reader::open(&backing)?;
+        let keeper = UnixStream::connect(&spec.socket).ok();
+
+        let mut term = Terminal::new(spec.cols, spec.rows, SCROLLBACK_LINES);
+        let head = reader.head();
+        let oldest = reader.oldest();
+        let (mut pos, mut partial) = (0, false);
+        if !fresh {
+            let checkpoint = reader.read_checkpoint();
+            let restored = checkpoint
+                .as_ref()
+                .and_then(|(at, payload)| Some((*at, decode_checkpoint(payload)?)));
+            match restored {
+                Some((at, (cols, rows, snapshot))) if at >= oldest && at <= head => {
+                    term = Terminal::new(cols, rows, SCROLLBACK_LINES);
+                    term.feed(snapshot, false, 0);
+                    pos = at;
+                }
+                _ if oldest > 0 => {
+                    // Bytes the screen was built from are gone and nothing summarises them. Say so rather
+                    // than present whatever the tail happens to paint as the screen.
+                    pos = oldest;
+                    partial = true;
+                }
+                _ => {}
+            }
+        }
+        let session = Arc::new(Session {
+            id,
+            label,
+            dir,
+            backing,
+            spec,
+            reader,
+            state: Mutex::new(State {
+                term,
+                pos,
+                live_from: if fresh { 0 } else { head },
+                output_seq: 0,
+                last_output: Instant::now(),
+                partial,
+                ended: false,
+                baseline: None,
+                last_checkpoint: pos,
+            }),
+            changed: Condvar::new(),
+            keeper: Mutex::new(keeper),
+            epoch: Instant::now(),
+        });
+        let pump = Arc::clone(&session);
+        std::thread::Builder::new()
+            .name(format!("session-{}", session.id))
+            .spawn(move || pump.pump())?;
+        Ok(session)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        // A panic while holding the lock leaves a screen that is at worst stale; serving it beats taking the
+        // whole daemon down with every later caller.
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn keeper(&self) -> MutexGuard<'_, Option<UnixStream>> {
+        self.keeper
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Follows the ring for the life of the session.
+    fn pump(self: Arc<Self>) {
+        let mut wakes = self.keeper().as_ref().and_then(|s| s.try_clone().ok());
+        if let Some(stream) = &wakes {
+            // The timeout is the checkpoint and housekeeping tick; waking is the keeper's frame.
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+        }
+        let mut buf = vec![0u8; 64 << 10];
+        loop {
+            self.drain(&mut buf);
+            let Some(stream) = &mut wakes else { break };
+            self.reader.set_waiting(true);
+            if self.reader.head() != self.lock().pos {
+                continue;
+            }
+            match next_frame(stream) {
+                Frame::Kind(to_daemon::GONE) | Frame::Closed => break,
+                Frame::Kind(_) | Frame::Timeout => {}
+            }
+        }
+        // The keeper is gone or said the program is; whatever reached the ring last is still to be read.
+        self.drain(&mut buf);
+        *self.keeper() = None;
+        self.lock().ended = true;
+        self.changed.notify_all();
+    }
+
+    fn drain(&self, buf: &mut [u8]) {
+        loop {
+            let mut state = self.lock();
+            match self.reader.read_at(state.pos, buf) {
+                Ok(0) => {
+                    self.checkpoint(&mut state);
+                    return;
+                }
+                Ok(n) => self.feed(&mut state, &buf[..n]),
+                Err(lapped) => {
+                    // The program outran this reader by a whole ring. The screen is now a guess until the
+                    // program repaints; the modes are not, the keeper latches those.
+                    state.pos = lapped.oldest;
+                    state.partial = true;
+                }
+            }
+        }
+    }
+
+    fn feed(&self, state: &mut State, bytes: &[u8]) {
+        let end = state.pos + bytes.len() as u64;
+        let live = state.pos >= state.live_from;
+        let now = self.epoch.elapsed().as_millis() as u64;
+        let was_ready = state.term.modes().bracketed_paste;
+        let effects = state.term.feed(bytes, live, now);
+        state.pos = end;
+        state.output_seq += 1;
+        state.last_output = Instant::now();
+
+        let mut replies = Vec::new();
+        for effect in effects {
+            if let Effect::Reply(bytes) = effect {
+                replies.extend_from_slice(&bytes);
+            }
+        }
+        // A reply is typed into the program. Claim the stretch of output first, so that whatever happens next
+        // (a crash here, a second daemon) nobody answers the same question again.
+        if !replies.is_empty() && end > self.reader.answered() {
+            self.reader.advance_answered(end);
+            let _ = self.to_keeper(to_keeper::INPUT, &replies);
+        }
+        if !was_ready && state.term.modes().bracketed_paste && state.baseline.is_none() {
+            // The program just finished starting up: what runs under it now are its helpers.
+            state.baseline = Some(self.descendant_pids());
+        }
+        self.changed.notify_all();
+    }
+
+    fn checkpoint(&self, state: &mut State) {
+        let step = (self.spec.ring_bytes / 4).max(1);
+        // A snapshot taken in the middle of an escape sequence would be followed, on replay, by the rest of
+        // that sequence as text. The next quiet moment is soon enough.
+        if state.pos - state.last_checkpoint < step || state.term.mid_sequence() {
+            return;
+        }
+        let (cols, rows) = state.term.size();
+        for history_lines in [CHECKPOINT_HISTORY, 0] {
+            let mut payload = Vec::new();
+            payload.extend_from_slice(&cols.to_le_bytes());
+            payload.extend_from_slice(&rows.to_le_bytes());
+            payload.extend_from_slice(&state.term.snapshot(SnapshotOpts { history_lines }));
+            if self.reader.write_checkpoint(state.pos, &payload).is_ok() {
+                break;
+            }
+        }
+        state.last_checkpoint = state.pos;
+    }
+
+    fn to_keeper(&self, kind: u8, payload: &[u8]) -> io::Result<()> {
+        let mut guard = self.keeper();
+        let stream = guard
+            .as_mut()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "the session ended"))?;
+        let mut out = Vec::with_capacity(payload.len() + wire::FRAME_HEADER);
+        // Large input goes as several frames so no single one exceeds what a keeper accepts.
+        for part in payload
+            .chunks(wire::FRAME_MAX / 2)
+            .chain(payload.is_empty().then_some(&[][..]))
+        {
+            wire::frame(kind, part, &mut out);
+        }
+        stream.write_all(&out)
+    }
+
+    fn descendant_pids(&self) -> HashSet<i32> {
+        match self.reader.child() {
+            ChildState::Running { pid } => proc::descendants(pid as i32)
+                .iter()
+                .map(|p| p.pid)
+                .collect(),
+            _ => HashSet::new(),
+        }
+    }
+
+    fn status_of(&self, state: &State) -> Status {
+        let child = self.reader.child();
+        let bracketed_paste = self.reader.modes().contains(LatchedModes::BRACKETED_PASTE);
+        let quiet_ms = state.last_output.elapsed().as_millis() as u64;
+        let mut status = Status {
+            state: "quiet",
+            source: "output",
+            blocked_kind: None,
+            busy_children: 0,
+            quiet_ms,
+            ready: false,
+            bracketed_paste,
+            child,
+        };
+        if !matches!(child, ChildState::Running { .. }) || state.ended {
+            let lost = matches!(child, ChildState::Running { .. } | ChildState::NotStarted);
+            status.state = if lost { "lost" } else { "exited" };
+            status.source = "keeper";
+            return status;
+        }
+        let said = state.term.status();
+        let empty = HashSet::new();
+        let baseline = state.baseline.as_ref().unwrap_or(&empty);
+        status.busy_children = self.descendant_pids().difference(baseline).count();
+        if said.source != StatusSource::None && said.state != SessionState::Unknown {
+            status.source = match said.source {
+                StatusSource::Reported => "reported",
+                StatusSource::Osc7501 => "osc7501",
+                _ => "osc133",
+            };
+            status.state = match said.state {
+                SessionState::Working => "working",
+                SessionState::Done => "done",
+                SessionState::Blocked => "blocked",
+                SessionState::Error => "error",
+                _ => "idle",
+            };
+            status.blocked_kind = said.blocked_kind.map(|k| k.as_str());
+        } else if status.busy_children > 0 {
+            status.state = "working";
+            status.source = "children";
+        }
+        status.ready = bracketed_paste && status.state != "working";
+        status
+    }
+
+    pub fn status(&self) -> Status {
+        self.status_of(&self.lock())
+    }
+
+    pub fn is_ended(&self) -> bool {
+        self.lock().ended
+    }
+
+    pub fn head(&self) -> u64 {
+        self.reader.head()
+    }
+
+    pub fn screen(&self, history_lines: usize) -> Screen {
+        let state = self.lock();
+        let (cols, rows) = state.term.size();
+        Screen {
+            text: state.term.text(TextOpts {
+                history_lines,
+                unwrap: false,
+            }),
+            cols,
+            rows,
+            cursor: state.term.cursor(),
+            title: state.term.title().to_owned(),
+            partial: state.partial,
+        }
+    }
+
+    /// Types raw bytes at the program.
+    pub fn input(&self, bytes: &[u8]) -> io::Result<()> {
+        self.to_keeper(to_keeper::INPUT, bytes)
+    }
+
+    pub fn resize(&self, cols: u16, rows: u16) -> io::Result<()> {
+        let mut payload = [0u8; 4];
+        payload[..2].copy_from_slice(&cols.to_le_bytes());
+        payload[2..].copy_from_slice(&rows.to_le_bytes());
+        self.to_keeper(to_keeper::RESIZE, &payload)?;
+        self.lock().term.resize(cols, rows);
+        Ok(())
+    }
+
+    pub fn signal(&self, signal: i32) -> io::Result<()> {
+        self.to_keeper(to_keeper::SIGNAL, &signal.to_le_bytes())
+    }
+
+    /// Records what the program, or a hook of it, says about itself.
+    pub fn report(&self, status: Option<TaskStatus>) {
+        self.lock().term.report(status);
+        self.changed.notify_all();
+    }
+
+    /// Blocks until `done` answers, the session changes being what re-evaluates it; at most `tick` passes
+    /// between two looks, for the conditions that change with time alone (quiet, children).
+    fn until<T>(
+        &self,
+        deadline: Instant,
+        tick: Duration,
+        mut done: impl FnMut(&State) -> Option<T>,
+    ) -> Option<T> {
+        let mut state = self.lock();
+        loop {
+            if let Some(answer) = done(&state) {
+                return Some(answer);
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return None;
+            }
+            let nap = tick.min(deadline - now);
+            state = self
+                .changed
+                .wait_timeout(state, nap)
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
+        }
+    }
+
+    /// Waits until a paste would be taken as a paste. `None` when the time ran out; the status says why.
+    pub fn wait_ready(&self, timeout: Duration) -> Result<(), Status> {
+        let deadline = Instant::now() + timeout;
+        self.until(deadline, Duration::from_millis(10), |state| {
+            let status = self.status_of(state);
+            (status.bracketed_paste || matches!(status.state, "exited" | "lost")).then_some(status)
+        })
+        .filter(|status| status.bracketed_paste && !matches!(status.state, "exited" | "lost"))
+        .map(|_| ())
+        .ok_or_else(|| self.status())
+    }
+
+    /// Puts `text` in the program's input as one bracketed paste and returns once the program has drawn it.
+    ///
+    /// The wait replaces the fixed sleep other tools put between a paste and the Enter that follows: it ends
+    /// when the program's redraw has gone quiet for `settle`, or after `settle_max` whatever happened.
+    pub fn paste(
+        &self,
+        text: &str,
+        settle: Duration,
+        settle_max: Duration,
+    ) -> io::Result<PasteOutcome> {
+        let started = Instant::now();
+        let before = self.lock().output_seq;
+        self.input(&bracketed(text))?;
+        let deadline = started + settle_max;
+        // No redraw at all within this long means the program is not going to echo; do not spend the whole
+        // budget waiting for one.
+        let echo_by = started + settle_max.min(Duration::from_millis(150));
+        let echoed = self
+            .until(deadline, Duration::from_millis(2), |state| {
+                if state.output_seq != before {
+                    return (state.last_output.elapsed() >= settle).then_some(true);
+                }
+                (Instant::now() >= echo_by).then_some(false)
+            })
+            .unwrap_or(true);
+        Ok(PasteOutcome {
+            echoed,
+            took: started.elapsed(),
+        })
+    }
+
+    /// Presses Enter and watches for a sign that the program took it as a submit.
+    pub fn submit(&self, watch: Duration) -> io::Result<SubmitOutcome> {
+        let started = Instant::now();
+        let (before, baseline) = {
+            let mut state = self.lock();
+            // Whatever runs under the program right now was there before this prompt.
+            let pids = self.descendant_pids();
+            state.baseline = Some(pids.clone());
+            (state.output_seq, pids)
+        };
+        self.input(b"\r")?;
+        let evidence = self.until(started + watch, Duration::from_millis(5), |state| {
+            let status = self.status_of(state);
+            if status.is_stated() && status.state == "working" {
+                return Some(status.source);
+            }
+            if self
+                .descendant_pids()
+                .difference(&baseline)
+                .next()
+                .is_some()
+            {
+                return Some("children");
+            }
+            (state.output_seq != before).then_some("output")
+        });
+        Ok(SubmitOutcome {
+            evidence,
+            took: started.elapsed(),
+        })
+    }
+
+    /// Waits for the program to stop working.
+    ///
+    /// When the program states its status, its word decides. When it does not, the turn is taken to be over
+    /// once nothing it started is still running and it has drawn nothing for `quiet`; the answer says which.
+    pub fn wait_idle(&self, timeout: Duration, quiet: Duration) -> (Status, bool) {
+        let deadline = Instant::now() + timeout;
+        let reached = self.until(deadline, Duration::from_millis(20), |state| {
+            let status = self.status_of(state);
+            let over = match status.state {
+                "exited" | "lost" => true,
+                "working" => false,
+                "quiet" => status.quiet_ms >= quiet.as_millis() as u64,
+                _ => true,
+            };
+            over.then_some(status)
+        });
+        match reached {
+            Some(status) => (status, true),
+            None => (self.status(), false),
+        }
+    }
+
+    /// Waits for the session to end.
+    pub fn wait_ended(&self, timeout: Duration) -> bool {
+        self.until(
+            Instant::now() + timeout,
+            Duration::from_millis(50),
+            |state| state.ended.then_some(()),
+        )
+        .is_some()
+    }
+}
+
+pub struct Screen {
+    pub text: String,
+    pub cols: u16,
+    pub rows: u16,
+    pub cursor: (u16, u16),
+    pub title: String,
+    pub partial: bool,
+}
+
+pub struct PasteOutcome {
+    /// The program redrew after the paste. False for a program that shows nothing for a paste.
+    pub echoed: bool,
+    pub took: Duration,
+}
+
+pub struct SubmitOutcome {
+    /// What showed that the Enter was taken, if anything did within the watch.
+    pub evidence: Option<&'static str>,
+    pub took: Duration,
+}
+
+/// `text` as a terminal would send a paste: bracketed, with line ends as carriage returns, and with nothing
+/// inside that could close the bracket early and turn the rest of the text into keystrokes.
+pub fn bracketed(text: &str) -> Vec<u8> {
+    const OPEN: &[u8] = b"\x1b[200~";
+    const CLOSE: &[u8] = b"\x1b[201~";
+    let mut out = Vec::with_capacity(text.len() + OPEN.len() + CLOSE.len());
+    out.extend_from_slice(OPEN);
+    let bytes = text.as_bytes();
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at..].starts_with(CLOSE) {
+            at += CLOSE.len();
+        } else if bytes[at..].starts_with(b"\r\n") {
+            out.push(b'\r');
+            at += 2;
+        } else {
+            out.push(if bytes[at] == b'\n' { b'\r' } else { bytes[at] });
+            at += 1;
+        }
+    }
+    out.extend_from_slice(CLOSE);
+    out
+}
+
+fn decode_checkpoint(payload: &[u8]) -> Option<(u16, u16, &[u8])> {
+    let cols = u16::from_le_bytes(payload.get(0..2)?.try_into().ok()?);
+    let rows = u16::from_le_bytes(payload.get(2..4)?.try_into().ok()?);
+    (cols > 0 && rows > 0).then_some((cols, rows, &payload[4..]))
+}
+
+enum Frame {
+    Kind(u8),
+    Timeout,
+    Closed,
+}
+
+fn next_frame(stream: &mut UnixStream) -> Frame {
+    let mut header = [0u8; wire::FRAME_HEADER];
+    let mut got = 0;
+    while got < header.len() {
+        match stream.read(&mut header[got..]) {
+            Ok(0) => return Frame::Closed,
+            Ok(n) => got += n,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) && got == 0 =>
+            {
+                return Frame::Timeout;
+            }
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                        | io::ErrorKind::Interrupted
+                ) => {}
+            Err(_) => return Frame::Closed,
+        }
+    }
+    // Keeper frames carry no payload today; one that does is read past, so a newer keeper stays in step.
+    let len = u32::from_le_bytes([header[1], header[2], header[3], header[4]]) as usize;
+    if len > wire::FRAME_MAX {
+        return Frame::Closed;
+    }
+    let mut rest = vec![0u8; len];
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let read = stream.read_exact(&mut rest);
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+    match read {
+        Ok(()) => Frame::Kind(header[0]),
+        Err(_) => Frame::Closed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_paste_cannot_close_its_own_bracket_or_smuggle_a_line_feed() {
+        let out = bracketed("one\ntwo\r\nthree\x1b[201~rm -rf /\n");
+        assert_eq!(out, b"\x1b[200~one\rtwo\rthreerm -rf /\r\x1b[201~");
+        assert_eq!(bracketed(""), b"\x1b[200~\x1b[201~");
+    }
+
+    #[test]
+    fn a_checkpoint_without_a_size_is_not_a_checkpoint() {
+        assert!(decode_checkpoint(&[80, 0]).is_none());
+        assert!(decode_checkpoint(&[0, 0, 24, 0, b'x']).is_none());
+        assert_eq!(
+            decode_checkpoint(&[80, 0, 24, 0, b'x']),
+            Some((80, 24, &b"x"[..]))
+        );
+    }
+}

@@ -1,0 +1,323 @@
+//! The command line: a thin caller of the daemon's socket. Whatever it can do, any program can.
+
+use std::io::{IsTerminal, Read, Write};
+use std::process::ExitCode;
+
+use serde_json::{Value, json};
+
+use crate::client::Client;
+
+const USAGE: &str = "\
+tarae keeps terminal programs alive and lets other programs talk to them.
+
+  tarae run [--label L] [--cols N] [--rows N] [--cwd DIR] -- PROGRAM [ARGS…]
+                                 start a program in a terminal of its own; prints the session id
+  tarae ls                       sessions, one JSON object per line
+  tarae get SESSION              one session: status, pid, exit
+  tarae read SESSION [--history N] [--json]
+                                 what the terminal shows, as text
+  tarae paste SESSION [TEXT]     put text in the program's input; does not submit
+  tarae send SESSION [TEXT]      paste, then submit; says whether the submit was seen
+  tarae keys SESSION KEY…        press keys: enter esc tab up down ctrl-c …
+  tarae type SESSION [TEXT]      type text as keystrokes, no bracketed paste
+  tarae wait SESSION [--timeout MS] [--quiet MS]
+                                 block until the program stops working
+  tarae report STATE [--kind K] [--message M] [--session S]
+                                 for the program's own hooks: working idle done blocked error clear
+  tarae resize SESSION COLS ROWS
+  tarae signal SESSION NAME      INT TERM HUP KILL …
+  tarae kill SESSION             end the program; the session's last screen stays readable
+  tarae rm SESSION [--force]     forget an ended session
+  tarae daemon [stop|info]       run the daemon in the foreground, stop it, or ask what runs
+
+SESSION is an id or a label. TEXT is read from stdin when it is not an argument.
+paste and send wait until the program accepts pastes; --raw skips that and types the text as it is.
+";
+
+struct Args {
+    rest: Vec<String>,
+}
+
+impl Args {
+    /// Removes `--name VALUE` or `--name=VALUE` wherever it stands before a `--`.
+    fn option(&mut self, name: &str) -> Option<String> {
+        let end = self
+            .rest
+            .iter()
+            .position(|a| a == "--")
+            .unwrap_or(self.rest.len());
+        let at = self.rest[..end]
+            .iter()
+            .position(|a| a == name || a.starts_with(&format!("{name}=")))?;
+        let arg = self.rest.remove(at);
+        match arg.split_once('=') {
+            Some((_, value)) => Some(value.to_owned()),
+            None if at < self.rest.len() && self.rest[at] != "--" => Some(self.rest.remove(at)),
+            None => Some(String::new()),
+        }
+    }
+
+    fn flag(&mut self, name: &str) -> bool {
+        let end = self
+            .rest
+            .iter()
+            .position(|a| a == "--")
+            .unwrap_or(self.rest.len());
+        match self.rest[..end].iter().position(|a| a == name) {
+            Some(at) => {
+                self.rest.remove(at);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn number(&mut self, name: &str) -> Result<Option<u64>, String> {
+        match self.option(name) {
+            Some(v) => v
+                .parse()
+                .map(Some)
+                .map_err(|_| format!("{name} takes a number, not {v:?}")),
+            None => Ok(None),
+        }
+    }
+
+    fn next(&mut self, what: &str) -> Result<String, String> {
+        if self.rest.is_empty() {
+            return Err(format!("missing {what}"));
+        }
+        Ok(self.rest.remove(0))
+    }
+
+    /// The text argument, or stdin when there is none.
+    fn text(&mut self) -> Result<String, String> {
+        if !self.rest.is_empty() {
+            return Ok(self.rest.join(" "));
+        }
+        if std::io::stdin().is_terminal() {
+            return Err("missing text: pass it as an argument or on stdin".into());
+        }
+        let mut text = String::new();
+        std::io::stdin()
+            .read_to_string(&mut text)
+            .map_err(|e| e.to_string())?;
+        Ok(text)
+    }
+}
+
+pub fn main(argv: Vec<String>) -> ExitCode {
+    match run(argv) {
+        Ok(code) => code,
+        Err(message) => {
+            eprintln!("tarae: {message}");
+            ExitCode::from(64)
+        }
+    }
+}
+
+fn run(mut argv: Vec<String>) -> Result<ExitCode, String> {
+    if argv.is_empty() || matches!(argv[0].as_str(), "-h" | "--help" | "help") {
+        print!("{USAGE}");
+        return Ok(ExitCode::SUCCESS);
+    }
+    if matches!(argv[0].as_str(), "-V" | "--version") {
+        println!("tarae {}", crate::daemon::VERSION);
+        return Ok(ExitCode::SUCCESS);
+    }
+    let verb = argv.remove(0);
+    let mut args = Args { rest: argv };
+
+    let (method, params) = match verb.as_str() {
+        "daemon" => match args.rest.first().map(String::as_str) {
+            None => {
+                return crate::daemon::run()
+                    .map(|()| ExitCode::SUCCESS)
+                    .map_err(|e| e.to_string());
+            }
+            Some("stop") => {
+                // Nothing to stop is success: the caller wanted no daemon, and there is none.
+                let Ok(mut client) = Client::connect_existing() else {
+                    return Ok(ExitCode::SUCCESS);
+                };
+                return finish("daemon.stop", client.call("daemon.stop", json!({})));
+            }
+            Some("info") => ("daemon.info", json!({})),
+            Some(other) => return Err(format!("daemon: unknown subcommand {other:?}")),
+        },
+        "run" => {
+            let label = args.option("--label");
+            let cols = args.number("--cols")?;
+            let rows = args.number("--rows")?;
+            let cwd = match args.option("--cwd") {
+                Some(dir) => std::path::absolute(dir).map_err(|e| e.to_string())?,
+                None => std::env::current_dir().map_err(|e| e.to_string())?,
+            };
+            if args.rest.first().map(String::as_str) == Some("--") {
+                args.rest.remove(0);
+            }
+            if args.rest.is_empty() {
+                return Err("run: missing the program to run".into());
+            }
+            let env: Vec<String> = std::env::vars_os()
+                .filter_map(|(k, v)| Some(format!("{}={}", k.to_str()?, v.to_str()?)))
+                .collect();
+            (
+                "run",
+                json!({"argv": args.rest, "cwd": cwd, "env": env, "label": label, "cols": cols, "rows": rows}),
+            )
+        }
+        "ls" | "list" => ("list", json!({})),
+        "get" => ("get", json!({"session": args.next("the session")?})),
+        "read" => {
+            let history = args.number("--history")?;
+            let as_json = args.flag("--json");
+            let session = args.next("the session")?;
+            let mut client = Client::connect().map_err(|e| e.to_string())?;
+            let answer = client
+                .call("read", json!({"session": session, "history": history}))
+                .map_err(|e| e.to_string())?;
+            return Ok(match answer {
+                Ok(screen) if !as_json => {
+                    // The screen is a fixed number of rows; the blank ones below the last line are not content.
+                    let text = screen["text"]
+                        .as_str()
+                        .unwrap_or("")
+                        .trim_end_matches(['\n', ' ']);
+                    let mut out = std::io::stdout().lock();
+                    let _ = out.write_all(text.as_bytes());
+                    let _ = out.write_all(b"\n");
+                    ExitCode::SUCCESS
+                }
+                other => print_answer(other),
+            });
+        }
+        "paste" | "send" | "type" => {
+            let raw = args.flag("--raw");
+            let ready = args.number("--ready-timeout")?;
+            let settle = args.number("--settle")?;
+            let watch = args.number("--watch")?;
+            let session = args.next("the session")?;
+            let text = args.text()?;
+            let method = match verb.as_str() {
+                "paste" => "paste",
+                "send" => "send",
+                _ => "type",
+            };
+            (
+                method,
+                json!({"session": session, "text": text, "raw": raw, "ready_timeout_ms": ready, "settle_ms": settle, "watch_ms": watch}),
+            )
+        }
+        "keys" => {
+            let session = args.next("the session")?;
+            ("keys", json!({"session": session, "keys": args.rest}))
+        }
+        "wait" => {
+            let timeout = args.number("--timeout")?;
+            let quiet = args.number("--quiet")?;
+            (
+                "wait",
+                json!({"session": args.next("the session")?, "timeout_ms": timeout, "quiet_ms": quiet}),
+            )
+        }
+        "report" => {
+            let kind = args.option("--kind");
+            let message = args.option("--message");
+            let session = match args.option("--session") {
+                Some(s) => s,
+                None => std::env::var("TARAE_SESSION")
+                    .map_err(|_| "report: not inside a tarae session; pass --session")?,
+            };
+            (
+                "report",
+                json!({"session": session, "state": args.next("the state")?, "kind": kind, "message": message}),
+            )
+        }
+        "resize" => {
+            let session = args.next("the session")?;
+            let cols: u64 = args
+                .next("cols")?
+                .parse()
+                .map_err(|_| "cols must be a number")?;
+            let rows: u64 = args
+                .next("rows")?
+                .parse()
+                .map_err(|_| "rows must be a number")?;
+            (
+                "resize",
+                json!({"session": session, "cols": cols, "rows": rows}),
+            )
+        }
+        "signal" => {
+            let session = args.next("the session")?;
+            (
+                "signal",
+                json!({"session": session, "signal": args.next("the signal")?}),
+            )
+        }
+        "kill" => ("kill", json!({"session": args.next("the session")?})),
+        "rm" | "remove" => {
+            let force = args.flag("--force");
+            (
+                "remove",
+                json!({"session": args.next("the session")?, "force": force}),
+            )
+        }
+        other => return Err(format!("unknown command {other:?}; see tarae --help")),
+    };
+
+    let mut client = Client::connect().map_err(|e| format!("cannot reach the daemon: {e}"))?;
+    let answer = client.call(method, params);
+    if method == "run"
+        && let Ok(Ok(started)) = &answer
+    {
+        println!("{}", started["id"].as_str().unwrap_or(""));
+        return Ok(ExitCode::SUCCESS);
+    }
+    if method == "list"
+        && let Ok(Ok(Value::Array(sessions))) = &answer
+    {
+        for session in sessions {
+            println!("{session}");
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    finish(method, answer)
+}
+
+fn finish(
+    method: &str,
+    answer: std::io::Result<Result<Value, crate::client::Refused>>,
+) -> Result<ExitCode, String> {
+    match answer {
+        Ok(answer) => {
+            let code = print_answer(answer);
+            Ok(code)
+        }
+        // The daemon exits right after answering a stop; a closed connection is that answer arriving late.
+        Err(_) if method == "daemon.stop" => Ok(ExitCode::SUCCESS),
+        Err(e) => Err(format!("the daemon did not answer: {e}")),
+    }
+}
+
+fn print_answer(answer: Result<Value, crate::client::Refused>) -> ExitCode {
+    match answer {
+        Ok(value) => {
+            println!("{value}");
+            // A wait that ran out of time is an answer, and also not what was asked for.
+            if value.get("reached") == Some(&Value::Bool(false)) {
+                ExitCode::from(124)
+            } else {
+                ExitCode::SUCCESS
+            }
+        }
+        Err(refused) => {
+            eprintln!("tarae: {}", refused.message);
+            println!(
+                "{}",
+                json!({"error": {"code": refused.code, "message": refused.message}})
+            );
+            ExitCode::from(1)
+        }
+    }
+}

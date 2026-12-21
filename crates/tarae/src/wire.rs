@@ -1,0 +1,241 @@
+//! The byte layout of what the daemon and a keeper say to each other.
+//!
+//! Both ends are this binary, but not necessarily the same build of it: a keeper outlives daemon upgrades. So the
+//! layout is fixed-width little-endian, frames carry their length, and an unknown frame kind is skipped rather
+//! than fatal.
+
+use std::ffi::OsString;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::PathBuf;
+
+pub const SPEC_VERSION: u8 = 1;
+
+/// Frame kinds, daemon to keeper.
+pub mod to_keeper {
+    /// Bytes to type at the program.
+    pub const INPUT: u8 = 1;
+    /// `cols: u16, rows: u16`.
+    pub const RESIZE: u8 = 2;
+    /// `signal: i32`, delivered to the program's process group.
+    pub const SIGNAL: u8 = 3;
+}
+
+/// Frame kinds, keeper to daemon.
+pub mod to_daemon {
+    /// The reader parked itself and the ring has moved since.
+    pub const WAKE: u8 = 0x80;
+    /// The program is gone and its last output is in the ring; the keeper exits after this.
+    pub const GONE: u8 = 0x81;
+}
+
+pub const FRAME_HEADER: usize = 5;
+/// No frame is larger than this; a header that claims more is a protocol error, not an allocation.
+pub const FRAME_MAX: usize = 1 << 20;
+
+pub fn frame(kind: u8, payload: &[u8], out: &mut Vec<u8>) {
+    debug_assert!(payload.len() <= FRAME_MAX);
+    out.push(kind);
+    out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    out.extend_from_slice(payload);
+}
+
+pub enum Parsed<'a> {
+    /// A whole frame and how many bytes of the buffer it used.
+    Frame {
+        kind: u8,
+        payload: &'a [u8],
+        used: usize,
+    },
+    NeedMore,
+    TooLarge,
+}
+
+pub fn parse(buf: &[u8]) -> Parsed<'_> {
+    if buf.len() < FRAME_HEADER {
+        return Parsed::NeedMore;
+    }
+    let len = u32::from_le_bytes([buf[1], buf[2], buf[3], buf[4]]) as usize;
+    if len > FRAME_MAX {
+        return Parsed::TooLarge;
+    }
+    match buf.get(FRAME_HEADER..FRAME_HEADER + len) {
+        Some(payload) => Parsed::Frame {
+            kind: buf[0],
+            payload,
+            used: FRAME_HEADER + len,
+        },
+        None => Parsed::NeedMore,
+    }
+}
+
+/// Everything a keeper needs to become a session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spec {
+    /// Where the keeper listens for the daemon.
+    pub socket: PathBuf,
+    /// The ring's shared-memory name, or its file path when `ring_is_file`.
+    pub ring: OsString,
+    pub ring_is_file: bool,
+    pub ring_bytes: u64,
+    pub checkpoint_bytes: u64,
+    pub cols: u16,
+    pub rows: u16,
+    pub cwd: PathBuf,
+    pub argv: Vec<OsString>,
+    pub env: Vec<OsString>,
+}
+
+impl Spec {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = vec![SPEC_VERSION, u8::from(self.ring_is_file)];
+        out.extend_from_slice(&self.ring_bytes.to_le_bytes());
+        out.extend_from_slice(&self.checkpoint_bytes.to_le_bytes());
+        out.extend_from_slice(&self.cols.to_le_bytes());
+        out.extend_from_slice(&self.rows.to_le_bytes());
+        let mut put = |b: &[u8]| {
+            out.extend_from_slice(&(b.len() as u32).to_le_bytes());
+            out.extend_from_slice(b);
+        };
+        put(self.socket.as_os_str().as_bytes());
+        put(self.ring.as_bytes());
+        put(self.cwd.as_os_str().as_bytes());
+        for list in [&self.argv, &self.env] {
+            put(&(list.len() as u32).to_le_bytes());
+            for item in list {
+                put(item.as_bytes());
+            }
+        }
+        out
+    }
+
+    pub fn decode(buf: &[u8]) -> Option<Spec> {
+        let mut at = 0usize;
+        let mut take = |n: usize| -> Option<&[u8]> {
+            let part = buf.get(at..at.checked_add(n)?)?;
+            at += n;
+            Some(part)
+        };
+        if take(1)? != [SPEC_VERSION] {
+            return None;
+        }
+        let ring_is_file = take(1)?[0] != 0;
+        let ring_bytes = u64::from_le_bytes(take(8)?.try_into().ok()?);
+        let checkpoint_bytes = u64::from_le_bytes(take(8)?.try_into().ok()?);
+        let cols = u16::from_le_bytes(take(2)?.try_into().ok()?);
+        let rows = u16::from_le_bytes(take(2)?.try_into().ok()?);
+        let mut bytes = || -> Option<Vec<u8>> {
+            let len = u32::from_le_bytes(take(4)?.try_into().ok()?) as usize;
+            Some(take(len)?.to_vec())
+        };
+        let socket = PathBuf::from(OsString::from_vec(bytes()?));
+        let ring = OsString::from_vec(bytes()?);
+        let cwd = PathBuf::from(OsString::from_vec(bytes()?));
+        let mut list = || -> Option<Vec<OsString>> {
+            let count = u32::from_le_bytes(bytes()?.try_into().ok()?) as usize;
+            // Every item costs at least its four-byte length; a count beyond that is a lie.
+            if count > buf.len() / 4 {
+                return None;
+            }
+            (0..count)
+                .map(|_| bytes().map(OsString::from_vec))
+                .collect()
+        };
+        let argv = list()?;
+        let env = list()?;
+        Some(Spec {
+            socket,
+            ring,
+            ring_is_file,
+            ring_bytes,
+            checkpoint_bytes,
+            cols,
+            rows,
+            cwd,
+            argv,
+            env,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec() -> Spec {
+        Spec {
+            socket: "/run/x/keeper.sock".into(),
+            ring: "tarae.0123456789ab".into(),
+            ring_is_file: false,
+            ring_bytes: 1 << 23,
+            checkpoint_bytes: 1 << 19,
+            cols: 120,
+            rows: 40,
+            cwd: "/work dir/é".into(),
+            argv: vec![
+                "claude".into(),
+                "--flag=a b".into(),
+                OsString::from_vec(vec![0xff, 0xfe]),
+            ],
+            env: vec!["PATH=/bin".into(), "EMPTY=".into()],
+        }
+    }
+
+    #[test]
+    fn a_spec_survives_the_trip() {
+        assert_eq!(Spec::decode(&spec().encode()), Some(spec()));
+    }
+
+    #[test]
+    fn a_cut_or_lying_spec_is_refused_not_trusted() {
+        let whole = spec().encode();
+        for len in 0..whole.len() {
+            assert_eq!(
+                Spec::decode(&whole[..len]),
+                None,
+                "accepted {len} of {} bytes",
+                whole.len()
+            );
+        }
+        let mut lying = whole.clone();
+        let argv_count = whole.len()
+            - spec().argv.iter().map(|a| a.len() + 4).sum::<usize>()
+            - spec().env.iter().map(|a| a.len() + 4).sum::<usize>()
+            - 8
+            - 4;
+        lying[argv_count..argv_count + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(Spec::decode(&lying), None);
+    }
+
+    #[test]
+    fn frames_parse_one_at_a_time_from_a_stream() {
+        let mut stream = Vec::new();
+        frame(to_keeper::INPUT, b"hello", &mut stream);
+        frame(to_daemon::WAKE, b"", &mut stream);
+        let Parsed::Frame {
+            kind,
+            payload,
+            used,
+        } = parse(&stream)
+        else {
+            panic!("first")
+        };
+        assert_eq!((kind, payload), (to_keeper::INPUT, &b"hello"[..]));
+        let Parsed::Frame {
+            kind,
+            payload,
+            used: second,
+        } = parse(&stream[used..])
+        else {
+            panic!("second")
+        };
+        assert_eq!(
+            (kind, payload, used + second),
+            (to_daemon::WAKE, &b""[..], stream.len())
+        );
+        assert!(matches!(parse(&stream[..used - 1]), Parsed::NeedMore));
+        assert!(matches!(
+            parse(&[1, 0xff, 0xff, 0xff, 0x7f]),
+            Parsed::TooLarge
+        ));
+    }
+}
