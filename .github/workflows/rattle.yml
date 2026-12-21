@@ -30,13 +30,14 @@ jobs:
           sed -i 's/seen = next;/seen = 0;/' /tmp/broken/src/main.rt
           if rattle-run --proved --build-only /tmp/broken > /tmp/broken.log 2>&1; then echo "the broken encoder was proved"; exit 1; fi
           cut -c1-200 /tmp/broken.log | tail -5; grep -q "one_more" /tmp/broken.log
-  mac:
+  ports:
     runs-on: macos-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix: {port: [xymoxy, punnerud]}
     steps:
       - uses: actions/checkout@v4
-      - run: rustc --edition 2024 -O -o /tmp/paste rattle/probe/paste.rs && /tmp/paste && /tmp/paste
-      - run: brew install punnerud/rattle/rattle-macos
-      - run: for i in 1 2 3; do rustc --edition 2024 -O -o /tmp/b rattle/probe/bench.rs; /tmp/b; done; cd rattle/probe && time rattle-mac bench.crates -o /tmp/bench-rattle && /tmp/bench-rattle && time rattle-mac paste.crates -o /tmp/paste-rattle && /tmp/paste-rattle && /tmp/paste-rattle
-      - if: always()
-        run: cd rattle/probe && time rattle-mac pty.crates -o /tmp/pty-rattle && for i in 1 2 3; do /tmp/pty-rattle; done
+        with: {persist-credentials: false}
+      - run: sysctl -n machdep.cpu.brand_string; for i in 1 2 3; do rustc --edition 2024 -O -o /tmp/b rattle/probe/bench.rs; echo "RESULT rustc bench $(/tmp/b)"; done
+      - run: bash rattle/ports/${{ matrix.port }}.sh
