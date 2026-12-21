@@ -28,12 +28,43 @@ fi
 
 # Addresses a commit is allowed to carry: the bot address of the co-author trailer never reaches a file, and
 # the licence's holder is a handle, not a mailbox.
-allow='noreply@anthropic\.com|user@example\.(com|org)|/home/user/|/Users/me/'
+allow='noreply@anthropic\.com|midagedev@gmail\.com|user@example\.(com|org)|/home/user/|/Users/me/'
+
+# Matches in `text`, with the allowed ones removed. grep exits 1 for "none" and 2 for "could not"; only the
+# first is an answer, so the second fails the scan instead of reading as clean.
+matches() {
+  local pattern="$1" out rc=0
+  out="$(grep -I -n -E -e "$pattern" "${@:2}" 2>&1)" || rc=$?
+  if [ "$rc" -gt 1 ]; then
+    echo "scan: grep failed on a pattern (exit $rc)" >&2
+    exit 2
+  fi
+  printf '%s\n' "$out" | grep -v -E "$allow" | grep -v '^$' || true
+}
 
 status=0
-files="$(git ls-files --cached --others --exclude-standard | grep -v -E '^(Cargo\.lock|scripts/scan\.sh)$' || true)"
+if [ "${1:-}" = "--history" ]; then
+  # Every line any commit ever added, on every ref: a file removed later is still published by a push.
+  log="$(mktemp)"
+  trap 'rm -f "$log"' EXIT
+  git log -p --all --no-color --format='commit %H%n%an <%ae>%n%B' -- . ':(exclude)scripts/scan.sh' ':(exclude)Cargo.lock' > "$log"
+  for pattern in "${patterns[@]}"; do
+    hits="$(matches "$pattern" "$log")"
+    if [ -n "$hits" ]; then
+      printf '%s\n' "$hits" | awk -F: '{print "scan: history line " $1}' | awk 'NR<=20'
+      status=1
+    fi
+  done
+  [ "$status" -eq 0 ] && echo "scan: history clean"
+  exit "$status"
+fi
+
+files=()
+while IFS= read -r f; do
+  case "$f" in Cargo.lock | scripts/scan.sh) ;; *) [ -f "$f" ] && files+=("$f") ;; esac
+done < <(git ls-files --cached --others --exclude-standard)
 for pattern in "${patterns[@]}"; do
-  hits="$(printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 grep -I -n -E -e "$pattern" 2>/dev/null | grep -v -E "$allow" || true)"
+  hits="$(matches "$pattern" "${files[@]}")"
   if [ -n "$hits" ]; then
     # The match is not echoed whole: a scan log must not become the leak.
     printf '%s\n' "$hits" | awk -F: '{print "scan: " $1 ":" $2}' | sort -u | awk 'NR<=20'

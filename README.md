@@ -4,15 +4,21 @@ tarae keeps terminal programs alive and lets other programs talk to them. Start 
 terminal, put a prompt in its input box, find out when it has stopped working, read its screen, and come back
 to it later. The agent runs as itself, in its own interface; nothing is run headless.
 
-Early work: not released, the interface will change, macOS only so far (Linux compiles and is untested).
+Early work: not released, the interface will change, and it has only ever run on macOS (the runtime crates
+type-check for Linux; nothing has been executed there).
 
 ```sh
-id=$(tarae run --label fix-login -- claude)     # a session; the program keeps running after this returns
+id=$(tarae run --label fix-login -- tongs chat) # a session; the program keeps running after this returns
 tarae send fix-login "Read issue 142 and propose a fix."
 tarae wait fix-login                            # returns when the agent has stopped working
 tarae read fix-login                            # what its terminal shows, as text
 tarae paste fix-login "one more thing: ..."     # into the input box, not submitted
 ```
+
+Agents tried so far: [tongs](https://github.com/midagedev/tongs), which every number below was measured with,
+and Claude Code, where `run`, `send` and `read` work and `wait` is not reliable yet: it reports no status, and
+on the machine it was tried on its work ran outside the terminal's own process tree, so a quiet screen is all
+tarae sees. The fix is a hook that calls `tarae report`; the command exists, installing the hook does not.
 
 ## What it does differently
 
@@ -33,25 +39,28 @@ next command starts another, which finds every session where it was.
 ## Measured
 
 One machine (Apple M4 Pro), tongs as the agent against a scripted model, every number including the command's
-own start-up. Cells are p50 over 20 runs unless noted. The full tables, the failures and the method are in
-[`bench/results/2026-12-22-m4pro`](bench/results/2026-12-22-m4pro/comparison.md); the other tools' rows were
-measured the day before.
+own start-up. The timing rows are p50 over 20 runs from a single invocation that measured the three tools one
+after another with nothing else running
+([`same-run.md`](bench/results/2026-12-22-m4pro/same-run.md)); the last two rows are from 3 runs each, taken
+separately ([`comparison.md`](bench/results/2026-12-22-m4pro/comparison.md), which also has zellij, shpool,
+abduco and dtach). Both files list every failure and how each cell was obtained.
 
 | | tarae | herdr-core `hc` 0.1.17 | tmux 3.6a |
 |---|---|---|---|
-| start a session, command returns | 9.6 ms | 23.4 ms | 8.7 ms |
-| send a 3-line prompt, command returns | 37 ms | 226 ms | 18 ms |
+| start a session, command returns | 8.7 ms | 23.1 ms | 8.8 ms |
+| send a 3-line prompt, command returns | 39 ms | 227 ms | 18 ms |
 | …sent right after start: turns that ran | 20/20 | 20/20 | 0/20 |
 | …same, agent 1 s slower to start | 20/20 | 0/20 | 0/20 |
-| paste without submitting | 28 ms | no such call | 5.8 ms |
-| wait for the turn to end (agent reports no status) | returns, 1.6 s after the turn's last line | does not return (10/10 timed out) | no such call |
-| read the screen | 3.1 ms | 9.8 ms | 4.3 ms |
-| program and input survive the server's `kill -9` | 3/3 | 3/3 | 0/3 |
-| memory per session | 2.1 MB | 0.44 MB | 0.04 MB |
+| paste without submitting | 28 ms | no such call | 20 ms |
+| wait for the turn to end, agent reporting no status (5 turns) | returns 1.6 s after the answer is drawn | never returned (5/5 hit the 10 s limit) | no such call |
+| read the screen | 2.8 ms | 9.5 ms | 4.2 ms |
+| program and input survive the server's `kill -9` (3 runs) | 3/3 | 3/3 | 0/3 |
+| memory per session (3 runs) | 2.1 MB | 0.44 MB | 0.04 MB |
 
-What the table does not flatter: tmux is faster at typing because it does not wait for anything, which is the
-0/20 two rows down. tarae's wait is slow to notice the end of a turn when the agent says nothing about its
-state, because it has to see the screen stay quiet; and it uses more memory per session than hc.
+What the table does not flatter. tmux types faster because it waits for nothing, which is the 0/20 two rows
+down. tarae's `wait` is 1.6 s late when the agent says nothing about its state: tongs keeps repainting for
+about a second after its answer (measured on the relay's log), and tarae then wants 600 ms of quiet. tarae
+uses about five times hc's memory per session. And the send is six times faster than hc's, not ten.
 
 ## Not there yet
 
@@ -67,7 +76,8 @@ daemon restart replays a snapshot whose known gaps are listed on `Terminal::snap
 - `crates/tarae-bench`: the scripted model server, a relay that timestamps every byte crossing a terminal,
   and the harness that runs the same scenarios against each runtime.
 
-No telemetry and no network code: the daemon listens on a unix socket in `~/.tarae` and checks the caller's
-user id.
+No telemetry, and the runtime crates (`tarae`, `tarae-ring`, `tarae-vt`) contain no network code: the daemon
+listens on a unix socket in `~/.tarae` and checks the caller's user id. The bench crate's scripted model is a
+loopback HTTP server, because that is what the agent under test talks to.
 
 MIT.
