@@ -16,9 +16,12 @@ tarae paste fix-login "one more thing: ..."     # into the input box, not submit
 ```
 
 Agents tried so far: [tongs](https://github.com/midagedev/tongs), which every number below was measured with,
-and Claude Code, where `run`, `send` and `read` work and `wait` is not reliable yet: it reports no status, and
-on the machine it was tried on its work ran outside the terminal's own process tree, so a quiet screen is all
-tarae sees. The fix is a hook that calls `tarae report`; the command exists, installing the hook does not.
+and Claude Code 2.1.353, tried by hand and not in the tables. Claude Code asks its terminal whether it takes
+status reports; tarae answers, and from then on Claude Code states its own status. In that one session `wait`
+returned in the same second its turn ended (three turns, one of them sent with `send --wait` on top of an
+earlier finished turn), a permission prompt read as `blocked` with kind `permission`, and Esc in the middle of
+a turn read as `idle` one second later. No hook was needed. An earlier version of this page said `wait` was not
+reliable with Claude Code; that was concluded without watching a turn and was wrong.
 
 ## What it does differently
 
