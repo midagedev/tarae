@@ -1,0 +1,175 @@
+# tarae — design
+
+Status: decisions for the first build. Numbers marked *(target)* are goals to be checked by `tarae-bench`, not
+measurements. Measured numbers live in `bench/results/`.
+
+## What it is for
+
+A program (an issue tracker, a script, another agent) wants to start a coding agent in a real terminal, put text in
+its input box, learn when it is working and when it is waiting, read what it showed, and let a person take the
+terminal over at any time. The session must outlive whatever started it.
+
+tarae is that runtime and nothing else: no panes, no layouts, no agent registry, no accounts, no network.
+
+## What the existing tools get wrong (the bar)
+
+From the issue trackers of the tools in this space and from measuring them here:
+
+1. **State that is true.** Tools report idle while a background task runs, or know nothing unless the agent speaks
+   OSC 7501. `hc wait` on an agent that does not emit 7501 never returns (measured with tongs).
+2. **Prompt delivery that is safe.** Prompts typed before the agent is ready are lost; a fixed sleep stands between
+   paste and Enter (`hc send`: 230 ms measured, 200 of it a sleep); nothing says whether the submit was seen.
+3. **Sessions that survive the runtime.** A crash or an upgrade of the server takes the terminals with it, or the
+   scrollback.
+4. **A documented local API with caller checks.**
+5. **Cost.** Tens of milliseconds per call and megabytes per session add up when an orchestrator polls.
+
+"10x" is claimed only where a baseline sleeps, polls, replays or copies. Raw pty throughput is bounded by the kernel
+and is expected to be at par.
+
+## Shape: a keeper per session, one replaceable daemon
+
+```
+ caller ── unix socket ──▶ taraed ──(control socket)──▶ keeper ── pty ── program
+ (CLI, gadak, agent)         │  ▲                          │
+                             │  └──── shared ring ◀────────┘  (every output byte, in order)
+                             └─ VT state, status, events — all derived from the ring
+```
+
+**keeper** — one small process per session. It is the session: it owns the pty master and the child, and it is the
+only process that ever reads the pty. It does three things: copy pty output into the session's ring, write input it
+is handed to the pty, and report the child's exit. It parses nothing. It is started detached (own session, no
+controlling terminal), so it outlives the caller and the daemon. Because it is small and never changes behaviour
+with features, it is the part that must not crash, and it is written to be audited in one sitting.
+
+**ring** — a fixed-size single-writer ring per session, memory-mapped by the keeper (writer) and the daemon
+(reader). Positions are absolute byte offsets (`u64`), so a reader that fell more than one ring behind knows it and
+knows by how much. The writer never blocks on a reader: a slow or dead daemon cannot stall the program.
+
+The ring lives in POSIX shared memory by default: what a program prints includes secrets, and a terminal that
+quietly writes its scrollback to disk is not what anyone expects. It survives the daemon, not a reboot.
+`ring = "file"` maps a file under the state directory (0600) instead, so the last screen is still readable after
+the machine went away; `remove` deletes it either way.
+
+Beside the bytes the mapping carries three small things that make recovery exact:
+
+- **a mode latch.** The one exception to "the keeper parses nothing": a fixed-table matcher for the handful of
+  DEC private modes a caller's safety depends on (2004 bracketed paste, 1049 alternate screen, 1004 focus). A
+  program turns bracketed paste on once, in its first bytes; after the ring wraps, no replay can recover that.
+  The latch can.
+- **checkpoints.** The daemon stores a snapshot (the escape sequences that repaint screen and modes), the status,
+  and the ring position they describe, in two alternating slots, at least once per half ring. A restarted daemon
+  feeds the newest snapshot to a fresh emulator and replays from its position. If no checkpoint covers the bytes
+  still in the ring, the screen is reported as `unknown` until the program repaints; tarae does not guess.
+- **`answered`**, the position up to which terminal queries have been replied to (see below).
+
+**taraed** — the daemon. Everything a caller sees is derived state it computes by reading rings: the screen, the
+modes (bracketed paste, alternate screen), the title, the status, the events. It holds nothing that cannot be
+rebuilt: after a crash, `kill -9` or an upgrade it scans the state directory, reconnects to the keepers, replays
+each ring, and is back with the same screens. Callers auto-start it.
+
+Why not one process per session doing everything (abduco plus a parser)? A parser bug would take the program with
+it. Why not one daemon owning the ptys (tmux, the usual shape)? Then the daemon cannot be replaced while sessions
+run. The split puts all the code that grows on the side that is allowed to die.
+
+Why a ring instead of a socket between keeper and daemon? No backpressure path from daemon to program, no data lost
+while the daemon is away, one mechanism for "live stream", "history" and "recovery", and a viewer can be handed the
+ring to read output with no hop at all.
+
+## The terminal model
+
+The daemon runs each ring through a terminal emulator core (grid, scrollback, modes) and a second, narrow scanner
+for the sequences an emulator ignores but tarae lives on: OSC 7501 (program status), OSC 133 (shell prompt marks),
+OSC 7 (cwd), OSC 0/2 (title), OSC 9/777 (notifications).
+
+A program on a pty with no terminal attached still asks its terminal questions (device attributes, cursor
+position, the 7501 `?` query, colours, keyboard protocol). Nobody answers in a detached multiplexer, and programs
+wait or degrade. tarae answers as a terminal: the daemon writes the replies back through the keeper, and replies to
+the 7501 query with the vocabulary of spec rev 0.4 before the DA1 reply, as the spec asks.
+
+A reply is typed into the program, so a query must be answered exactly once and only while it is fresh. The daemon
+advances `answered` in the shared mapping before it writes a reply, never answers a query below it, and never
+answers one it meets while replaying history: a query the program asked while the daemon was away stays
+unanswered, which a program handles, rather than arriving late in its input box, which it does not.
+
+The emulator sits behind a small trait (`Screen`), so the core can be replaced without touching the rest.
+
+## Status: say only what is known, and say how it is known
+
+```json
+{"state":"working","source":"osc7501","tasks":{"":"idle","build/1":"working"},"since_ms":1840}
+{"state":"working","source":"children","detail":"1 child process","since_ms":420}
+{"state":"quiet","source":"output","quiet_ms":1500,"ready":true}
+```
+
+Sources, strongest first:
+
+0. **Reported**: the program, or a hook of it, ran `tarae report <state>` (the session is in its environment as
+   `TARAE_SESSION`). Agents that have hooks but no 7501 can be exact this way; `tarae hooks <agent>` prints the
+   settings to paste.
+1. **OSC 7501**, kept per task id. The session is `working` while *any* id is working — the root saying `done`
+   while a background task still runs does not make the session idle. `blocked` carries its `kind`.
+2. **OSC 133** for shells: a command is running between `C` and `D`.
+3. **The process tree** under the program, against a baseline: an agent with MCP or language servers always has
+   descendants, so what counts is descendants born after the last submit (or after `ready` was first seen). A
+   build, a test run or a `sleep` started by the turn makes it busy whatever the screen says. The keeper answers
+   this from the OS; it needs no cooperation from the agent.
+4. **Output**: only ever reported as `quiet` with its age, never promoted to `idle`.
+
+`ready` means "a paste will be taken as a paste": bracketed paste is on, and the program is not `working`.
+`tarae wait` takes the states and sources a caller will accept, so "wait until done" on an agent without 7501
+returns on `quiet` + no children instead of hanging, and says that is what it returned on.
+
+## Putting text in a program
+
+- `paste` — text into the input box, no submit. Refused unless bracketed paste is on (so a shell prompt never
+  executes a multi-line paste), unless `--raw`.
+- `send` — paste, then submit. No fixed sleep: after the paste tarae waits for the program's echo to settle
+  (output following the paste, then a short quiet gap, bounded), presses Enter, and watches for evidence that the
+  submit was taken (a 7501 `working`, an output burst, a child process). The answer says which:
+  `{"pasted":true,"submitted":"observed","evidence":"osc7501"}` or `"unobserved"`.
+- A send before the program is ready waits for `ready` (bounded) instead of typing into the void.
+- A person's draft is not overwritten. All input passes through tarae, so it knows when an attached client has
+  typed since the last submit; `send` and `paste` then refuse with `draft_present` unless `--force`.
+- Each send may carry an idempotency key; a retry with the same key is answered from the first result.
+
+## API
+
+One unix socket in the runtime directory (0700 directory, 0600 socket). The daemon checks the peer's uid on every
+connection. Requests and responses are JSON-RPC 2.0, one object per line; `attach` upgrades the connection to
+length-prefixed binary frames for terminal bytes. `tarae schema` prints the methods as JSON Schema.
+
+`session.run` carries the caller's working directory and environment: the keeper is forked by a daemon that may
+have been started hours ago from somewhere else.
+
+Methods: `session.run`, `list`, `get`, `read`, `paste`, `send`, `keys`, `signal`, `resize`, `wait`, `kill`,
+`remove`, `label`, `events.subscribe`, `attach`. The CLI is a thin client of the same socket; there is no second
+way in.
+
+`attach` answers with a snapshot — the escape sequences that paint the current screen and modes — and the ring
+position it corresponds to, then streams from there. Attaching costs the size of the screen, not of the history.
+
+## Layout
+
+```
+crates/tarae-ring     the shared ring: mapping, positions, wake-ups. The only crate with real unsafe.
+crates/tarae-proto    message types of the keeper control socket and the public API
+crates/tarae-vt       bytes in → screen, modes, status, replies, snapshot. No I/O.
+crates/tarae          the binary: keeper (`tarae __keeper`), daemon, CLI
+crates/tarae-bench    measurement tools (never published)
+```
+
+OS specifics (pty, process tree, peer credentials, shared memory) live in one `sys` module per crate that needs
+them, shaped so a Windows implementation (ConPTY, named pipes, file mappings) can be added without touching
+callers. Windows is not in the first build.
+
+## Not in the first build
+
+Windows. Remote machines. Agent conversation resume across a reboot (the ring keeps the last screen; restarting the
+agent's own conversation is the agent's protocol). Panes and layouts, ever.
+
+## Rules
+
+- No network code, no telemetry, nothing fetched at run time.
+- Fixtures are synthetic: no capture of a real agent session is committed.
+- Every claim of speed or reliability in the README is a row in `bench/results/` that can be re-run.
