@@ -13,9 +13,9 @@ jobs:
     timeout-minutes: 25
     strategy:
       fail-fast: false
-      matrix: {port: [xymoxy]}
+      matrix: {arm: [test, old-lowering, bench, regress]}
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
       - run: sysctl -n machdep.cpu.brand_string; for i in 1 2 3; do rustc --edition 2024 -O -o /tmp/b rattle/probe/bench.rs; echo "RESULT rustc bench $(/tmp/b)"; done
-      - run: bash rattle/ports/${{ matrix.port }}.sh
+      - run: bash rattle/ports/patch.sh ${{ matrix.arm }}
