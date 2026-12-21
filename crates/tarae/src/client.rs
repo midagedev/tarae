@@ -67,7 +67,27 @@ impl Client {
         Ok((self.stream.read_line(&mut line)? > 0).then_some(line))
     }
 
+    /// Asks the daemon. One that dies before it answers is replaced and asked again, but only where asking twice
+    /// is the same as asking once: a prompt may already have been typed.
     pub fn call(&mut self, method: &str, params: Value) -> io::Result<Result<Value, Refused>> {
+        let again = matches!(
+            method,
+            "list" | "get" | "read" | "wait" | "report" | "events" | "attach"
+        );
+        let mut tries = if again { 5 } else { 0 };
+        loop {
+            match self.ask(method, &params) {
+                Err(_) if tries > 0 => {
+                    tries -= 1;
+                    std::thread::sleep(Duration::from_millis(20));
+                    *self = Client::connect()?;
+                }
+                answer => return answer,
+            }
+        }
+    }
+
+    fn ask(&mut self, method: &str, params: &Value) -> io::Result<Result<Value, Refused>> {
         let id = self.next;
         self.next += 1;
         let request = json!({"id": id, "method": method, "params": params});

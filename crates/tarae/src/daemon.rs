@@ -11,14 +11,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use tarae_ring::{ChildState, Writer};
-use tarae_vt::{BlockedKind, TaskState, TaskStatus};
+use tarae_vt::TaskStatus;
 
 use crate::home;
-use crate::session::{Follow, Session};
+use crate::session::{Follow, Session, blocked_kind, task_state};
 use crate::sys::pty;
 use crate::wire::{self, Spec, from_client, to_client};
 
@@ -31,6 +31,8 @@ struct Daemon {
     home: PathBuf,
     sessions: Mutex<BTreeMap<String, Arc<Session>>>,
     next_id: Mutex<u64>,
+    /// Ids whose program may already be running while `sessions` does not have them yet.
+    starting: Mutex<std::collections::HashSet<String>>,
 }
 
 /// A refusal a caller can act on: a stable code, and a sentence for a person.
@@ -86,6 +88,7 @@ pub fn run() -> io::Result<()> {
         home,
         sessions: Mutex::new(BTreeMap::new()),
         next_id: Mutex::new(1),
+        starting: Mutex::default(),
     });
     daemon.recover();
 
@@ -164,6 +167,12 @@ impl Daemon {
             }
         }
         *self.next_id.lock().unwrap_or_else(PoisonError::into_inner) = highest + 1;
+        // They replay side by side, and nobody is answered before they are done: a screen half replayed, or not
+        // at all, would be shown as if it were the program's.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        for session in self.sessions().values() {
+            session.catch_up(deadline.saturating_duration_since(Instant::now()));
+        }
     }
 
     fn serve(&self, stream: UnixStream) {
@@ -321,23 +330,16 @@ impl Daemon {
             }
             "report" => {
                 let session = self.find(p)?;
-                let state = match p.get("state").and_then(Value::as_str).unwrap_or("") {
-                    "working" => Some(TaskState::Working),
-                    "idle" => Some(TaskState::Idle),
-                    "done" => Some(TaskState::Done),
-                    "blocked" => Some(TaskState::Blocked),
-                    "error" => Some(TaskState::Error),
-                    "clear" => None,
-                    other => return Err(refuse("bad_request", format!("unknown state {other:?}"))),
-                };
+                let state =
+                    match p.get("state").and_then(Value::as_str).unwrap_or("") {
+                        "clear" => None,
+                        name => Some(task_state(name).ok_or_else(|| {
+                            refuse("bad_request", format!("unknown state {name:?}"))
+                        })?),
+                    };
                 session.report(state.map(|state| {
                     let mut status = TaskStatus::new(state);
-                    status.kind = match p.get("kind").and_then(Value::as_str) {
-                        Some("permission") => Some(BlockedKind::Permission),
-                        Some("question") => Some(BlockedKind::Question),
-                        Some("auth") => Some(BlockedKind::Auth),
-                        _ => None,
-                    };
+                    status.kind = p.get("kind").and_then(Value::as_str).and_then(blocked_kind);
                     status.message = p.get("message").and_then(Value::as_str).map(str::to_owned);
                     status
                 }));
@@ -356,6 +358,9 @@ impl Daemon {
     fn events(&self, out: &mut UnixStream, id: &Value, only: Option<&Session>, p: &Value) {
         let quiet = Duration::from_millis(uint(p, "quiet_ms", 600));
         let mut told: BTreeMap<String, Value> = BTreeMap::new();
+        // Settled sessions are looked at closely only when they move, or once a second for a child started in
+        // silence: twenty idle sessions should cost next to nothing.
+        let mut resting = BTreeMap::new();
         if writeln!(out, "{}", json!({"id": id, "result": {"subscribed": true}})).is_err() {
             return;
         }
@@ -374,7 +379,26 @@ impl Daemon {
                 if only.is_some_and(|o| o.id != s.id) {
                     continue;
                 }
+                let revision = s.revision();
+                // (what it was, since when, last looked at). A prompt just submitted may not have started
+                // anything yet, so a session rests only once nothing has moved for a second.
+                let second = Duration::from_secs(1);
+                let since = match resting.get(&s.id) {
+                    Some(&(seen, since, looked)) if seen == revision => {
+                        let (since, looked): (Instant, Instant) = (since, looked);
+                        if since.elapsed() >= second && looked.elapsed() < second {
+                            continue;
+                        }
+                        since
+                    }
+                    _ => Instant::now(),
+                };
                 let status = s.status();
+                if status.is_settled(quiet) {
+                    resting.insert(s.id.clone(), (revision, since, Instant::now()));
+                } else {
+                    resting.remove(&s.id);
+                }
                 let now = json!({
                     "event": "status", "session": s.id, "label": s.label,
                     "state": status.state, "source": status.source,
@@ -400,12 +424,23 @@ impl Daemon {
         }
     }
 
+    fn starting(&self) -> std::sync::MutexGuard<'_, std::collections::HashSet<String>> {
+        self.starting.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn find(&self, p: &Value) -> Result<Arc<Session>, Refusal> {
         let wanted = match p.get("session") {
             Some(Value::String(s)) => s.clone(),
             Some(Value::Number(n)) => n.to_string(),
             _ => return Err(refuse("bad_request", "which session? pass its id or label")),
         };
+        // A program can call back before the daemon has finished taking note of having started it.
+        for _ in 0..1000 {
+            if !self.starting().contains(&wanted) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
         let sessions = self.sessions();
         if let Some(found) = sessions.get(&wanted) {
             return Ok(Arc::clone(found));
@@ -501,6 +536,7 @@ impl Daemon {
             env,
         };
         let label = p.get("label").and_then(Value::as_str).map(str::to_owned);
+        self.starting().insert(id.clone());
         let mut keeper = start_keeper(&spec);
         if keeper
             .as_ref()
@@ -519,9 +555,11 @@ impl Daemon {
         match started {
             Ok((pid, session)) => {
                 self.sessions().insert(id.clone(), session);
+                self.starting().remove(&id);
                 Ok(json!({"id": id, "pid": pid}))
             }
             Err(e) => {
+                self.starting().remove(&id);
                 let _ = std::fs::remove_dir_all(&dir);
                 Err(refuse("spawn_failed", e.to_string()))
             }
@@ -552,6 +590,20 @@ impl Daemon {
                 "a person attached to this session is writing something; pass force to paste into it anyway",
             ));
         }
+        // An Enter at a question picks whatever answer is highlighted: "Update now", "No, exit", "Yes".
+        let at_a_question = || {
+            let status = session.status();
+            (!force && status.state == "blocked").then(|| {
+                let kind = status.blocked_kind.unwrap_or("question");
+                refuse(
+                    "blocked",
+                    format!("the program is waiting for an answer ({kind}), and Enter would give one; answer it with keys, or pass force"),
+                )
+            })
+        };
+        if let Some(refusal) = at_a_question() {
+            return Err(refusal);
+        }
         let settle = Duration::from_millis(uint(p, "settle_ms", 12));
         let settle_max = Duration::from_millis(uint(p, "settle_max_ms", 400));
         let pasted = if raw {
@@ -567,6 +619,9 @@ impl Daemon {
             "paste_ms": pasted.as_ref().map(|o| o.took.as_secs_f64() * 1000.0),
         });
         if submit {
+            if let Some(refusal) = at_a_question() {
+                return Err(refusal);
+            }
             let outcome = session.submit(Duration::from_millis(uint(p, "watch_ms", 1_000)), raw)?;
             out["submitted"] = json!(match (outcome.evidence, outcome.redrew) {
                 (Some(_), _) => "observed",

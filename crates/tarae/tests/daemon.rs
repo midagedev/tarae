@@ -638,6 +638,13 @@ fn events_tell_a_turn_from_start_to_end_without_being_asked() {
         .spawn()
         .unwrap();
     let mut lines = BufReader::new(events.stdout.take().unwrap()).lines();
+    // A missing event must fail the test, not hang it.
+    let pid = events.id() as i32;
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(20));
+        // SAFETY: at worst the process is gone and has been reaped with the test process about to end.
+        unsafe { libc::kill(pid, libc::SIGKILL) }
+    });
     let mut next = |state: &str, settled: bool| loop {
         let line: Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
         assert_eq!(line["session"], id.as_str());
@@ -661,4 +668,94 @@ fn asking_about_the_daemon_does_not_start_one() {
     let info = home.cmd(&["daemon", "info"]);
     assert_eq!(info.status.code(), Some(1));
     assert!(!home.0.join("daemon.sock").exists());
+}
+
+#[test]
+fn a_prompt_is_not_sent_at_a_question_where_enter_would_answer_it() {
+    let home = Home::new();
+    let id = home.run(
+        "stty raw -echo; printf '\\033[?2004h\\033]7501;state=blocked:kind=permission\\033\\\\Update now?'; exec cat -v",
+    );
+    home.until(&id, "the question", |s| s.contains("Update now?"));
+    assert_eq!(home.json(&["get", &id])["status"]["ready"], false);
+    for verb in ["send", "paste"] {
+        let refused = home.cmd(&[verb, &id, "fix it"]);
+        let answer: Value = serde_json::from_slice(&refused.stdout).unwrap();
+        assert_eq!(answer["error"]["code"], "blocked", "{answer}");
+    }
+    assert_eq!(home.screen(&id).trim(), "Update now?");
+    home.cmd(&["send", "--force", "--watch", "20", &id, "fix it"]);
+    home.until(&id, "the forced prompt", |s| s.contains("fix it"));
+}
+
+#[test]
+fn what_is_known_of_the_status_outlives_the_daemon() {
+    let home = Home::new();
+    // Enough output after the statement that the ring no longer holds it: only a checkpoint can.
+    let asks = home.run(
+        "printf '\\033[?2004h\\033]7501;state=blocked:kind=permission\\033\\\\'; \
+         yes 'a line that takes up some room in the ring' | head -n 300000; echo finished; sleep 60",
+    );
+    let told = home.run("echo up; sleep 60");
+    home.ok(&["report", "blocked", "--kind", "auth", "--session", &told]);
+    home.until(&asks, "the output", |s| s.contains("finished"));
+    // SAFETY: the pid is this test's own daemon.
+    unsafe { libc::kill(home.daemon_pid(), libc::SIGKILL) };
+    for (id, source, kind) in [
+        (&asks, "osc7501", "permission"),
+        (&told, "reported", "auth"),
+    ] {
+        let status = &home.json(&["get", id])["status"];
+        assert_eq!(status["state"], "blocked", "{status}");
+        assert_eq!(status["source"], source);
+        assert_eq!(status["blocked_kind"], kind);
+    }
+}
+
+#[test]
+fn a_prompt_that_leaves_the_sent_line_above_it_took_the_submit() {
+    let home = Home::new();
+    let id = home.run("printf '\\033[?2004h>>> '; while read l; do printf '>>> '; done");
+    home.until(&id, "the prompt", |s| s.contains(">>>"));
+    let answer = home.json(&["send", &id, "x = 1"]);
+    assert_eq!(answer["submitted"], "observed", "{answer}");
+}
+
+#[test]
+fn a_box_erased_and_drawn_again_with_the_prompt_in_it_is_not_a_submit() {
+    let home = Home::new();
+    // On Enter it clears its line, and only a moment later draws the text back: a line break in two writes.
+    let id = home.run(
+        "stty raw -echo; printf '\\033[?2004h'; exec perl -e '$|=1; $t=\"\"; \
+         while (sysread STDIN, $c, 4096) { \
+         if ($c eq \"\\r\") { print \"\\r\\033[K\"; select undef,undef,undef,0.002; print \"$t\\r\\n\"; } \
+         else { $c =~ s/\\033\\[20[01]~//g; $t .= $c; print $c } }'",
+    );
+    home.until(&id, "start-up", |_| {
+        home.json(&["get", &id])["status"]["bracketed_paste"] == true
+    });
+    let sent = home.cmd(&["send", "--watch", "300", &id, "please fix the build"]);
+    assert_eq!(sent.status.code(), Some(3), "{}", text(&sent.stdout));
+}
+
+#[test]
+fn a_wait_goes_on_through_the_death_of_the_daemon() {
+    let home = Home::new();
+    let id = home.run(
+        "printf '\\033]7501;state=working\\033\\\\up'; sleep 1.5; printf '\\033]7501;state=done\\033\\\\'; sleep 60",
+    );
+    home.until(&id, "start-up", |s| s.contains("up"));
+    let waited = std::thread::scope(|scope| {
+        let waiting = scope.spawn(|| home.cmd(&["wait", "--timeout", "10000", &id]));
+        std::thread::sleep(Duration::from_millis(300));
+        // SAFETY: the pid is this test's own daemon.
+        unsafe { libc::kill(home.daemon_pid(), libc::SIGKILL) };
+        waiting.join().unwrap()
+    });
+    assert!(waited.status.success(), "{}", text(&waited.stderr));
+    assert!(
+        text(&waited.stdout).contains("\"done\""),
+        "{}",
+        text(&waited.stdout)
+    );
 }

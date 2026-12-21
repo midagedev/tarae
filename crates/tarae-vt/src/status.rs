@@ -147,6 +147,35 @@ pub struct ProgramStatus {
     pub message: Option<String>,
 }
 
+impl ProgramStatus {
+    /// The states a program stated in the byte stream, as the sequences that would state them again: fed after
+    /// a snapshot they put back what the bytes before it had said. Titles, messages and progress are left out,
+    /// and so is what [`crate::Terminal::report`] was told, which never was in the stream.
+    #[must_use]
+    pub fn replay(&self) -> Vec<u8> {
+        let mut out = String::new();
+        for (id, task) in &self.tasks {
+            out.push_str("\x1b]7501;");
+            if !id.is_empty() {
+                out.push_str("id=");
+                out.push_str(id);
+                out.push(':');
+            }
+            out.push_str("state=");
+            out.push_str(task.state.as_str());
+            if let Some(kind) = task.kind {
+                out.push_str(":kind=");
+                out.push_str(kind.as_str());
+            }
+            out.push_str("\x1b\\");
+        }
+        if self.source == StatusSource::Osc133 && self.state == SessionState::Working {
+            out.push_str("\x1b]133;C\x1b\\");
+        }
+        out.into_bytes()
+    }
+}
+
 /// An OSC 133 shell-integration mark.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PromptMark {

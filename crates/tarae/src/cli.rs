@@ -20,7 +20,8 @@ tarae keeps terminal programs alive and lets other programs talk to them.
   tarae send SESSION [TEXT]      paste, then submit; says whether the submit was seen
                                  --wait [--timeout MS] then blocks until the program stops working
                                  exit 3 when nothing shows the submit was taken
-                                 --force pastes even over what an attached person is writing
+                                 refused while the program waits for an answer (a permission prompt, a menu)
+                                 or an attached person is writing; --force sends anyway
   tarae attach SESSION [--read-only] [--no-resize] [--detach-key ctrl-]]
                                  look in on it from this terminal; ctrl-] leaves, the program stays
   tarae events [SESSION] [--quiet MS]
@@ -98,7 +99,8 @@ impl Args {
 
     /// The text argument, or stdin when there is none.
     fn text(&mut self) -> Result<String, String> {
-        if !self.rest.is_empty() {
+        // A lone dash is how most tools say stdin; nobody means to send one to an agent.
+        if !self.rest.is_empty() && self.rest != ["-"] {
             return Ok(self.rest.join(" "));
         }
         if std::io::stdin().is_terminal() {

@@ -48,8 +48,9 @@ knows by how much. The writer never blocks on a reader: a slow or dead daemon ca
 
 The ring lives in POSIX shared memory by default: what a program prints includes secrets, and a terminal that
 quietly writes its scrollback to disk is not what anyone expects. It survives the daemon, not a reboot.
-`ring = "file"` maps a file under the state directory (0600) instead, so the last screen is still readable after
-the machine went away; `remove` deletes it either way.
+When shared memory has no room for another ring (a container gets 64 MB unless told otherwise, seven sessions),
+the ring is a file in the session's directory instead (0600, in a 0700 directory), and what the program prints is
+on disk until `rm`. A session that starts is worth more than one that refuses to.
 
 Beside the bytes the mapping carries three small things that make recovery exact:
 
@@ -105,8 +106,8 @@ The emulator sits behind a small trait (`Screen`), so the core can be replaced w
 Sources, strongest first:
 
 0. **Reported**: the program, or a hook of it, ran `tarae report <state>` (the session is in its environment as
-   `TARAE_SESSION`). Agents that have hooks but no 7501 can be exact this way; `tarae hooks <agent>` prints the
-   settings to paste.
+   `TARAE_SESSION`). Agents that have hooks but no 7501 can be exact this way. It is kept in a file beside the
+   session, since the ring cannot bring back what was never in the output.
 1. **OSC 7501**, kept per task id. The session is `working` while *any* id is working — the root saying `done`
    while a background task still runs does not make the session idle. `blocked` carries its `kind`.
 2. **OSC 133** for shells: a command is running between `C` and `D`.
@@ -116,7 +117,8 @@ Sources, strongest first:
    this from the OS; it needs no cooperation from the agent.
 4. **Output**: only ever reported as `quiet` with its age, never promoted to `idle`.
 
-`ready` means "a paste will be taken as a paste": bracketed paste is on, and the program is not `working`.
+`ready` means "a paste will be taken as a paste": bracketed paste is on, and the program is neither `working` nor
+`blocked`.
 `tarae wait` takes the states and sources a caller will accept, so "wait until done" on an agent without 7501
 returns on `quiet` + no children instead of hanging, and says that is what it returned on.
 
@@ -126,34 +128,38 @@ returns on `quiet` + no children instead of hanging, and says that is what it re
   executes a multi-line paste), unless `--raw`.
 - `send` — paste, then submit. No fixed sleep: after the paste tarae waits for the program's echo to settle
   (output following the paste, then a short quiet gap, bounded), presses Enter, and watches for evidence that the
-  submit was taken (a 7501 `working`, an output burst, a child process). The answer says which:
-  `{"pasted":true,"submitted":"observed","evidence":"osc7501"}` or `"unobserved"`.
+  submit was taken: a stated status, a new child process, or output after which the prompt is no longer at the
+  cursor. The answer says which: `{"submitted":"observed","evidence":"osc7501"}`. Output with the prompt still at
+  the cursor is `"unconfirmed"` (an Enter taken as a line break looks like that), no output is `"unobserved"`, and
+  the command exits 3 for both. tarae never presses Enter a second time on its own: the first may only be slow.
+- At a question (`blocked`), Enter picks the highlighted answer. `send` and `paste` refuse there unless `--force`.
 - A send before the program is ready waits for `ready` (bounded) instead of typing into the void.
 - A person's draft is not overwritten. All input passes through tarae, so it knows when an attached client has
   typed since the last submit; `send` and `paste` then refuse with `draft_present` unless `--force`.
-- Each send may carry an idempotency key; a retry with the same key is answered from the first result.
 
 ## API
 
 One unix socket in the runtime directory (0700 directory, 0600 socket). The daemon checks the peer's uid on every
-connection. Requests and responses are JSON-RPC 2.0, one object per line; `attach` upgrades the connection to
-length-prefixed binary frames for terminal bytes. `tarae schema` prints the methods as JSON Schema.
+connection. Requests and responses are one JSON object per line; `attach` upgrades the connection to length-prefixed binary
+frames for terminal bytes (`wire.rs` has the kinds), and `events` turns it into a stream of JSON lines.
 
 `session.run` carries the caller's working directory and environment: the keeper is forked by a daemon that may
 have been started hours ago from somewhere else.
 
 Methods: `session.run`, `list`, `get`, `read`, `paste`, `send`, `keys`, `signal`, `resize`, `wait`, `kill`,
-`remove`, `label`, `events.subscribe`, `attach`. The CLI is a thin client of the same socket; there is no second
+`remove`, `label`, `events`, `attach`. The CLI is a thin client of the same socket; there is no second
 way in.
 
 `attach` answers with a snapshot — the escape sequences that paint the current screen and modes — and the ring
 position it corresponds to, then streams from there. Attaching costs the size of the screen, not of the history.
+A client that falls so far behind that the ring has moved past it gets a new snapshot instead of a gap. The client
+drops the questions a program asks its terminal, because the daemon has answered them already; a second answer
+would arrive as typed text. When the daemon dies the client attaches again through the next one.
 
 ## Layout
 
 ```
 crates/tarae-ring     the shared ring: mapping, positions, wake-ups. The only crate with real unsafe.
-crates/tarae-proto    message types of the keeper control socket and the public API
 crates/tarae-vt       bytes in → screen, modes, status, replies, snapshot. No I/O.
 crates/tarae          the binary: keeper (`tarae __keeper`), daemon, CLI
 crates/tarae-bench    measurement tools (never published)

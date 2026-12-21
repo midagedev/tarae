@@ -73,7 +73,7 @@ impl Runtime for Tarae {
         std::fs::create_dir_all(&self.dir).map_err(|e| Fail::Error(e.to_string()))?;
         super::check_socket_len(&self.dir.join("sessions/00000/k.sock"))?;
         // The first call starts the daemon; starting it is not what the scenarios measure.
-        expect_ok("tarae daemon info", self.run(&["daemon", "info"]))?;
+        expect_ok("tarae ls", self.run(&["ls"]))?;
         Ok(())
     }
 

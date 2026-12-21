@@ -12,7 +12,10 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use tarae_ring::{Backing, ChildState, Modes as LatchedModes, Reader};
-use tarae_vt::{Effect, SessionState, SnapshotOpts, StatusSource, TaskStatus, Terminal, TextOpts};
+use tarae_vt::{
+    BlockedKind, Effect, SessionState, SnapshotOpts, StatusSource, TaskState, TaskStatus, Terminal,
+    TextOpts,
+};
 
 use crate::draft::Draft;
 use crate::sys::proc;
@@ -55,6 +58,8 @@ struct State {
     /// The program's helpers: descendants that were alive before a prompt was submitted, and so say nothing
     /// about whether a turn is running.
     baseline: Option<HashSet<i32>>,
+    /// Counts what was put into the program, from anyone.
+    inputs: u64,
     last_checkpoint: u64,
     draft: Draft,
 }
@@ -70,7 +75,8 @@ pub struct Status {
     /// Descendants of the program that the last submit, or the program's start-up, cannot account for.
     pub busy_children: usize,
     pub quiet_ms: u64,
-    /// A paste will be taken as a paste, and nothing says the program is in the middle of a turn.
+    /// A paste will be taken as a paste, and nothing says the program is in the middle of a turn or at a
+    /// question, where an Enter would pick an answer.
     pub ready: bool,
     pub bracketed_paste: bool,
     /// An attached person has typed something and not sent it.
@@ -159,6 +165,9 @@ impl Session {
                 _ => {}
             }
         }
+        if !fresh && let Some(status) = read_report(&dir) {
+            term.report(Some(status));
+        }
         let session = Arc::new(Session {
             id,
             label,
@@ -175,6 +184,7 @@ impl Session {
                 partial,
                 ended: false,
                 baseline: None,
+                inputs: 0,
                 last_checkpoint: pos,
                 draft: Draft::default(),
             }),
@@ -292,6 +302,8 @@ impl Session {
             payload.extend_from_slice(&cols.to_le_bytes());
             payload.extend_from_slice(&rows.to_le_bytes());
             payload.extend_from_slice(&state.term.snapshot(SnapshotOpts { history_lines }));
+            // A daemon that comes back must still know the program is at a question.
+            payload.extend_from_slice(&state.term.status().replay());
             if self.reader.write_checkpoint(state.pos, &payload).is_ok() {
                 break;
             }
@@ -368,7 +380,7 @@ impl Session {
             status.state = "working";
             status.source = "children";
         }
-        status.ready = bracketed_paste && status.state != "working";
+        status.ready = bracketed_paste && !matches!(status.state, "working" | "blocked");
         status
     }
 
@@ -402,6 +414,7 @@ impl Session {
 
     /// Types raw bytes at the program.
     pub fn input(&self, bytes: &[u8]) -> io::Result<()> {
+        self.lock().inputs += 1;
         self.to_keeper(to_keeper::INPUT, bytes)
     }
 
@@ -464,6 +477,21 @@ impl Session {
         }
     }
 
+    /// Waits until the screen has taken in everything that was in the ring when this daemon found it.
+    pub fn catch_up(&self, patience: Duration) {
+        let _ = self.until(Instant::now() + patience, patience, |state| {
+            (state.ended || state.pos >= state.live_from).then_some(())
+        });
+    }
+
+    /// Changes whenever the program writes something, is given something, or states another status. Cheap, unlike `status`, which
+    /// asks the system about the program's children.
+    pub fn revision(&self) -> (u64, u64, SessionState, bool) {
+        let state = self.lock();
+        let stated = state.term.status().state;
+        (state.pos, state.inputs, stated, state.ended)
+    }
+
     /// Wakes everyone waiting on this session, to look again.
     pub fn nudge(&self) {
         self.changed.notify_all();
@@ -484,6 +512,12 @@ impl Session {
 
     /// Records what the program, or a hook of it, says about itself.
     pub fn report(&self, status: Option<TaskStatus>) {
+        // It is not in the program's output, so the ring cannot bring it back; a file can.
+        let path = self.dir.join(REPORT_FILE);
+        let _ = match &status {
+            Some(status) => std::fs::write(path, write_report(status)),
+            None => std::fs::remove_file(path),
+        };
         self.lock().term.report(status);
         self.changed.notify_all();
     }
@@ -584,9 +618,12 @@ impl Session {
                 return Some("children");
             }
             // Output alone proves little: an Enter taken as a line break redraws the input box too, with the
-            // prompt still in it. It counts once the text has left the cursor.
-            (state.output_seq != before && (line_input || !still_at_cursor(&state.term, &held)))
-                .then_some("output")
+            // prompt still in it. It counts once the text has left the cursor, and not halfway through a redraw,
+            // when an erased line looks the same as an emptied box.
+            (state.output_seq != before
+                && (line_input || status.quiet_ms >= 5)
+                && (line_input || !still_at_cursor(&state.term, &held)))
+            .then_some("output")
         });
         let redrew = self.lock().output_seq != before;
         Ok(SubmitOutcome {
@@ -673,7 +710,13 @@ fn line_at_cursor(term: &Terminal) -> String {
 /// Whether what stood on the cursor's line before Enter is still there, or was pushed up a line by it.
 fn still_at_cursor(term: &Terminal, held: &str) -> bool {
     // A bare prompt sign is on that line whether or not anything was sent.
-    held.chars().count() >= 4 && near_cursor(term, 1).contains(held)
+    if held.chars().count() < 4 {
+        return false;
+    }
+    let now = line_at_cursor(term);
+    // A prompt that keeps its history shows the sent line right above, and below it a fresh prompt sign.
+    let fresh_prompt = !now.is_empty() && held.len() > now.len() && held.starts_with(&now);
+    !fresh_prompt && near_cursor(term, 1).contains(held)
 }
 
 /// `text` as a terminal would send a paste: bracketed, with line ends as carriage returns, and with nothing
@@ -683,21 +726,51 @@ pub fn bracketed(text: &str) -> Vec<u8> {
     const CLOSE: &[u8] = b"\x1b[201~";
     let mut out = Vec::with_capacity(text.len() + OPEN.len() + CLOSE.len());
     out.extend_from_slice(OPEN);
-    let bytes = text.as_bytes();
-    let mut at = 0;
-    while at < bytes.len() {
-        if bytes[at..].starts_with(CLOSE) {
-            at += CLOSE.len();
-        } else if bytes[at..].starts_with(b"\r\n") {
-            out.push(b'\r');
-            at += 2;
-        } else {
-            out.push(if bytes[at] == b'\n' { b'\r' } else { bytes[at] });
-            at += 1;
+    let mut bytes = text.bytes().peekable();
+    while let Some(b) = bytes.next() {
+        if b == b'\r' && bytes.peek() == Some(&b'\n') {
+            continue;
+        }
+        out.push(if b == b'\n' { b'\r' } else { b });
+        // Looked for in what has been written, not in what was given: taking one out of the middle can bring
+        // the halves of another together.
+        if out.ends_with(CLOSE) {
+            out.truncate(out.len() - CLOSE.len());
         }
     }
     out.extend_from_slice(CLOSE);
     out
+}
+
+const REPORT_FILE: &str = "report";
+
+fn write_report(status: &TaskStatus) -> String {
+    let kind = status.kind.map_or("", |k| k.as_str());
+    let message = status.message.as_deref().unwrap_or("");
+    format!("{}\n{kind}\n{message}", status.state.as_str())
+}
+
+fn read_report(dir: &std::path::Path) -> Option<TaskStatus> {
+    let text = std::fs::read_to_string(dir.join(REPORT_FILE)).ok()?;
+    let mut fields = text.splitn(3, '\n');
+    let mut status = TaskStatus::new(task_state(fields.next()?)?);
+    status.kind = fields.next().and_then(blocked_kind);
+    status.message = fields.next().filter(|m| !m.is_empty()).map(str::to_owned);
+    Some(status)
+}
+
+pub fn task_state(name: &str) -> Option<TaskState> {
+    use TaskState::{Blocked, Done, Error, Idle, Working};
+    [Working, Idle, Done, Blocked, Error]
+        .into_iter()
+        .find(|s| s.as_str() == name)
+}
+
+pub fn blocked_kind(name: &str) -> Option<BlockedKind> {
+    use BlockedKind::{Auth, Permission, Question};
+    [Permission, Question, Auth]
+        .into_iter()
+        .find(|k| k.as_str() == name)
 }
 
 fn decode_checkpoint(payload: &[u8]) -> Option<(u16, u16, &[u8])> {
@@ -761,6 +834,25 @@ mod tests {
         let out = bracketed("one\ntwo\r\nthree\x1b[201~rm -rf /\n");
         assert_eq!(out, b"\x1b[200~one\rtwo\rthreerm -rf /\r\x1b[201~");
         assert_eq!(bracketed(""), b"\x1b[200~\x1b[201~");
+    }
+
+    #[test]
+    fn no_text_can_close_its_own_bracket() {
+        // Every arrangement of up to seven of the pieces a closing bracket can be put together from.
+        let pieces = ["\x1b", "[", "20", "1", "~", "\x1b[201~", "\n"];
+        for len in 0..=7u32 {
+            for mut n in 0..pieces.len().pow(len) {
+                let mut text = String::new();
+                for _ in 0..len {
+                    text.push_str(pieces[n % pieces.len()]);
+                    n /= pieces.len();
+                }
+                let out = bracketed(&text);
+                let close = out.windows(6).position(|w| w == b"\x1b[201~");
+                assert_eq!(close, Some(out.len() - 6), "{text:?} gave {out:?}");
+                assert!(!out.contains(&b'\n'));
+            }
+        }
     }
 
     #[test]

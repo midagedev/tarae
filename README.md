@@ -1,75 +1,103 @@
 # tarae
 
-tarae keeps terminal programs alive and lets other programs talk to them. Start a coding agent in a real
-terminal, put a prompt in its input box, find out when it has stopped working, read its screen, and come back
-to it later. The agent runs as itself, in its own interface; nothing is run headless.
+Send a prompt to a coding agent running in a terminal, and know that it was submitted.
 
-Early work: not released, the interface will change, and it has only ever run on macOS (the runtime crates
-type-check for Linux; nothing has been executed there).
+tarae runs Claude Code, Codex or any other terminal program in a real terminal, as itself, not headless. Other
+programs start it, put a prompt in its input box, learn when its turn is over, and read its screen. A person can
+look in at any time. It is the layer for scripts and orchestrators that today call `tmux send-keys`, sleep, and
+poll `capture-pane`.
 
 ```sh
-id=$(tarae run --label fix-login -- tongs chat) # a session; the program keeps running after this returns
-tarae send fix-login "Read issue 142 and propose a fix."
-tarae wait fix-login                            # returns when the agent has stopped working
-tarae read fix-login                            # what its terminal shows, as text
-tarae paste fix-login "one more thing: ..."     # into the input box, not submitted
+tarae run --label fix-login -- claude          # a session; the program keeps running after this returns
+tarae send --wait fix-login "Read issue 142
+and propose a fix."                            # submitted, then returns when the turn is over
+tarae read fix-login                           # what its terminal shows, as text
+tarae attach fix-login                         # look in on it yourself; ctrl-] leaves, the program stays
 ```
 
-Agents tried so far: [tongs](https://github.com/midagedev/tongs), which every number below was measured with,
-and Claude Code 2.1.353, tried by hand and not in the tables. Claude Code asks its terminal whether it takes
-status reports; tarae answers, and from then on Claude Code states its own status. In that one session `wait`
-returned in the same second its turn ended (three turns, one of them sent with `send --wait` on top of an
-earlier finished turn), a permission prompt read as `blocked` with kind `permission`, and Esc in the middle of
-a turn read as `idle` one second later. No hook was needed. An earlier version of this page said `wait` was not
-reliable with Claude Code; that was concluded without watching a turn and was wrong.
+## Why not `tmux send-keys`
 
-## What it does differently
+Because it exits 0 when the prompt is still sitting in the input box. The same prompt sent four ways to a freshly
+started agent, five trials each, counted as submitted when the whole prompt reached the model endpoint:
 
-**A prompt is delivered, not typed at a guess.** `send` waits until the program has asked for bracketed
-paste, pastes, waits for the program's redraw of the paste to go quiet, presses Enter, and reports what it
-saw that showed the submit was taken. `paste` stops before Enter. A program that never turned bracketed paste
-on is refused a multi-line paste unless the caller says `--raw`: a shell would run each line.
+| | `send-keys … Enter` | `send-keys`, 0.5 s, Enter | `paste-buffer -p`, 0.5 s, Enter | `tarae send` |
+|---|---|---|---|---|
+| Claude Code, ready, one line | 5/5 | 5/5 | 5/5 | 5/5 |
+| Claude Code, ready, 19 lines | **0/5** | **0/5** | 5/5 | 5/5 |
+| Claude Code, just started, 19 lines | **0/5** | **1/5** | 4/5 | 5/5 |
+| Codex, ready, one line | **0/5** | 5/5 | 5/5 | 5/5 |
+| Codex, ready, 19 lines | **0/5** | **0/5** | 5/5 | 5/5 |
+| Codex, just started, 19 lines | **0/5** | 4/5 | 4/5 | 5/5 |
 
-**It says when a turn is over, and how it knows.** `wait` returns on the program's own word when there is one
-(a hook calling `tarae report`, or OSC 7501 status), and otherwise when nothing the turn started is still
-running and the screen has been quiet. The answer names its source, so a caller can tell a statement from an
-inference.
+Every tmux command in that table exited 0. If you stay on tmux, use `paste-buffer -p` and wait before Enter; the
+"just started" rows are a race and come out differently each time. Versions, method and the script to repeat it:
+[`real-agents.md`](bench/results/2026-12-22-m4pro/real-agents.md).
 
-**The daemon is disposable.** Each session has a small keeper process that owns the terminal and copies its
-output into shared memory. The daemon derives screens and status from that memory. Kill it with `-9` and the
-next command starts another, which finds every session where it was.
+## What it does
 
-## Measured
+**`send` waits for the program instead of sleeping, and says what it saw.** It pastes once the program takes
+pastes, presses Enter once the paste has been drawn, and exits 0 only when something showed the submit was taken.
+If the prompt is still at the cursor it exits 3, so a script can look instead of carrying on.
 
-One machine (Apple M4 Pro), tongs as the agent against a scripted model, every number including the command's
-own start-up. The timing rows are p50 over 20 runs from a single invocation that measured the three tools one
-after another with nothing else running
-([`same-run.md`](bench/results/2026-12-22-m4pro/same-run.md)); the last two rows are from 3 runs each, taken
-separately ([`comparison.md`](bench/results/2026-12-22-m4pro/comparison.md), which also has zellij, shpool,
-abduco and dtach). Both files list every failure and how each cell was obtained.
+**It does not press Enter where Enter means something else.** At a permission prompt, a trust dialog or an
+"Update now?" menu that the agent reports, `send` refuses with `blocked` and types nothing. If a person is
+attached and halfway through a sentence, it refuses with `draft_present`. `--force` overrides both.
 
-| | tarae | herdr-core `hc` 0.1.17 | tmux 3.6a |
+**`wait` knows when a turn is over, and how it knows.** Claude Code and Codex state their status to a terminal
+that says it understands (OSC 7501), and tarae does. For a program that says nothing, a turn is over when nothing
+it started is still running and the screen has been quiet; the answer names which of the two it was.
+
+**`events` replaces polling.** One JSON line per change, for one session or all of them:
+
+```json
+{"event":"status","session":"1","label":"fix-login","state":"blocked","blocked_kind":"permission","settled":true,"source":"osc7501"}
+```
+
+**Sessions outlive the daemon.** Each program's terminal is held by a small process of its own. Kill the daemon
+with `-9` and the next command starts another that finds every session where it was; an attached person is
+reconnected.
+
+## Install
+
+Not released yet. macOS and Linux, Rust 1.93:
+
+```sh
+cargo install --locked --git https://github.com/midagedev/tarae tarae
+```
+
+[`skills/tarae/SKILL.md`](skills/tarae/SKILL.md) teaches an agent to drive other agents with it.
+
+## Speed
+
+Medians on an Apple M4 Pro, 20 samples unless a cell says otherwise, each tool called through its command line.
+The agent is tongs with a scripted model. hc is another daemon that hosts agent sessions.
+
+| | tarae | hc 0.1.17 | tmux 3.6a |
 |---|---|---|---|
-| start a session, command returns | 8.7 ms | 23.1 ms | 8.8 ms |
-| send a 3-line prompt, command returns | 39 ms | 227 ms | 18 ms |
-| …sent right after start: turns that ran | 20/20 | 20/20 | 0/20 |
-| …same, agent 1 s slower to start | 20/20 | 0/20 | 0/20 |
-| paste without submitting | 28 ms | no such call | 20 ms |
-| wait for the turn to end, agent reporting no status (5 turns) | returns 1.6 s after the answer is drawn | never returned (5/5 hit the 10 s limit) | no such call |
-| read the screen | 2.8 ms | 9.5 ms | 4.2 ms |
-| program and input survive the server's `kill -9` (3 runs) | 3/3 | 3/3 | 0/3 |
-| memory per session (3 runs) | 2.1 MB | 0.44 MB | 0.04 MB |
+| start a session, command returns | 7.2 ms | 18 ms | 6.3 ms |
+| send a three-line prompt, command returns | 30 ms | 208 ms | 4.7 ms |
+| sent right after start: turns that ran | 20/20 | 20/20 | 0/20 |
+| the same, agent one second slower to start | 20/20 | 0/20 | 0/20 |
+| read the agent's screen | 2.3 ms | 5.3 ms | 3.9 ms |
+| `wait`, for an agent that reports no status | 1.6 s after the turn ended | not within 10 s, 5 of 5 | no such command |
+| memory per session, 3 samples | 2.1 MB | 0.44 MB | 0.04 MB |
 
-What the table does not flatter. tmux types faster because it waits for nothing, which is the 0/20 two rows
-down. tarae's `wait` is 1.6 s late when the agent says nothing about its state: tongs keeps repainting for
-about a second after its answer (measured on the relay's log), and tarae then wants 600 ms of quiet. tarae
-uses about five times hc's memory per session. And the send is six times faster than hc's, not ten.
+tmux sends faster because it waits for nothing; the third and fourth rows are what that costs. tarae uses the
+most memory of the three: a process per session, plus the screen and its history. Method and full tables:
+[`bench/results/2026-12-22-m4pro`](bench/results/2026-12-22-m4pro/README.md).
 
-## Not there yet
+## Limits
 
-An attach client for a person to look in on a session; an event stream; protection for a draft the person was
-typing when a prompt arrives; hooks installed for each agent; Linux and Windows. Screen recovery after a
-daemon restart replays a snapshot whose known gaps are listed on `Terminal::snapshot` in `tarae-vt`.
+- Early: the interface will change, and there is no Windows build.
+- Agents tried: Claude Code 2.1.354, Codex 0.177.4 and [tongs](https://github.com/midagedev/tongs). Others should
+  work as far as they use bracketed paste; whether they do has not been checked.
+- `blocked` is only as good as the agent's own report. A dialog the agent does not report is not recognised.
+- A person's draft is noticed only when it is typed through `tarae attach`.
+- When shared memory is full, as it soon is in a container with the default 64 MB, a session's output is kept in a
+  file (mode 0600) until `tarae rm`.
+- Screen recovery after a daemon restart replays a snapshot whose known gaps are listed on `Terminal::snapshot`
+  in `tarae-vt`.
+- It is not a multiplexer: no panes, no tabs, no sidebar. Use it under one.
 
 ## Layout
 
@@ -80,7 +108,6 @@ daemon restart replays a snapshot whose known gaps are listed on `Terminal::snap
   and the harness that runs the same scenarios against each runtime.
 
 No telemetry, and the runtime crates (`tarae`, `tarae-ring`, `tarae-vt`) contain no network code: the daemon
-listens on a unix socket in `~/.tarae` and checks the caller's user id. The bench crate's scripted model is a
-loopback HTTP server, because that is what the agent under test talks to.
+listens on a unix socket in `~/.tarae` and checks the caller's user id.
 
 MIT.
