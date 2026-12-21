@@ -7,6 +7,9 @@
 //!
 //!     <unix nanoseconds> <in|out|start|exit|size> <bytes> <first bytes, escaped>
 //!
+//! With `--full` (before `--`) a line carries the whole chunk instead of its first 48 bytes: the harness needs that
+//! to find a mode switch or an answer in the middle of a redraw. It stays off where the volume is the measurement.
+//!
 //! `in` is what the runtime typed at the program, `out` what the program drew. The measurements read these stamps
 //! instead of asking the runtime under test, which is the party being measured.
 
@@ -29,9 +32,9 @@ fn now_ns() -> u128 {
         .map_or(0, |d| d.as_nanos())
 }
 
-fn escaped(bytes: &[u8]) -> String {
+fn escaped(bytes: &[u8], limit: usize) -> String {
     let mut s = String::new();
-    for &b in bytes.iter().take(48) {
+    for &b in bytes.iter().take(limit) {
         match b {
             b'\\' => s.push_str("\\\\"),
             0x20..=0x7e => s.push(b as char),
@@ -80,23 +83,25 @@ fn write_all(fd: RawFd, mut buf: &[u8]) -> bool {
 fn main() {
     let mut args = std::env::args().skip(1);
     let mut log_path = None;
+    let mut limit = 48;
     let mut program: Vec<String> = Vec::new();
     while let Some(a) = args.next() {
         match a.as_str() {
             "--log" => log_path = args.next(),
+            "--full" => limit = usize::MAX,
             "--" => {
                 program.extend(args.by_ref());
             }
             other => {
                 eprintln!(
-                    "probe: unexpected argument {other:?}; usage: probe --log FILE -- program [args...]"
+                    "probe: unexpected argument {other:?}; usage: probe --log FILE [--full] -- program [args...]"
                 );
                 std::process::exit(64);
             }
         }
     }
     let (Some(log_path), false) = (log_path, program.is_empty()) else {
-        eprintln!("usage: probe --log FILE -- program [args...]");
+        eprintln!("usage: probe --log FILE [--full] -- program [args...]");
         std::process::exit(64);
     };
     let mut log = match File::options().create(true).append(true).open(&log_path) {
@@ -122,7 +127,8 @@ fn main() {
     {
         fail("openpty");
     }
-    let had_tty = copy_size(0, master).is_some();
+    let first_size = copy_size(0, master);
+    let had_tty = first_size.is_some();
 
     let argv: Vec<CString> = program
         .iter()
@@ -181,8 +187,12 @@ fn main() {
         "{} start {} {}",
         now_ns(),
         pid,
-        escaped(program.join(" ").as_bytes())
+        escaped(program.join(" ").as_bytes(), limit)
     );
+    // What the program finds when it first asks how big its terminal is; later changes are logged as they come.
+    if let Some(ws) = first_size {
+        let _ = writeln!(log, "{} size {} {}", now_ns(), ws.ws_col, ws.ws_row);
+    }
     let mut buf = vec![0u8; 1 << 16];
     let mut stdin_open = true;
     loop {
@@ -218,7 +228,7 @@ fn main() {
                 stdin_open = false;
             } else {
                 let chunk = &buf[..n as usize];
-                let _ = writeln!(log, "{} in {} {}", now_ns(), n, escaped(chunk));
+                let _ = writeln!(log, "{} in {} {}", now_ns(), n, escaped(chunk, limit));
                 if !write_all(master, chunk) {
                     break;
                 }
@@ -231,7 +241,7 @@ fn main() {
                 break;
             }
             let chunk = &buf[..n as usize];
-            let _ = writeln!(log, "{} out {} {}", now_ns(), n, escaped(chunk));
+            let _ = writeln!(log, "{} out {} {}", now_ns(), n, escaped(chunk, limit));
             if !write_all(1, chunk) {
                 break;
             }
