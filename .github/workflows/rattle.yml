@@ -1,0 +1,27 @@
+name: rattle
+on:
+  push:
+    branches: [rattle-probe]
+permissions:
+  contents: read
+jobs:
+  prove:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mikamika06/rattleup@42b966a2ca8f69924090d3b66606c5a963564931
+      - run: rustc --edition 2024 -O -o /tmp/paste rattle/probe/paste.rs && /tmp/paste && /tmp/paste
+      - run: rattle-run --release rattle/probe/paste.rs && rattle-run --release rattle/probe/paste.rs
+      - if: always()
+        run: time rattle-run --proved --release rattle/probe/paste.rs
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustc --edition 2024 -O -o /tmp/paste rattle/probe/paste.rs && /tmp/paste && /tmp/paste
+      - run: brew install punnerud/rattle/rattle-macos
+      - run: cd rattle/probe && time rattle-mac paste.crates -o /tmp/paste-rattle && /tmp/paste-rattle && /tmp/paste-rattle
+      - if: always()
+        run: cd rattle/probe && time rattle-mac pty.crates -o /tmp/pty-rattle && for i in 1 2 3; do /tmp/pty-rattle; done
