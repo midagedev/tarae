@@ -1,0 +1,18 @@
+[package]
+name = "tarae-bench"
+description = "Measurement tools for tarae and the runtimes it is compared with. Never published."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+# tongs-fake: MIT. The scripted OpenAI-compatible server tongs tests itself on; here it is the model behind the
+# agent under measurement, so a turn costs nothing and takes exactly as long as the script says.
+tongs-fake = { git = "https://github.com/midagedev/tongs", rev = "d3e45ed3" }
+tokio = { version = "1", features = ["macros", "rt", "time", "signal"] }
+libc = "0.2"
+
+[lints]
+workspace = true
