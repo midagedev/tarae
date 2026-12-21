@@ -1,0 +1,516 @@
+//! Program status: OSC 7501 records (Program Status Protocol, rev 0.4), OSC 133 shell marks, explicit reports,
+//! and the one answer a caller wants out of them.
+
+use std::collections::BTreeMap;
+
+/// The longest OSC 7501 body that is read at all.
+pub(crate) const MAX_BODY: usize = 4096;
+const MAX_KEY: usize = 16;
+const MAX_ID: usize = 128;
+const MAX_SEGMENT: usize = 32;
+const MAX_DEPTH: usize = 8;
+const MAX_TITLE_ENCODED: usize = 256;
+const MAX_TITLE: usize = 192;
+const MAX_MSG_ENCODED: usize = 2732;
+const MAX_MSG: usize = 2048;
+const MAX_RECORDS: usize = 256;
+
+/// What the reply to the `?` query says after `ESC ] 7501 ;`.
+pub(crate) const QUERY_REPLY: &str =
+    "?:states=idle,working,done,blocked,error:kinds=permission,question,auth";
+
+/// The state of one task, as a program reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TaskState {
+    Idle,
+    Working,
+    Done,
+    Blocked,
+    Error,
+}
+
+impl TaskState {
+    /// The protocol's word for the state.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            TaskState::Idle => "idle",
+            TaskState::Working => "working",
+            TaskState::Done => "done",
+            TaskState::Blocked => "blocked",
+            TaskState::Error => "error",
+        }
+    }
+}
+
+/// Why a task is blocked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BlockedKind {
+    Permission,
+    Question,
+    Auth,
+}
+
+impl BlockedKind {
+    /// The protocol's word for the kind.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            BlockedKind::Permission => "permission",
+            BlockedKind::Question => "question",
+            BlockedKind::Auth => "auth",
+        }
+    }
+}
+
+/// One record: what a program last said about one task id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskStatus {
+    pub state: TaskState,
+    /// Only with [`TaskState::Blocked`].
+    pub kind: Option<BlockedKind>,
+    /// 0–100. Only with working or blocked.
+    pub progress: Option<u8>,
+    pub app: Option<String>,
+    pub title: Option<String>,
+    pub message: Option<String>,
+}
+
+impl TaskStatus {
+    /// A record that says only its state.
+    #[must_use]
+    pub const fn new(state: TaskState) -> TaskStatus {
+        TaskStatus {
+            state,
+            kind: None,
+            progress: None,
+            app: None,
+            title: None,
+            message: None,
+        }
+    }
+}
+
+/// The state of the whole session.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SessionState {
+    /// Nothing has said. Not the same as idle.
+    #[default]
+    Unknown,
+    Idle,
+    Working,
+    Done,
+    Blocked,
+    Error,
+}
+
+impl From<TaskState> for SessionState {
+    fn from(state: TaskState) -> SessionState {
+        match state {
+            TaskState::Idle => SessionState::Idle,
+            TaskState::Working => SessionState::Working,
+            TaskState::Done => SessionState::Done,
+            TaskState::Blocked => SessionState::Blocked,
+            TaskState::Error => SessionState::Error,
+        }
+    }
+}
+
+/// How [`ProgramStatus::state`] is known. Strongest first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum StatusSource {
+    /// The daemon was told ([`crate::Terminal::report`]), e.g. by a hook running `tarae report`.
+    Reported,
+    /// The program's own OSC 7501 reports.
+    Osc7501,
+    /// Shell prompt marks: a command is running between `C` and `D`.
+    Osc133,
+    /// Nothing in the byte stream says.
+    #[default]
+    None,
+}
+
+/// What is known about the program from what it wrote, and how.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProgramStatus {
+    pub state: SessionState,
+    pub source: StatusSource,
+    /// The OSC 7501 records by task id; the root record is `""`.
+    pub tasks: BTreeMap<String, TaskStatus>,
+    /// Set when `state` is blocked and the record that decided it gave a kind.
+    pub blocked_kind: Option<BlockedKind>,
+    /// From the record that decided `state`.
+    pub progress: Option<u8>,
+    /// From the record that decided `state`, or its nearest ancestor that named one.
+    pub app: Option<String>,
+    /// From the record that decided `state`.
+    pub message: Option<String>,
+}
+
+/// An OSC 133 shell-integration mark.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PromptMark {
+    /// `A`: the shell is about to draw its prompt.
+    PromptStart,
+    /// `B`: the prompt ended; what follows is the user's command line.
+    CommandStart,
+    /// `C`: the command was submitted; what follows is its output.
+    OutputStart,
+    /// `D`: the command finished.
+    CommandEnd { exit_code: Option<i32> },
+}
+
+pub(crate) enum Osc7501 {
+    /// The `?` feature query.
+    Query,
+    /// A report; the table may have changed.
+    Report,
+    /// Not a valid report. Nothing changed.
+    Ignored,
+}
+
+#[derive(Clone, Debug)]
+struct Record {
+    status: TaskStatus,
+    updated: u64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct StatusTable {
+    records: BTreeMap<String, Record>,
+    clock: u64,
+    seen_7501: bool,
+    seen_133: bool,
+    command_running: bool,
+    reported: Option<TaskStatus>,
+}
+
+fn is_name_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'+' | b'-')
+}
+
+fn is_name(text: &str) -> bool {
+    (1..=MAX_SEGMENT).contains(&text.len()) && text.bytes().all(is_name_byte)
+}
+
+fn is_id(text: &str) -> bool {
+    text.len() <= MAX_ID && text.split('/').count() <= MAX_DEPTH && text.split('/').all(is_name)
+}
+
+fn is_value_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b',' | b'+' | b'/' | b'=' | b'-')
+}
+
+/// Standard-alphabet base64, padding optional. `None` for anything else.
+fn base64(text: &str) -> Option<Vec<u8>> {
+    let data = text.trim_end_matches('=');
+    if text.len() - data.len() > 2 || data.len() % 4 == 1 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(data.len() / 4 * 3 + 2);
+    let mut acc = 0u32;
+    let mut bits = 0u32;
+    for byte in data.bytes() {
+        let six = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        acc = (acc << 6) | u32::from(six);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(u8::try_from((acc >> bits) & 0xff).ok()?);
+        }
+    }
+    Some(out)
+}
+
+/// A base64 text field. `Err` means the whole report is to be discarded.
+fn text_field(value: &str, max_encoded: usize, max_decoded: usize) -> Result<String, ()> {
+    if value.len() > max_encoded {
+        return Err(());
+    }
+    let bytes = base64(value).ok_or(())?;
+    let text = String::from_utf8(bytes).map_err(|_| ())?;
+    if text.len() > max_decoded || text.chars().any(char::is_control) {
+        return Err(());
+    }
+    Ok(text)
+}
+
+impl StatusTable {
+    /// Applies the body of one `OSC 7501 ; body ST`.
+    pub(crate) fn osc_7501(&mut self, body: &[u8]) -> Osc7501 {
+        if body.len() > MAX_BODY {
+            return Osc7501::Ignored;
+        }
+        let Ok(body) = std::str::from_utf8(body) else {
+            return Osc7501::Ignored;
+        };
+        if body.trim() == "?" {
+            return Osc7501::Query;
+        }
+        // Later pairs replace earlier ones; a pair that is not `key=value` in the protocol's alphabet is skipped
+        // and the rest of the report still counts.
+        let mut pairs: BTreeMap<&str, &str> = BTreeMap::new();
+        for pair in body.split(':') {
+            let Some((key, value)) = pair.split_once('=') else {
+                continue;
+            };
+            let (key, value) = (key.trim(), value.trim());
+            let key_ok = (1..=MAX_KEY).contains(&key.len())
+                && key.bytes().all(|byte| byte.is_ascii_lowercase());
+            if key_ok && value.bytes().all(is_value_byte) {
+                pairs.insert(key, value);
+            }
+        }
+        let id = pairs.get("id").copied().unwrap_or("");
+        if !id.is_empty() && !is_id(id) {
+            return Osc7501::Ignored;
+        }
+        let state = match pairs.get("state").copied() {
+            Some("idle") => TaskState::Idle,
+            Some("working") => TaskState::Working,
+            Some("done") => TaskState::Done,
+            Some("blocked") => TaskState::Blocked,
+            Some("error") => TaskState::Error,
+            Some("clear") => {
+                self.seen_7501 = true;
+                self.clear(id);
+                return Osc7501::Report;
+            }
+            _ => return Osc7501::Ignored,
+        };
+        // Every field is checked before the table is touched: a discarded report changes nothing.
+        let Ok(title) = pairs
+            .get("title")
+            .map(|value| text_field(value, MAX_TITLE_ENCODED, MAX_TITLE))
+            .transpose()
+        else {
+            return Osc7501::Ignored;
+        };
+        let Ok(message) = pairs
+            .get("msg")
+            .map(|value| text_field(value, MAX_MSG_ENCODED, MAX_MSG))
+            .transpose()
+        else {
+            return Osc7501::Ignored;
+        };
+        let kind = match pairs.get("kind").copied() {
+            Some("permission") => Some(BlockedKind::Permission),
+            Some("question") => Some(BlockedKind::Question),
+            Some("auth") => Some(BlockedKind::Auth),
+            _ => None,
+        };
+        let progress = pairs
+            .get("progress")
+            .and_then(|value| value.parse::<u8>().ok())
+            .filter(|value| *value <= 100);
+        let status = TaskStatus {
+            state,
+            kind: kind.filter(|_| state == TaskState::Blocked),
+            progress: progress.filter(|_| matches!(state, TaskState::Working | TaskState::Blocked)),
+            app: pairs
+                .get("app")
+                .copied()
+                .filter(|value| is_name(value))
+                .map(str::to_owned),
+            title,
+            message,
+        };
+        self.seen_7501 = true;
+        self.clock += 1;
+        // A report replaces its record whole: keys it leaves out are gone.
+        self.records.insert(
+            id.to_owned(),
+            Record {
+                status,
+                updated: self.clock,
+            },
+        );
+        if self.records.len() > MAX_RECORDS {
+            let oldest = self
+                .records
+                .iter()
+                .min_by_key(|(_, record)| record.updated)
+                .map(|(id, _)| id.clone());
+            if let Some(oldest) = oldest {
+                self.records.remove(&oldest);
+            }
+        }
+        Osc7501::Report
+    }
+
+    /// `clear` removes the record and every record beneath it; on the root, every record.
+    fn clear(&mut self, id: &str) {
+        if id.is_empty() {
+            self.records.clear();
+        } else {
+            self.records.retain(|key, _| {
+                key != id
+                    && !(key.len() > id.len()
+                        && key.starts_with(id)
+                        && key.as_bytes()[id.len()] == b'/')
+            });
+        }
+    }
+
+    pub(crate) fn prompt_mark(&mut self, mark: PromptMark) {
+        self.seen_133 = true;
+        match mark {
+            PromptMark::PromptStart => {
+                self.command_running = false;
+                // The protocol: a new shell prompt means the program that was working or blocked is gone.
+                self.records.retain(|_, record| {
+                    !matches!(record.status.state, TaskState::Working | TaskState::Blocked)
+                });
+            }
+            PromptMark::CommandStart => {}
+            PromptMark::OutputStart => self.command_running = true,
+            PromptMark::CommandEnd { .. } => self.command_running = false,
+        }
+    }
+
+    /// A full terminal reset (RIS) drops what the byte stream said. An explicit report is not from the stream.
+    pub(crate) fn reset(&mut self) {
+        let reported = self.reported.take();
+        *self = StatusTable {
+            reported,
+            ..StatusTable::default()
+        };
+    }
+
+    pub(crate) fn report(&mut self, status: Option<TaskStatus>) {
+        self.reported = status;
+    }
+
+    /// Takes back a status computed earlier (a checkpoint). The table then answers `aggregate()` with it.
+    pub(crate) fn restore(&mut self, status: &ProgramStatus) {
+        *self = StatusTable::default();
+        for (id, task) in &status.tasks {
+            self.clock += 1;
+            self.records.insert(
+                id.clone(),
+                Record {
+                    status: task.clone(),
+                    updated: self.clock,
+                },
+            );
+        }
+        match status.source {
+            StatusSource::Reported => {
+                self.seen_7501 = !status.tasks.is_empty();
+                let state = match status.state {
+                    SessionState::Unknown => None,
+                    SessionState::Idle => Some(TaskState::Idle),
+                    SessionState::Working => Some(TaskState::Working),
+                    SessionState::Done => Some(TaskState::Done),
+                    SessionState::Blocked => Some(TaskState::Blocked),
+                    SessionState::Error => Some(TaskState::Error),
+                };
+                self.reported = state.map(|state| TaskStatus {
+                    state,
+                    kind: status.blocked_kind,
+                    progress: status.progress,
+                    app: status.app.clone(),
+                    title: None,
+                    message: status.message.clone(),
+                });
+            }
+            StatusSource::Osc7501 => self.seen_7501 = true,
+            StatusSource::Osc133 => {
+                self.seen_133 = true;
+                self.command_running = status.state == SessionState::Working;
+            }
+            StatusSource::None => {}
+        }
+    }
+
+    fn inherited_app(&self, id: &str) -> Option<String> {
+        let mut id = id;
+        loop {
+            if let Some(app) = self
+                .records
+                .get(id)
+                .and_then(|record| record.status.app.as_ref())
+            {
+                return Some(app.clone());
+            }
+            if id.is_empty() {
+                return None;
+            }
+            id = id.rfind('/').map_or("", |cut| &id[..cut]);
+        }
+    }
+
+    pub(crate) fn aggregate(&self) -> ProgramStatus {
+        let tasks: BTreeMap<String, TaskStatus> = self
+            .records
+            .iter()
+            .map(|(id, record)| (id.clone(), record.status.clone()))
+            .collect();
+        if let Some(reported) = &self.reported {
+            return ProgramStatus {
+                state: reported.state.into(),
+                source: StatusSource::Reported,
+                tasks,
+                blocked_kind: reported.kind,
+                progress: reported.progress,
+                app: reported.app.clone(),
+                message: reported.message.clone(),
+            };
+        }
+        if !self.seen_7501 {
+            let (state, source) = if !self.seen_133 {
+                (SessionState::Unknown, StatusSource::None)
+            } else if self.command_running {
+                (SessionState::Working, StatusSource::Osc133)
+            } else {
+                (SessionState::Idle, StatusSource::Osc133)
+            };
+            return ProgramStatus {
+                state,
+                source,
+                tasks,
+                ..ProgramStatus::default()
+            };
+        }
+        // Any task working makes the session working, whatever the root says; then blocked, then error. The map
+        // is ordered, so the root (`""`) is the first candidate and ties are decided the same way every time.
+        let decider = [TaskState::Working, TaskState::Blocked, TaskState::Error]
+            .iter()
+            .find_map(|state| {
+                self.records
+                    .iter()
+                    .find(|(_, record)| record.status.state == *state)
+            })
+            .or_else(|| self.records.get_key_value(""))
+            .or_else(|| {
+                self.records
+                    .iter()
+                    .find(|(_, record)| record.status.state == TaskState::Done)
+            })
+            .or_else(|| self.records.iter().next());
+        match decider {
+            Some((id, record)) => ProgramStatus {
+                state: record.status.state.into(),
+                source: StatusSource::Osc7501,
+                blocked_kind: record.status.kind,
+                progress: record.status.progress,
+                app: self.inherited_app(id),
+                message: record.status.message.clone(),
+                tasks,
+            },
+            None => ProgramStatus {
+                state: SessionState::Unknown,
+                source: StatusSource::Osc7501,
+                tasks,
+                ..ProgramStatus::default()
+            },
+        }
+    }
+}
