@@ -97,7 +97,7 @@ pub fn spawn(cmd: &Command<'_>) -> Result<Child, SpawnError> {
             &mut slave,
             std::ptr::null_mut(),
             std::ptr::null_mut(),
-            &mut size,
+            &raw mut size,
         )
     } != 0
     {

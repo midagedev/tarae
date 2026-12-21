@@ -442,7 +442,7 @@ impl Person {
         let (master, slave) = unsafe {
             let null = std::ptr::null_mut();
             assert_eq!(
-                libc::openpty(&mut master, &mut slave, null, null.cast(), &mut size),
+                libc::openpty(&mut master, &mut slave, null, null.cast(), &raw mut size),
                 0
             );
             (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave))
