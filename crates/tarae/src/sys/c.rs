@@ -48,6 +48,7 @@ pub const LOCK_EX: c_int = 2;
 pub const LOCK_NB: c_int = 4;
 pub const POLLIN: c_short = 1;
 pub const POLLOUT: c_short = 4;
+pub const TCSANOW: c_int = 0;
 pub const TCSADRAIN: c_int = 1;
 pub const TCSAFLUSH: c_int = 2;
 pub const WNOHANG: c_int = 1;
@@ -114,6 +115,7 @@ mod linux {
     pub const TIOCSCTTY: c_ulong = 0x540e;
     pub const TIOCGWINSZ: c_ulong = 0x5413;
     pub const TIOCSWINSZ: c_ulong = 0x5414;
+    pub const IUTF8: c_uint = 0o40000;
     pub const SOL_SOCKET: c_int = 1;
     pub const SO_PEERCRED: c_int = 17;
     pub const _SC_CLK_TCK: c_int = 2;
@@ -324,7 +326,7 @@ mod tests {
     fn constants() {
         same!(SIGHUP SIGINT SIGQUIT SIGKILL SIGPIPE SIGTERM SIGWINCH SIGUSR1 SIGUSR2 SIGCHLD SIG_DFL SIG_IGN
             SIG_SETMASK AF_UNIX SOCK_STREAM F_GETFD F_SETFD F_GETFL F_SETFL FD_CLOEXEC O_NONBLOCK LOCK_EX
-            LOCK_NB POLLIN POLLOUT TCSADRAIN TCSAFLUSH WNOHANG TIOCGWINSZ TIOCSWINSZ);
+            LOCK_NB POLLIN POLLOUT IUTF8 TCSANOW TCSADRAIN TCSAFLUSH WNOHANG TIOCGWINSZ TIOCSWINSZ);
         // The other side types these differently on each system.
         for (ours, theirs) in [
             (

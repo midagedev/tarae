@@ -2,7 +2,7 @@
 name: rattle
 on:
   push:
-    branches: [rattle-build]
+    branches: [main, rattle-build]
     paths-ignore: ["docs/**"]
 permissions:
   contents: read

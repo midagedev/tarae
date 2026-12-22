@@ -24,6 +24,7 @@ pub const POSIX_SPAWN_CLOEXEC_DEFAULT: c_short = 0x4000;
 pub const TIOCSCTTY: c_ulong = 0x2000_7461;
 pub const TIOCGWINSZ: c_ulong = 0x4008_7468;
 pub const TIOCSWINSZ: c_ulong = 0x8008_7467;
+pub const IUTF8: c_ulong = 0x4000;
 pub const PROC_PIDTBSDINFO: c_int = 3;
 
 #[repr(C)]

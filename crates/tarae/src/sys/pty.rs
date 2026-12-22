@@ -112,6 +112,11 @@ pub fn spawn(cmd: &Command<'_>) -> Result<Child, SpawnError> {
         source,
     })?;
 
+    erase_whole_characters(slave.as_raw_fd()).map_err(|source| SpawnError {
+        step: "termios",
+        source,
+    })?;
+
     // A pipe closed by a successful exec: the parent reads either nothing (started) or the failed step and errno.
     let mut report = [-1 as RawFd; 2];
     // SAFETY: the array has room for the two descriptors.
@@ -237,6 +242,23 @@ unsafe fn child(
     }
 }
 
+/// Erasing in the kernel's line editing takes a whole character, as in terminal programs. Without `IUTF8` it takes one
+/// byte, and the program reads the rest of a character that was erased.
+fn erase_whole_characters(terminal: RawFd) -> io::Result<()> {
+    // SAFETY: zeroed is valid storage, which `tcgetattr` fills in before it is used.
+    unsafe {
+        let mut termios: c::termios = std::mem::zeroed();
+        if c::tcgetattr(terminal, &mut termios) < 0 {
+            return Err(c::last_error());
+        }
+        termios.c_iflag |= c::IUTF8;
+        if c::tcsetattr(terminal, c::TCSANOW, &termios) < 0 {
+            return Err(c::last_error());
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn set_cloexec(fd: RawFd) -> io::Result<()> {
     // SAFETY: fcntl on a descriptor the caller owns.
     let flags = unsafe { c::fcntl_get(fd, c::F_GETFD) };
@@ -338,6 +360,41 @@ mod tests {
             [dir.to_str().unwrap(), "yes", "unset", "17 91"],
             "{out:?}"
         );
+    }
+
+    #[test]
+    fn erasing_in_the_line_editor_takes_a_whole_character() {
+        // A Korean syllable is three bytes, and DEL is the erase key.
+        let typed = "가나\u{7f}다\n";
+        let argv = ["/bin/sh", "-c", "echo ready; head -n 1 | od -An -tx1"].map(OsString::from);
+        let child = spawn(&Command {
+            argv: &argv,
+            cwd: Path::new("/"),
+            env: &[OsString::from("PATH=/usr/bin:/bin")],
+            cols: 80,
+            rows: 24,
+        })
+        .expect("spawn");
+        let mut terminal = std::fs::File::from(child.master);
+        let (mut out, mut buf) = (Vec::new(), [0u8; 4096]);
+        let mut sent = false;
+        while let Ok(n @ 1..) = terminal.read(&mut buf) {
+            out.extend_from_slice(&buf[..n]);
+            if !sent && out.windows(5).any(|w| w == b"ready") {
+                std::io::Write::write_all(&mut terminal, typed.as_bytes()).unwrap();
+                sent = true;
+            }
+        }
+        let mut status = 0;
+        // SAFETY: reaps the child this test started.
+        unsafe { c::waitpid(child.pid, &mut status, 0) };
+        let out = String::from_utf8_lossy(&out);
+        let dump = out
+            .lines()
+            .find(|l| l.trim().starts_with("ea"))
+            .unwrap_or("");
+        let bytes: Vec<&str> = dump.split_whitespace().collect();
+        assert_eq!(bytes.join(" "), "ea b0 80 eb 8b a4 0a", "{out:?}");
     }
 
     #[test]
