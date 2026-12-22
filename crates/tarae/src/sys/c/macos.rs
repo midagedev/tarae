@@ -2,7 +2,7 @@
 
 use std::ffi::{c_char, c_int, c_short, c_uchar, c_uint, c_ulong, c_void};
 
-use super::{AF_UNIX, pid_t, uid_t, winsize};
+use super::{AF_UNIX, uid_t, winsize};
 
 pub type nfds_t = c_uint;
 pub type sigset_t = u32;

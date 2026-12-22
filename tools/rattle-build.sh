@@ -53,11 +53,12 @@ compile() { # compile NAME ROOT [OPTION]...
 }
 
 level=("$@")
-environment=(--env "tarae/CARGO_PKG_VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' "$here/crates/tarae/Cargo.toml")")
+version() { sed -n 's/^version = "\(.*\)"/\1/p' "$here/$1"; }
+environment=(--env "tarae/CARGO_PKG_VERSION=$(version crates/tarae/Cargo.toml)")
 [ -z "${TARAE_KEEPER_PROGRAM:-}" ] || environment+=(--env "tarae/TARAE_KEEPER_PROGRAM=$TARAE_KEEPER_PROGRAM")
 compile yeoul "$yeoul/src/lib.rs"
 compile tarae_ring "$here/crates/tarae-ring/src/lib.rs"
-compile tarae_vt "$here/crates/tarae-vt/src/lib.rs"
+compile tarae_vt "$here/crates/tarae-vt/src/lib.rs" --env "tarae_vt/CARGO_PKG_VERSION=$(version Cargo.toml)"
 compile tarae "$here/crates/tarae/src/lib.rs" "${environment[@]}"
 compile tarae_main "$here/crates/tarae/src/main.rs"
 

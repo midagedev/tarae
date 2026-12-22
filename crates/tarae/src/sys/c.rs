@@ -7,7 +7,7 @@
 
 #![allow(non_camel_case_types, non_snake_case, reason = "the names are C's")]
 
-use std::ffi::{c_char, c_int, c_short, c_uchar, c_uint, c_ulong, c_ushort, c_void};
+use std::ffi::{c_char, c_int, c_short, c_ushort, c_void};
 
 #[cfg(not(all(
     target_pointer_width = "64",
@@ -92,7 +92,7 @@ pub struct winsize {
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use std::ffi::c_long;
+    use std::ffi::{c_long, c_uchar, c_uint, c_ulong};
 
     use super::*;
 
