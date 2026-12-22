@@ -19,3 +19,6 @@ jobs:
         with: {persist-credentials: false}
       - run: sysctl -n machdep.cpu.brand_string; for i in 1 2 3; do rustc --edition 2024 -O -o /tmp/b rattle/probe/bench.rs; echo "RESULT rustc bench $(/tmp/b)"; done
       - run: bash rattle/ports/patch.sh ${{ matrix.arm }}
+      - uses: actions/upload-artifact@v4
+        if: matrix.arm == 'test'
+        with: {name: mir, path: /tmp/mir, retention-days: 1}
