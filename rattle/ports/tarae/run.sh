@@ -33,4 +33,16 @@ for test in daemon keeper; do
   (cd t && TARAE_PROGRAM=$T/tarae cargo test --locked -p tarae --test $test -- --test-threads 2 > ../$test.log 2>&1); r=$?
   echo "RESULT $test.rs rc=$r: $(grep '^test result' $test.log)"; [ $r = 0 ] || { bad=1; grep -E "FAILED|panicked" -A3 $test.log | head -80; }
 done
+one=a_megabyte_typed_at_a_program_that_is_not_reading_yet_arrives_whole
+rustc=$(ls t/target/debug/tarae)
+for round in 1 2 3 4 5; do for side in rustc rattle; do
+  program=$T/tarae; [ $side = rustc ] && program=$T/$rustc
+  (cd t && time TARAE_PROGRAM=$program cargo test --locked -p tarae --test keeper -- $one) > one.log 2>&1 & job=$!
+  if [ $round = 5 ]; then
+    sleep 5
+    for keeper in $(pgrep -f __keeper); do ps -o pid,pcpu,time,stat,command -p $keeper; sample $keeper 1 2>/dev/null | sed -n '/Call graph/,/Total number/p' | head -40; done
+    ps -axo pid,pcpu,stat,command | grep -E "head -c|wc -c" | grep -v grep
+  fi
+  wait $job; echo "RESULT $round $side rc=$? $(grep '^real' one.log) $(grep -o 'ring holds.*' one.log)"
+done; done
 exit $bad
