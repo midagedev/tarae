@@ -1,8 +1,8 @@
 //! Prints what the parts of tarae that have no input or output make of random input, so that two compilers' builds
 //! can be compared: `same CASES` prints a hash for each case, and `same CASES CASE` all of that one.
 //!
-//! Rattle looks up methods in its own library, so a call can mean something else there without a warning
-//! (`docs/rattle.md`). Only running both shows it.
+//! Rattle has a standard library of its own, so code that both compilers take may still behave differently, and only
+//! running both shows it (`docs/rattle.md`).
 
 use std::fmt::Write;
 
