@@ -9,7 +9,7 @@ repository.workspace = true
 
 [dependencies]
 # MIT AND Unicode-3.0. The emulator core: grid, scrollback, reflow, modes. It has no dependencies.
-yeoul = { git = "https://github.com/midagedev/yeoul", rev = "74de305386f9379eb3aa9a707eb8357a284417b6" }
+yeoul = { git = "https://github.com/midagedev/yeoul", rev = "cb782c158a2121572f0a515432b3da24308818a8" }
 
 [dev-dependencies]
 # proptest: MIT OR Apache-2.0. Random terminal programs with shrinking, for the snapshot round-trip and the
