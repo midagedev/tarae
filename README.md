@@ -103,6 +103,10 @@ charges for any: 1.3 MB, where a C program that only waits has 1.2. Method and f
   on stderr when older lines may be gone.
 - It is not a multiplexer: no panes, no tabs, no sidebar. Use it under one.
 
+## Contributing
+
+[`CONTRIBUTING.md`](CONTRIBUTING.md). Contributions made with coding agents are welcome.
+
 ## Layout
 
 - `crates/tarae`: the keeper, the daemon and the command line. `docs/design.md` is the design they follow.
