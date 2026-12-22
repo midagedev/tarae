@@ -2,7 +2,7 @@
 name: xymoxy
 on:
   push:
-    branches: [rattle-probe-b]
+    branches: [rattle-probe-x]
     paths: [.github/workflows/xymoxy.yml]
   workflow_dispatch:
 permissions:
