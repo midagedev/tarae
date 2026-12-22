@@ -84,7 +84,8 @@ The agent is tongs with a scripted model. hc is another daemon that hosts agent 
 
 tmux sends faster because it waits for nothing; the third and fourth rows are what that costs. Of tarae's 56 ms, 25 are spent
 making sure the prompt stays gone from the input box; an agent that reports its status can end that sooner. tarae uses the
-most memory of the three: a process per session, plus the screen and its history. Method and full tables:
+most memory of the three: a process per session, plus the screen and its history. Most of the process is what macOS
+charges for any: 1.3 MB, where a C program that only waits has 1.2. Method and full tables:
 [`bench/results/2026-12-22-m4pro`](bench/results/2026-12-22-m4pro/README.md).
 
 ## Limits
@@ -98,6 +99,8 @@ most memory of the three: a process per session, plus the screen and its history
   file (mode 0600) until `tarae rm`.
 - Screen recovery after a daemon restart replays a snapshot whose known gaps are listed on `Terminal::snapshot`
   in `tarae-vt`.
+- `read --history` has the last 10,000 lines above the screen, and can have fewer after a daemon restart. It says so
+  on stderr when older lines may be gone.
 - It is not a multiplexer: no panes, no tabs, no sidebar. Use it under one.
 
 ## Layout

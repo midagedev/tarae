@@ -844,3 +844,34 @@ fn nothing_that_the_caller_had_open_is_kept() {
     let got = reading.read(&mut [0u8; 8]);
     assert_eq!(got.ok(), Some(0), "somebody still has the pipe open");
 }
+
+#[test]
+fn a_read_says_when_older_lines_are_no_longer_kept() {
+    let home = Home::new();
+    let id = home.run("seq 1 100; echo few; read go; seq 1 20000; echo many; sleep 30");
+    let read = |json: bool| {
+        let mut args = vec!["read", &id, "--history", "15000"];
+        args.extend(json.then_some("--json"));
+        home.cmd(&args)
+    };
+    let note = "there may have been older ones";
+
+    home.until(&id, "the first lines", |s| s.contains("few"));
+    let few: Value = serde_json::from_str(&text(&read(true).stdout)).unwrap();
+    assert_eq!(few["history_complete"], true);
+    assert!(!text(&read(false).stderr).contains(note));
+
+    home.ok(&["keys", &id, "enter"]);
+    home.until(&id, "the last line", |s| s.contains("many"));
+    let many = read(false);
+    assert!(text(&many.stdout).lines().count() > 10_000);
+    assert!(text(&many.stderr).contains("10000 lines above the screen"));
+    // Whoever asks for less than is kept has all that they asked for.
+    let less = home.cmd(&["read", &id, "--history", "50"]);
+    assert!(!text(&less.stderr).contains(note));
+
+    // SAFETY: kills the daemon this test started.
+    unsafe { libc::kill(home.daemon_pid(), libc::SIGKILL) };
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(text(&read(false).stderr).contains(note));
+}

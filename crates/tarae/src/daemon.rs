@@ -249,7 +249,8 @@ impl Daemon {
                 Ok(json!({
                     "text": screen.text, "cols": screen.cols, "rows": screen.rows,
                     "cursor": json!({"col": screen.cursor.0, "row": screen.cursor.1}),
-                    "title": screen.title, "partial": screen.partial,
+                    "title": screen.title, "history": screen.history,
+                    "history_complete": screen.history_complete, "partial": screen.partial,
                 }))
             }
             "paste" => self.paste(p, false),

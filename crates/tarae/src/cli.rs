@@ -15,7 +15,8 @@ tarae keeps terminal programs alive and lets other programs talk to them.
   tarae ls                       sessions, one JSON object per line
   tarae get SESSION              one session: status, pid, exit
   tarae read SESSION [--history N] [--json]
-                                 what the terminal shows, as text
+                                 what the terminal shows, as text; --history adds up to N lines from above it
+                                 (10000 are kept) and says on stderr when older ones may be gone
   tarae paste SESSION [TEXT]     put text in the program's input; does not submit
   tarae send SESSION [TEXT]      paste, then submit; says whether the submit was seen
                                  --wait [--timeout MS] then blocks until the program stops working
@@ -202,6 +203,18 @@ fn run(mut argv: Vec<String>) -> Result<ExitCode, String> {
                     let mut out = std::io::stdout().lock();
                     let _ = out.write_all(text.as_bytes());
                     let _ = out.write_all(b"\n");
+                    if screen["partial"].as_bool() == Some(true) {
+                        eprintln!(
+                            "tarae: the start of the output is gone, so parts of this screen may be missing"
+                        );
+                    }
+                    let kept = screen["history"].as_u64();
+                    if screen["history_complete"].as_bool() == Some(false) && kept < history {
+                        eprintln!(
+                            "tarae: {} lines above the screen are kept; there may have been older ones",
+                            kept.unwrap_or(0)
+                        );
+                    }
                     ExitCode::SUCCESS
                 }
                 other => print_answer(other),

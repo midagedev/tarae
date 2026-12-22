@@ -53,6 +53,8 @@ struct State {
     last_output: Instant,
     /// True when the ring had already dropped bytes the screen would have needed.
     partial: bool,
+    /// Lines above the screen may have been there that the terminal model no longer has.
+    history_cut: bool,
     /// The keeper said the program is gone, or the keeper itself is.
     ended: bool,
     /// The program's helpers: descendants that were alive before a prompt was submitted, and so say nothing
@@ -144,7 +146,7 @@ impl Session {
         let mut term = Terminal::new(spec.cols, spec.rows, SCROLLBACK_LINES);
         let head = reader.head();
         let oldest = reader.oldest();
-        let (mut pos, mut partial) = (0, false);
+        let (mut pos, mut partial, mut history_cut) = (0, false, false);
         if !fresh {
             let checkpoint = reader.read_checkpoint();
             let restored = checkpoint
@@ -155,12 +157,17 @@ impl Session {
                     term = Terminal::new(cols, rows, SCROLLBACK_LINES);
                     term.feed(snapshot, false, 0);
                     pos = at;
+                    // A checkpoint has at most this many lines above the screen, or none if they did not fit.
+                    let kept = term.history_len();
+                    history_cut =
+                        !term.modes().alt_screen && (kept == 0 || kept >= CHECKPOINT_HISTORY);
                 }
                 _ if oldest > 0 => {
                     // Bytes the screen was built from are gone and nothing summarises them. Say so rather
                     // than present whatever the tail happens to paint as the screen.
                     pos = oldest;
                     partial = true;
+                    history_cut = true;
                 }
                 _ => {}
             }
@@ -182,6 +189,7 @@ impl Session {
                 output_seq: 0,
                 last_output: Instant::now(),
                 partial,
+                history_cut,
                 ended: false,
                 baseline: None,
                 inputs: 0,
@@ -265,7 +273,17 @@ impl Session {
         let live = state.pos >= state.live_from;
         let now = self.epoch.elapsed().as_millis() as u64;
         let was_ready = state.term.modes().bracketed_paste;
+        let history = state.term.history_len();
         let effects = state.term.feed(bytes, live, now);
+        if !state.term.modes().alt_screen {
+            let kept = state.term.history_len();
+            if kept >= SCROLLBACK_LINES {
+                state.history_cut = true;
+            } else if kept == 0 && history > 0 {
+                // The program cleared it, so nothing is missing.
+                state.history_cut = false;
+            }
+        }
         state.pos = end;
         state.output_seq += 1;
         state.last_output = Instant::now();
@@ -399,6 +417,7 @@ impl Session {
     pub fn screen(&self, history_lines: usize) -> Screen {
         let state = self.lock();
         let (cols, rows) = state.term.size();
+        let alt_screen = state.term.modes().alt_screen;
         Screen {
             text: state.term.text(TextOpts {
                 history_lines,
@@ -408,6 +427,8 @@ impl Session {
             rows,
             cursor: state.term.cursor(),
             title: state.term.title().to_owned(),
+            history: state.term.history_len().min(history_lines),
+            history_complete: alt_screen || !state.history_cut,
             partial: state.partial,
         }
     }
@@ -688,6 +709,10 @@ pub struct Screen {
     pub rows: u16,
     pub cursor: (u16, u16),
     pub title: String,
+    /// How many of the lines in `text` are from above the screen.
+    pub history: usize,
+    /// False if there may have been lines above the oldest one kept.
+    pub history_complete: bool,
     pub partial: bool,
 }
 
