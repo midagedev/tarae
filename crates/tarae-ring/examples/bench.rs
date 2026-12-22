@@ -170,6 +170,26 @@ fn main() {
         });
         println!("  {name:<28} {}", mb(rate));
     }
+    // The same without trust in `black_box`, which a compiler may ignore: the text changes with every call, and
+    // the answer is only right if the scan has got as far as the escape at its end.
+    let mut latch = ModeLatch::new();
+    let mut data = text(64 << 10);
+    let end = data.len() - 8;
+    let count = total / data.len() as u64;
+    let rate = best(total, || {
+        let mut on = 0;
+        for i in 0..count {
+            data[(i as usize * 4099) % end] ^= 1;
+            data[end..].copy_from_slice(if i % 3 == 0 {
+                b"\x1b[?2004h"
+            } else {
+                b"\x1b[?2004l"
+            });
+            on += u64::from(!latch.feed(&data).is_empty());
+        }
+        assert_eq!(on, count.div_ceil(3));
+    });
+    println!("  {:<28} {}", "checked text, 64 KiB chunks", mb(rate));
 
     Writer::unlink(&backing).expect("unlink ring");
 }

@@ -4,7 +4,7 @@
 
 use std::time::Instant;
 
-use tarae_vt::Terminal;
+use tarae_vt::{Terminal, TextOpts};
 
 const SIZE: usize = 32 << 20;
 
@@ -45,6 +45,8 @@ fn measure(name: &str, data: &[u8]) {
         }
         let megabytes = data.len() as f64 / (1 << 20) as f64;
         best = best.max(megabytes / start.elapsed().as_secs_f64());
+        // Also keeps a compiler that ignores `black_box` from leaving the work out.
+        assert!(term.history_len() == 10_000 && !term.text(TextOpts::default()).is_empty());
     }
     println!("{name:<10} {best:>7.0} MiB/s");
 }

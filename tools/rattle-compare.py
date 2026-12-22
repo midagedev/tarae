@@ -100,11 +100,15 @@ def measure_program(folder, big):
             tarae("get", one)
 
         out["kill -9 the daemon, then get, ms"] = median_ms(5, restart)
-        start = time.perf_counter()
-        flood = tarae("run", "--", "sh", "-c", f"cat {big}; echo; echo done.; sleep 1000").strip()
-        until(120, lambda: "done." in tarae("read", flood))
-        out["100 MiB of text through a session, ms"] = (time.perf_counter() - start) * 1000
-        for it in [*ids, long, flood]:
+        floods = []
+
+        def flood():
+            it = tarae("run", "--", "sh", "-c", f"cat {big}; echo; echo done.; sleep 1000").strip()
+            floods.append(it)
+            until(120, lambda: "done." in tarae("read", it))
+
+        out["100 MiB of text through a session, ms"] = median_ms(3, flood)
+        for it in [*ids, long, *floods]:
             tarae("rm", it, "--force")
     finally:
         subprocess.run([tarae.program, "daemon", "stop"], env=tarae.env, capture_output=True)
@@ -138,6 +142,7 @@ def main():
     big.flush()
     found = collections.defaultdict(lambda: collections.defaultdict(list))
     for turn in range(rounds):
+        print(f"round {turn + 1}", file=sys.stderr, flush=True)
         for at in range(len(names)):
             name = names[(turn + at) % len(names)]
             for measure in (lambda f: measure_program(f, big.name), measure_parts):

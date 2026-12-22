@@ -3,6 +3,7 @@ name: rattle
 on:
   push:
     branches: [rattle-build]
+    paths-ignore: ["docs/**"]
 permissions:
   contents: read
 concurrency:
@@ -116,11 +117,13 @@ jobs:
           failed=0
           for turn in $(seq 10); do
             TARAE_PROGRAM=$PWD/bin/tarae-rattle:$PWD/target/debug/tarae \
-              cargo test -q --locked -p tarae --test daemon --test keeper || failed=$((failed + 1))
+              cargo test -q --locked -p tarae --test daemon || failed=$((failed + 1))
+            TARAE_PROGRAM=$PWD/bin/tarae-rattle \
+              cargo test -q --locked -p tarae --test keeper || failed=$((failed + 1))
             TARAE_RING_PEER=$PWD/bin/peer-rattle \
               cargo test -q --locked -p tarae-ring --test process || failed=$((failed + 1))
           done
-          echo "$failed of 20 failed"
+          echo "$failed of 30 failed"
           test $failed = 0
       - name: The atomic instructions of the ring
         if: ${{ !cancelled() }}
@@ -141,7 +144,7 @@ jobs:
           retention-days: 3
   compare:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
