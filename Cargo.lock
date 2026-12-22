@@ -605,7 +605,7 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 [[package]]
 name = "yeoul"
 version = "0.1.0"
-source = "git+https://github.com/midagedev/yeoul?rev=6890e4fe2363b098e6c8aea9b0d26f9a8c693793#6890e4fe2363b098e6c8aea9b0d26f9a8c693793"
+source = "git+https://github.com/midagedev/yeoul?rev=05cbbc6d39f580a7578132341caf0af2306598c1#05cbbc6d39f580a7578132341caf0af2306598c1"
 
 [[package]]
 name = "zmij"
