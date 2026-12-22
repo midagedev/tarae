@@ -1,0 +1,2 @@
+native c:narrow.c
+app narrow.rs std

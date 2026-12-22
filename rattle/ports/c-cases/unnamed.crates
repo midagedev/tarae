@@ -1,0 +1,2 @@
+native c:unnamed.c
+app unnamed.rs std

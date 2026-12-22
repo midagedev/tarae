@@ -1,0 +1,2 @@
+native c:pointer.c
+app pointer.rs std
