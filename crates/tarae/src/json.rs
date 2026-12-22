@@ -5,7 +5,9 @@
 
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
+use std::io::{self, Write as _};
 use std::ops::{Index, IndexMut};
+use std::os::unix::net::UnixStream;
 
 /// How deep arrays and objects may nest. The parser recurses, and a request is any program's to write.
 const MAX_DEPTH: usize = 127;
@@ -318,6 +320,11 @@ impl fmt::Display for Value {
             }
         }
     }
+}
+
+/// Sends `value` as one line, in one piece: a socket has no buffer that would gather the parts.
+pub fn write_line(out: &mut UnixStream, value: &Value) -> io::Result<()> {
+    out.write_all(format!("{value}\n").as_bytes())
 }
 
 /// The one value `text` holds, or what is wrong with it.

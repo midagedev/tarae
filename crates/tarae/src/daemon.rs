@@ -209,7 +209,7 @@ impl Daemon {
                     (_, Ok(None)) => refuse("bad_request", "which session? pass its id or label"),
                 };
                 let error = json!({"code": refusal.code, "message": refusal.message});
-                if writeln!(out, "{}", json!({"id": id, "error": error})).is_err() {
+                if json::write_line(&mut out, &json!({"id": id, "error": error})).is_err() {
                     return;
                 }
                 continue;
@@ -219,7 +219,7 @@ impl Daemon {
                 Ok(result) => json!({"id": id, "result": result}),
                 Err(r) => json!({"id": id, "error": json!({"code": r.code, "message": r.message})}),
             };
-            if writeln!(out, "{response}").is_err() {
+            if json::write_line(&mut out, &response).is_err() {
                 return;
             }
             if stop {
@@ -361,10 +361,9 @@ impl Daemon {
         // Settled sessions are looked at closely only when they move, or once a second for a child started in
         // silence: twenty idle sessions should cost next to nothing.
         let mut resting = BTreeMap::new();
-        if writeln!(
+        if json::write_line(
             out,
-            "{}",
-            json!({"id": id, "result": json!({"subscribed": true})})
+            &json!({"id": id, "result": json!({"subscribed": true})}),
         )
         .is_err()
         {
@@ -680,7 +679,7 @@ fn attach(
         let _ = session.resize(cols, rows);
     }
     let answer = json!({"id": &session.id, "label": session.label.as_ref()});
-    writeln!(out, "{}", json!({"id": id, "result": answer}))?;
+    json::write_line(&mut out, &json!({"id": id, "result": answer}))?;
 
     let left = Arc::new(AtomicBool::new(false));
     {

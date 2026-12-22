@@ -1,6 +1,6 @@
 //! The caller's side of the daemon socket.
 
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
@@ -95,7 +95,7 @@ impl Client {
         let id = self.next;
         self.next += 1;
         let request = json!({"id": id, "method": method, "params": params});
-        writeln!(self.stream.get_mut(), "{request}")?;
+        json::write_line(self.stream.get_mut(), &request)?;
         let mut line = String::new();
         if self.stream.read_line(&mut line)? == 0 {
             return Err(io::Error::new(
