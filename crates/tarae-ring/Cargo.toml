@@ -7,11 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
-[dependencies]
-# Only for shm_open / shm_unlink / mmap / munmap. Files go through std.
-libc = "0.2"
-
 [dev-dependencies]
+# What `c.rs` is compared with.
+libc = "0.2"
 proptest = { version = "1", default-features = false, features = ["std"] }
 
 [lints]

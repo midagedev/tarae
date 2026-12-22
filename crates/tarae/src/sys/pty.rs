@@ -6,6 +6,8 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
+use super::c;
+
 /// What to run and the world it runs in. The caller's world, not the keeper's: a keeper is started by a daemon
 /// that may have been launched hours earlier from another directory.
 pub struct Command<'a> {
@@ -18,7 +20,7 @@ pub struct Command<'a> {
 }
 
 pub struct Child {
-    pub pid: libc::pid_t,
+    pub pid: c::pid_t,
     /// The terminal's controlling side. Reads are the program's output; writes are its input.
     pub master: OwnedFd,
 }
@@ -78,12 +80,12 @@ pub fn spawn(cmd: &Command<'_>) -> Result<Child, SpawnError> {
         .map(|e| cstring("env", e))
         .collect::<Result<_, _>>()?;
     let cwd = cstring("cwd", cmd.cwd.as_os_str())?;
-    let mut argv_ptrs: Vec<*const libc::c_char> = argv.iter().map(|a| a.as_ptr()).collect();
+    let mut argv_ptrs: Vec<*const std::ffi::c_char> = argv.iter().map(|a| a.as_ptr()).collect();
     argv_ptrs.push(std::ptr::null());
-    let mut env_ptrs: Vec<*const libc::c_char> = env.iter().map(|e| e.as_ptr()).collect();
+    let mut env_ptrs: Vec<*const std::ffi::c_char> = env.iter().map(|e| e.as_ptr()).collect();
     env_ptrs.push(std::ptr::null());
 
-    let mut size = libc::winsize {
+    let mut size = c::winsize {
         ws_row: cmd.rows,
         ws_col: cmd.cols,
         ws_xpixel: 0,
@@ -92,7 +94,7 @@ pub fn spawn(cmd: &Command<'_>) -> Result<Child, SpawnError> {
     let (mut master, mut slave): (RawFd, RawFd) = (-1, -1);
     // SAFETY: both out-pointers are valid; name and termios are optional and null.
     if unsafe {
-        libc::openpty(
+        c::openpty(
             &mut master,
             &mut slave,
             std::ptr::null_mut(),
@@ -113,7 +115,7 @@ pub fn spawn(cmd: &Command<'_>) -> Result<Child, SpawnError> {
     // A pipe closed by a successful exec: the parent reads either nothing (started) or the failed step and errno.
     let mut report = [-1 as RawFd; 2];
     // SAFETY: the array has room for the two descriptors.
-    if unsafe { libc::pipe(report.as_mut_ptr()) } != 0 {
+    if unsafe { c::pipe(report.as_mut_ptr()) } != 0 {
         return Err(os_err("pipe"));
     }
     // SAFETY: pipe returned two descriptors this function now owns.
@@ -129,7 +131,7 @@ pub fn spawn(cmd: &Command<'_>) -> Result<Child, SpawnError> {
     })?;
 
     // SAFETY: the process is single-threaded here (see the function's contract).
-    let pid = unsafe { libc::fork() };
+    let pid = unsafe { c::fork() };
     if pid < 0 {
         return Err(os_err("fork"));
     }
@@ -153,7 +155,7 @@ pub fn spawn(cmd: &Command<'_>) -> Result<Child, SpawnError> {
     while got < buf.len() {
         // SAFETY: the buffer is valid for the remaining length.
         let n = unsafe {
-            libc::read(
+            c::read(
                 report_r.as_raw_fd(),
                 buf[got..].as_mut_ptr().cast(),
                 buf.len() - got,
@@ -168,7 +170,7 @@ pub fn spawn(cmd: &Command<'_>) -> Result<Child, SpawnError> {
     if got == buf.len() {
         let mut status = 0;
         // SAFETY: reaps the child that just reported it could not start.
-        unsafe { libc::waitpid(pid, &mut status, 0) };
+        unsafe { c::waitpid(pid, &mut status, 0) };
         let errno = i32::from_ne_bytes([buf[1], buf[2], buf[3], buf[4]]);
         let step = STEPS.get(buf[0] as usize).copied().unwrap_or("start");
         return Err(SpawnError {
@@ -188,67 +190,67 @@ unsafe fn child(
     slave: RawFd,
     report: RawFd,
     cwd: &CString,
-    argv: &[*const libc::c_char],
-    env: &[*const libc::c_char],
+    argv: &[*const std::ffi::c_char],
+    env: &[*const std::ffi::c_char],
 ) -> ! {
     unsafe {
         let fail = |step: u8| -> ! {
             let errno = *errno_location();
             let mut msg = [step, 0, 0, 0, 0];
             msg[1..].copy_from_slice(&errno.to_ne_bytes());
-            libc::write(report, msg.as_ptr().cast(), msg.len());
-            libc::_exit(127)
+            c::write(report, msg.as_ptr().cast(), msg.len());
+            c::_exit(127)
         };
-        if libc::setsid() < 0 {
+        if c::setsid() < 0 {
             fail(0);
         }
-        if libc::ioctl(slave, libc::TIOCSCTTY as _, 0) < 0 {
+        if c::ioctl(slave, c::TIOCSCTTY as _, 0) < 0 {
             fail(1);
         }
-        if libc::chdir(cwd.as_ptr()) < 0 {
+        if c::chdir(cwd.as_ptr()) < 0 {
             fail(2);
         }
         for fd in 0..3 {
-            if libc::dup2(slave, fd) < 0 {
+            if c::dup2(slave, fd) < 0 {
                 fail(3);
             }
         }
         if slave > 2 {
-            libc::close(slave);
+            c::close(slave);
         }
         // The keeper blocks or ignores signals of its own; the program starts with the defaults.
         for sig in [
-            libc::SIGPIPE,
-            libc::SIGINT,
-            libc::SIGQUIT,
-            libc::SIGTERM,
-            libc::SIGHUP,
-            libc::SIGCHLD,
+            c::SIGPIPE,
+            c::SIGINT,
+            c::SIGQUIT,
+            c::SIGTERM,
+            c::SIGHUP,
+            c::SIGCHLD,
         ] {
-            libc::signal(sig, libc::SIG_DFL);
+            c::signal(sig, c::SIG_DFL);
         }
-        let mut none: libc::sigset_t = std::mem::zeroed();
-        libc::sigemptyset(&mut none);
-        libc::sigprocmask(libc::SIG_SETMASK, &none, std::ptr::null_mut());
-        libc::execve(argv[0], argv.as_ptr(), env.as_ptr());
+        let mut none: c::sigset_t = std::mem::zeroed();
+        c::sigemptyset(&mut none);
+        c::sigprocmask(c::SIG_SETMASK, &none, std::ptr::null_mut());
+        c::execve(argv[0], argv.as_ptr(), env.as_ptr());
         fail(4)
     }
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-unsafe fn errno_location() -> *mut libc::c_int {
-    unsafe { libc::__error() }
+unsafe fn errno_location() -> *mut std::ffi::c_int {
+    unsafe { c::__error() }
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
-unsafe fn errno_location() -> *mut libc::c_int {
-    unsafe { libc::__errno_location() }
+unsafe fn errno_location() -> *mut std::ffi::c_int {
+    unsafe { c::__errno_location() }
 }
 
 fn set_cloexec(fd: RawFd) -> io::Result<()> {
     // SAFETY: fcntl on a descriptor the caller owns.
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
-    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) } < 0 {
+    let flags = unsafe { c::fcntl(fd, c::F_GETFD) };
+    if flags < 0 || unsafe { c::fcntl(fd, c::F_SETFD, flags | c::FD_CLOEXEC) } < 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(())
@@ -256,14 +258,14 @@ fn set_cloexec(fd: RawFd) -> io::Result<()> {
 
 /// Tells the terminal, and through it the program (SIGWINCH), its new size.
 pub fn resize(master: &OwnedFd, cols: u16, rows: u16) -> io::Result<()> {
-    let size = libc::winsize {
+    let size = c::winsize {
         ws_row: rows,
         ws_col: cols,
         ws_xpixel: 0,
         ws_ypixel: 0,
     };
     // SAFETY: TIOCSWINSZ reads one winsize from a valid pointer.
-    if unsafe { libc::ioctl(master.as_raw_fd(), libc::TIOCSWINSZ, &size) } < 0 {
+    if unsafe { c::ioctl(master.as_raw_fd(), c::TIOCSWINSZ, &size) } < 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(())
@@ -299,7 +301,7 @@ mod tests {
     use super::*;
     use std::io::Read;
 
-    fn run(argv: &[&str], cwd: &Path) -> (libc::pid_t, String) {
+    fn run(argv: &[&str], cwd: &Path) -> (c::pid_t, String) {
         let argv: Vec<OsString> = argv.iter().map(OsString::from).collect();
         let env = [
             OsString::from("PATH=/usr/bin:/bin"),
@@ -325,7 +327,7 @@ mod tests {
         }
         let mut status = 0;
         // SAFETY: reaps the child this test started.
-        unsafe { libc::waitpid(child.pid, &mut status, 0) };
+        unsafe { c::waitpid(child.pid, &mut status, 0) };
         (child.pid, String::from_utf8_lossy(&out).into_owned())
     }
 

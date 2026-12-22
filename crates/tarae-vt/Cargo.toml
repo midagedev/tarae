@@ -8,13 +8,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-# alacritty_terminal: Apache-2.0. The emulator core (grid, scrollback, reflow, modes). Chosen over `vt100` by
-# measurement, see the crate doc. Its pty/event-loop modules are compiled but never called from here.
-alacritty_terminal = { version = "0.26", default-features = false }
-# vte: Apache-2.0 OR MIT. The escape-sequence tokenizer for the narrow scanner. It must be the same version the
-# core parses with, so both passes cut the stream into the same sequences. `std` keeps the OSC buffer unbounded
-# enough for a 4096-byte OSC 7501 body.
-vte = { version = "0.15", default-features = false, features = ["std"] }
+# The emulator core: grid, scrollback, reflow, modes. A copy, see its manifest.
+rattle-vt = { path = "../../vendor/rattle-vt" }
 
 [dev-dependencies]
 # proptest: MIT OR Apache-2.0. Random terminal programs with shrinking, for the snapshot round-trip and the

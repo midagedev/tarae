@@ -13,13 +13,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
 use tarae_ring::{ChildState, Writer};
 use tarae_vt::TaskStatus;
 
 use crate::home;
+use crate::json::{self, Value, json};
 use crate::session::{Follow, Session, blocked_kind, task_state};
-use crate::sys::pty;
+use crate::sys::{c, pty};
 use crate::wire::{self, Spec, from_client, to_client};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -68,7 +68,7 @@ pub fn run() -> io::Result<()> {
         .write(true)
         .open(home.join("daemon.lock"))?;
     // SAFETY: flock on a descriptor this function owns. Held for the life of the process.
-    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+    if unsafe { c::flock(lock.as_raw_fd(), c::LOCK_EX | c::LOCK_NB) } != 0 {
         return Err(io::Error::new(
             io::ErrorKind::AddrInUse,
             "a tarae daemon already runs for this home",
@@ -77,8 +77,8 @@ pub fn run() -> io::Result<()> {
     // SAFETY: ignoring signals has no preconditions. A caller that vanished mid-answer, or the terminal that
     // started the daemon closing, must not take it down.
     unsafe {
-        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
-        libc::signal(libc::SIGHUP, libc::SIG_IGN);
+        c::signal(c::SIGPIPE, c::SIG_IGN);
+        c::signal(c::SIGHUP, c::SIG_IGN);
     }
     let path = home::socket(&home);
     let _ = std::fs::remove_file(&path);
@@ -110,27 +110,27 @@ pub fn run() -> io::Result<()> {
 /// someone loosens that.
 fn same_user(stream: &UnixStream) -> bool {
     // SAFETY: getuid has no preconditions.
-    let me = unsafe { libc::getuid() };
+    let me = unsafe { c::getuid() };
     peer_uid(stream) == Some(me)
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
-fn peer_uid(stream: &UnixStream) -> Option<libc::uid_t> {
+fn peer_uid(stream: &UnixStream) -> Option<c::uid_t> {
     let (mut uid, mut gid) = (0, 0);
     // SAFETY: both out-pointers are valid.
-    (unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) } == 0).then_some(uid)
+    (unsafe { c::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) } == 0).then_some(uid)
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
-fn peer_uid(stream: &UnixStream) -> Option<libc::uid_t> {
+fn peer_uid(stream: &UnixStream) -> Option<c::uid_t> {
     // SAFETY: zeroed ucred is valid; the kernel writes at most `len` bytes.
     unsafe {
-        let mut cred: libc::ucred = std::mem::zeroed();
-        let mut len = size_of::<libc::ucred>() as libc::socklen_t;
-        let rc = libc::getsockopt(
+        let mut cred: c::ucred = std::mem::zeroed();
+        let mut len = size_of::<c::ucred>() as c::socklen_t;
+        let rc = c::getsockopt(
             stream.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_PEERCRED,
+            c::SOL_SOCKET,
+            c::SO_PEERCRED,
             (&raw mut cred).cast(),
             &mut len,
         );
@@ -189,7 +189,7 @@ impl Daemon {
             if line.trim().is_empty() {
                 continue;
             }
-            let request: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+            let request: Value = json::parse(&line).unwrap_or(Value::Null);
             let id = request.get("id").cloned().unwrap_or(Value::Null);
             let method = request.get("method").and_then(Value::as_str).unwrap_or("");
             let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
@@ -217,7 +217,7 @@ impl Daemon {
             let stop = method == "daemon.stop";
             let response = match self.call(method, &params) {
                 Ok(result) => json!({"id": id, "result": result}),
-                Err(r) => json!({"id": id, "error": {"code": r.code, "message": r.message}}),
+                Err(r) => json!({"id": id, "error": json!({"code": r.code, "message": r.message})}),
             };
             if writeln!(out, "{response}").is_err() {
                 return;
@@ -248,7 +248,7 @@ impl Daemon {
                 let screen = self.find(p)?.screen(uint(p, "history", 0) as usize);
                 Ok(json!({
                     "text": screen.text, "cols": screen.cols, "rows": screen.rows,
-                    "cursor": {"col": screen.cursor.0, "row": screen.cursor.1},
+                    "cursor": json!({"col": screen.cursor.0, "row": screen.cursor.1}),
                     "title": screen.title, "partial": screen.partial,
                 }))
             }
@@ -326,7 +326,7 @@ impl Daemon {
                 self.sessions().remove(&session.id);
                 let _ = Writer::unlink(&session.backing);
                 let _ = std::fs::remove_dir_all(&session.dir);
-                Ok(json!({"removed": session.id}))
+                Ok(json!({"removed": &session.id}))
             }
             "report" => {
                 let session = self.find(p)?;
@@ -361,7 +361,13 @@ impl Daemon {
         // Settled sessions are looked at closely only when they move, or once a second for a child started in
         // silence: twenty idle sessions should cost next to nothing.
         let mut resting = BTreeMap::new();
-        if writeln!(out, "{}", json!({"id": id, "result": {"subscribed": true}})).is_err() {
+        if writeln!(
+            out,
+            "{}",
+            json!({"id": id, "result": json!({"subscribed": true})})
+        )
+        .is_err()
+        {
             return;
         }
         let _ = out.set_nonblocking(true);
@@ -400,7 +406,7 @@ impl Daemon {
                     resting.remove(&s.id);
                 }
                 let now = json!({
-                    "event": "status", "session": s.id, "label": s.label,
+                    "event": "status", "session": &s.id, "label": s.label.as_ref(),
                     "state": status.state, "source": status.source,
                     "blocked_kind": status.blocked_kind, "settled": status.is_settled(quiet),
                 });
@@ -643,9 +649,9 @@ impl Daemon {
 
     /// Ends a session the way closing its terminal window would, and insists if that is ignored.
     fn end(&self, session: &Session) {
-        let _ = session.signal(libc::SIGHUP);
+        let _ = session.signal(c::SIGHUP);
         if !session.wait_ended(Duration::from_millis(1_500)) {
-            let _ = session.signal(libc::SIGKILL);
+            let _ = session.signal(c::SIGKILL);
             session.wait_ended(Duration::from_millis(1_500));
         }
     }
@@ -673,7 +679,7 @@ fn attach(
     if !read_only && cols > 1 && rows > 0 {
         let _ = session.resize(cols, rows);
     }
-    let answer = json!({"id": session.id, "label": session.label});
+    let answer = json!({"id": &session.id, "label": session.label.as_ref()});
     writeln!(out, "{}", json!({"id": id, "result": answer}))?;
 
     let left = Arc::new(AtomicBool::new(false));
@@ -780,12 +786,12 @@ fn describe(session: &Session) -> Value {
         ChildState::NotStarted => (None, Value::Null),
     };
     json!({
-        "id": session.id,
-        "label": session.label,
+        "id": &session.id,
+        "label": session.label.as_ref(),
         "pid": pid,
         "exit": exit,
-        "cwd": session.spec.cwd,
-        "argv": session.spec.argv.iter().map(|a| a.to_string_lossy()).collect::<Vec<_>>(),
+        "cwd": session.spec.cwd.to_string_lossy().into_owned(),
+        "argv": session.spec.argv.iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>(),
         "status": status_json(&status),
         "attached": session.attached.load(Ordering::Relaxed),
         "output_bytes": session.head(),
@@ -836,14 +842,14 @@ fn read_meta(dir: &Path) -> Option<(Spec, Option<String>)> {
 
 fn signal_number(name: &str) -> Option<i32> {
     Some(match name.trim_start_matches("SIG") {
-        "INT" => libc::SIGINT,
-        "TERM" => libc::SIGTERM,
-        "HUP" => libc::SIGHUP,
-        "KILL" => libc::SIGKILL,
-        "QUIT" => libc::SIGQUIT,
-        "USR1" => libc::SIGUSR1,
-        "USR2" => libc::SIGUSR2,
-        "WINCH" => libc::SIGWINCH,
+        "INT" => c::SIGINT,
+        "TERM" => c::SIGTERM,
+        "HUP" => c::SIGHUP,
+        "KILL" => c::SIGKILL,
+        "QUIT" => c::SIGQUIT,
+        "USR1" => c::SIGUSR1,
+        "USR2" => c::SIGUSR2,
+        "WINCH" => c::SIGWINCH,
         _ => return None,
     })
 }

@@ -346,7 +346,7 @@ fn the_keyboard_stack_is_bounded() {
 
 #[test]
 fn a_widened_screen_clears_rows_that_were_cleared_with_a_colour() {
-    // The core would keep the old background on such a row at the next clear; see `core_alacritty.rs`.
+    // A core that takes such a row for an empty one keeps the old background at the next clear.
     let mut term = Terminal::new(4, 2, 10);
     term.feed(b"\n\x1b[41m\x1b[M\n\x1b[m", false, 0);
     term.resize(12, 6);

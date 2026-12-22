@@ -78,6 +78,7 @@ compile_error!("tarae-ring supports 64-bit little-endian targets only");
 #[cfg(not(unix))]
 compile_error!("tarae-ring has no implementation of `sys` for this platform yet");
 
+mod c;
 mod layout;
 mod mem;
 pub mod modes;

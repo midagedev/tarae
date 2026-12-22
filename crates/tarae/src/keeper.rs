@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicI32, Ordering};
 
 use tarae_ring::{Backing, ChildState, Layout, ModeLatch, Writer};
 
-use crate::sys::pty;
+use crate::sys::{c, pty};
 use crate::wire::{self, Parsed, Spec, to_daemon, to_keeper};
 
 /// Input accepted from the daemon but not yet taken by the program. Past this the keeper stops reading the
@@ -34,14 +34,14 @@ pub fn main() -> ! {
     };
 
     // SAFETY: this process has one thread and the child continues with a full copy of it.
-    match unsafe { libc::fork() } {
+    match unsafe { c::fork() } {
         -1 => verdict_and_exit("err fork"),
         0 => {}
         // SAFETY: nothing here needs unwinding or flushing; the child owns the session from now on.
-        _ => unsafe { libc::_exit(0) },
+        _ => unsafe { c::_exit(0) },
     }
     // SAFETY: a new session, so no terminal hang-up or job-control signal of the starter reaches the keeper.
-    unsafe { libc::setsid() };
+    unsafe { c::setsid() };
 
     match Keeper::start(&spec) {
         Ok(mut keeper) => {
@@ -76,7 +76,7 @@ fn detach_stdio() {
     {
         for fd in 0..3 {
             // SAFETY: dup2 onto the three standard descriptors of this process.
-            unsafe { libc::dup2(null.as_raw_fd(), fd) };
+            unsafe { c::dup2(null.as_raw_fd(), fd) };
         }
     }
 }
@@ -84,11 +84,11 @@ fn detach_stdio() {
 /// Write end of the pipe the signal handler pokes.
 static SIGNAL_PIPE: AtomicI32 = AtomicI32::new(-1);
 
-extern "C" fn on_signal(signal: libc::c_int) {
+extern "C" fn on_signal(signal: std::ffi::c_int) {
     let fd = SIGNAL_PIPE.load(Ordering::Relaxed);
-    let byte = [if signal == libc::SIGCHLD { b'c' } else { b't' }];
+    let byte = [if signal == c::SIGCHLD { b'c' } else { b't' }];
     // SAFETY: write is async-signal-safe; the pipe is non-blocking, and a full pipe already holds a wake-up.
-    unsafe { libc::write(fd, byte.as_ptr().cast(), 1) };
+    unsafe { c::write(fd, byte.as_ptr().cast(), 1) };
 }
 
 struct Keeper {
@@ -98,7 +98,7 @@ struct Keeper {
     master: OwnedFd,
     /// False once the terminal reported end of output.
     master_open: bool,
-    child_pid: libc::pid_t,
+    child_pid: c::pid_t,
     child_gone: bool,
     listener: UnixListener,
     daemon: Option<Daemon>,
@@ -182,37 +182,37 @@ impl Keeper {
         let mut chunk = vec![0u8; READ_CHUNK];
         while self.master_open || !self.child_gone {
             let mut fds = [
-                pollfd(self.signals.as_raw_fd(), libc::POLLIN),
-                pollfd(self.listener.as_raw_fd(), libc::POLLIN),
+                pollfd(self.signals.as_raw_fd(), c::POLLIN),
+                pollfd(self.listener.as_raw_fd(), c::POLLIN),
                 pollfd(-1, 0),
                 pollfd(-1, 0),
             ];
             if self.master_open {
                 let want = if self.input.is_empty() {
-                    libc::POLLIN
+                    c::POLLIN
                 } else {
-                    libc::POLLIN | libc::POLLOUT
+                    c::POLLIN | c::POLLOUT
                 };
                 fds[2] = pollfd(self.master.as_raw_fd(), want);
             }
             if let Some(daemon) = &self.daemon {
                 let mut want = 0;
                 if self.input.len() < INPUT_QUEUE_MAX {
-                    want |= libc::POLLIN;
+                    want |= c::POLLIN;
                 }
                 if !daemon.outbox.is_empty() {
-                    want |= libc::POLLOUT;
+                    want |= c::POLLOUT;
                 }
                 fds[3] = pollfd(daemon.stream.as_raw_fd(), want);
             }
             // SAFETY: the array is valid for its length.
-            if unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, -1) } < 0 {
+            if unsafe { c::poll(fds.as_mut_ptr(), fds.len() as c::nfds_t, -1) } < 0 {
                 continue; // interrupted by a signal; its byte is in the pipe
             }
 
             // Output first: a program's last words must reach the ring before its exit is acted on.
             if fds[2].revents != 0 {
-                if fds[2].revents & libc::POLLOUT != 0 {
+                if fds[2].revents & c::POLLOUT != 0 {
                     self.type_input();
                 }
                 self.copy_output(&mut chunk);
@@ -243,7 +243,7 @@ impl Keeper {
         loop {
             // SAFETY: the buffer is valid for its length.
             let n = unsafe {
-                libc::read(
+                c::read(
                     self.master.as_raw_fd(),
                     chunk.as_mut_ptr().cast(),
                     chunk.len(),
@@ -283,7 +283,7 @@ impl Keeper {
             let (front, _) = self.input.as_slices();
             // SAFETY: the slice is valid for its length.
             let n =
-                unsafe { libc::write(self.master.as_raw_fd(), front.as_ptr().cast(), front.len()) };
+                unsafe { c::write(self.master.as_raw_fd(), front.as_ptr().cast(), front.len()) };
             if n <= 0 {
                 return; // full, or gone; either way the poll loop decides what happens next
             }
@@ -294,31 +294,30 @@ impl Keeper {
     fn on_signals(&mut self) {
         let mut buf = [0u8; 64];
         // SAFETY: the buffer is valid for its length; the pipe is non-blocking.
-        let n = unsafe { libc::read(self.signals.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
+        let n = unsafe { c::read(self.signals.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
         if n <= 0 {
             return;
         }
         if buf[..n as usize].contains(&b't') {
             // Asked to stop: the session ends the way a closed terminal window ends it.
-            self.signal_program(libc::SIGHUP);
+            self.signal_program(c::SIGHUP);
         }
         let mut status = 0;
         // SAFETY: reaps only the program this keeper started.
         if !self.child_gone
-            && unsafe { libc::waitpid(self.child_pid, &mut status, libc::WNOHANG) }
-                == self.child_pid
+            && unsafe { c::waitpid(self.child_pid, &mut status, c::WNOHANG) } == self.child_pid
         {
             self.child_gone = true;
             let pid = self.child_pid as u32;
-            self.ring.set_child(if libc::WIFSIGNALED(status) {
+            self.ring.set_child(if c::WIFSIGNALED(status) {
                 ChildState::Signaled {
                     pid,
-                    signal: libc::WTERMSIG(status),
+                    signal: c::WTERMSIG(status),
                 }
             } else {
                 ChildState::Exited {
                     pid,
-                    code: libc::WEXITSTATUS(status),
+                    code: c::WEXITSTATUS(status),
                 }
             });
         }
@@ -328,7 +327,7 @@ impl Keeper {
         if !self.child_gone {
             // SAFETY: the program leads its own process group (it is a session leader), and it has not been
             // reaped, so the group id still names it.
-            unsafe { libc::kill(-self.child_pid, signal) };
+            unsafe { c::kill(-self.child_pid, signal) };
         }
     }
 
@@ -444,8 +443,8 @@ impl Keeper {
     }
 }
 
-fn pollfd(fd: RawFd, events: libc::c_short) -> libc::pollfd {
-    libc::pollfd {
+fn pollfd(fd: RawFd, events: std::ffi::c_short) -> c::pollfd {
+    c::pollfd {
         fd,
         events,
         revents: 0,
@@ -455,8 +454,8 @@ fn pollfd(fd: RawFd, events: libc::c_short) -> libc::pollfd {
 fn set_nonblocking(fd: RawFd) {
     // SAFETY: fcntl on a descriptor this process owns.
     unsafe {
-        let flags = libc::fcntl(fd, libc::F_GETFL);
-        libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
+        let flags = c::fcntl(fd, c::F_GETFL);
+        c::fcntl(fd, c::F_SETFL, flags | c::O_NONBLOCK);
     }
 }
 
@@ -465,25 +464,25 @@ fn set_nonblocking(fd: RawFd) {
 fn signal_pipe() -> io::Result<OwnedFd> {
     let mut fds = [-1 as RawFd; 2];
     // SAFETY: the array has room for both descriptors.
-    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+    if unsafe { c::pipe(fds.as_mut_ptr()) } != 0 {
         return Err(io::Error::last_os_error());
     }
     for fd in fds {
         set_nonblocking(fd);
         // SAFETY: fcntl on a descriptor this process owns.
-        unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
+        unsafe { c::fcntl(fd, c::F_SETFD, c::FD_CLOEXEC) };
     }
     SIGNAL_PIPE.store(fds[1], Ordering::Relaxed);
     // SAFETY: the handler only calls write(2); zeroed sigaction is a valid starting value.
     unsafe {
-        let mut action: libc::sigaction = std::mem::zeroed();
-        action.sa_sigaction = on_signal as extern "C" fn(libc::c_int) as usize;
-        action.sa_flags = libc::SA_RESTART | libc::SA_NOCLDSTOP;
-        libc::sigemptyset(&mut action.sa_mask);
-        libc::sigaction(libc::SIGCHLD, &action, std::ptr::null_mut());
-        libc::sigaction(libc::SIGTERM, &action, std::ptr::null_mut());
-        for ignored in [libc::SIGHUP, libc::SIGINT, libc::SIGPIPE, libc::SIGQUIT] {
-            libc::signal(ignored, libc::SIG_IGN);
+        let mut action: c::sigaction = std::mem::zeroed();
+        action.sa_sigaction = on_signal as extern "C" fn(std::ffi::c_int) as usize;
+        action.sa_flags = c::SA_RESTART | c::SA_NOCLDSTOP;
+        c::sigemptyset(&mut action.sa_mask);
+        c::set_sigaction(c::SIGCHLD, &action, std::ptr::null_mut());
+        c::set_sigaction(c::SIGTERM, &action, std::ptr::null_mut());
+        for ignored in [c::SIGHUP, c::SIGINT, c::SIGPIPE, c::SIGQUIT] {
+            c::signal(ignored, c::SIG_IGN);
         }
         Ok(OwnedFd::from_raw_fd(fds[0]))
     }

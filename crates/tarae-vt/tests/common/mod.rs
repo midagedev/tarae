@@ -125,7 +125,7 @@ pub fn assert_restored(original: &View, copy: &View, what: &str) -> Result<bool,
 fn text() -> impl Strategy<Value = Vec<u8>> {
     let piece = prop_oneof![
         8 => "[a-zA-Z0-9 .,:/_-]{1,12}".prop_map(String::into_bytes),
-        2 => prop::sample::select(vec!["한", "글", "漢字", "😀", "🚀", "é", "e\u{301}", "ｱ", "→", "│", "█"]).prop_map(|text| text.as_bytes().to_vec()),
+        2 => prop::sample::select(vec!["한", "글", "漢字", "😀", "🚀", "é", "e\u{301}", "ｱ", "→", "│", "█", "🇰🇷", "👩\u{200d}💻", "❤\u{fe0f}", "각"]).prop_map(|text| text.as_bytes().to_vec()),
         1 => "[a-z]{20,60}".prop_map(String::into_bytes),
     ];
     // REP (`CSI n b`) repeats the last printed character. Which character that was is not in a snapshot, so
@@ -148,7 +148,7 @@ fn sgr() -> impl Strategy<Value = Vec<u8>> {
         Just("0".to_owned()),
         prop::sample::select(vec![
             "1", "2", "3", "4", "7", "8", "9", "21", "22", "23", "24", "27", "28", "29", "39",
-            "49", "4:3", "4:4", "4:5"
+            "49", "4:3", "4:4", "4:5", "4:2", "5", "25", "53", "55"
         ])
         .prop_map(str::to_owned),
         (30u8..38).prop_map(|n| n.to_string()),
@@ -193,10 +193,10 @@ fn state(rows_floor: u16) -> impl Strategy<Value = Vec<u8>> {
         1 => Just(b"\x1b[r".to_vec()),
         3 => prop::sample::select(vec!["\x1b7", "\x1b8", "\x1b[s", "\x1b[u"]).prop_map(|text| text.as_bytes().to_vec()),
         3 => prop::sample::select(vec!["\x1b[?1049h", "\x1b[?1049l"]).prop_map(|text| text.as_bytes().to_vec()),
-        6 => (prop::sample::select(vec![1u16, 7, 25, 1000, 1002, 1003, 1004, 1005, 1006, 1007, 2004, 2026]), any::<bool>())
+        6 => (prop::sample::select(vec![1u16, 7, 25, 1000, 1002, 1003, 1004, 1005, 1006, 1007, 2004, 2026, 2027, 1048]), any::<bool>())
             .prop_map(|(mode, on)| format!("\x1b[?{mode}{}", if on { 'h' } else { 'l' }).into_bytes()),
         1 => (prop::sample::select(vec![4u16, 20]), any::<bool>()).prop_map(|(mode, on)| format!("\x1b[{mode}{}", if on { 'h' } else { 'l' }).into_bytes()),
-        1 => prop::sample::select(vec!["\x1b=", "\x1b>", "\x1b(0", "\x1b(B", "\x1b[<u", "\x1b[<2u"]).prop_map(|text| text.as_bytes().to_vec()),
+        1 => prop::sample::select(vec!["\x1b=", "\x1b>", "\x1b(0", "\x1b(B", "\x1b(A", "\x1b)0", "\x1b*0", "\x1b+A", "\x1b[!p", "\x1b[<u", "\x1b[<2u"]).prop_map(|text| text.as_bytes().to_vec()),
         2 => (0u8..32).prop_map(|flags| format!("\x1b[>{flags}u").into_bytes()),
         1 => (0u8..32, 1u8..4).prop_map(|(flags, how)| format!("\x1b[={flags};{how}u").into_bytes()),
         2 => "[a-zA-Z0-9 ;:~-]{0,12}".prop_map(|title| format!("\x1b]2;{title}\x07").into_bytes()),

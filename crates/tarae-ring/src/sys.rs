@@ -3,7 +3,7 @@
 //! This is the POSIX implementation (macOS, Linux). A Windows one would provide the same functions over
 //! `CreateFileMapping` / `MapViewOfFile` and nothing outside this module would change.
 //!
-//! Regular files go through `std` (no `unsafe`); `libc` is needed only for `shm_open`, `shm_unlink`, `mmap` and
+//! Regular files go through `std` (no `unsafe`); the C library is needed only for `shm_open`, `shm_unlink`, `mmap` and
 //! `munmap`.
 
 use std::ffi::CString;
@@ -13,6 +13,8 @@ use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::ptr::NonNull;
+
+use crate::c;
 
 /// Permissions of a new backing object: the owner only.
 const MODE: u32 = 0o600;
@@ -58,7 +60,7 @@ impl Drop for Mapping {
         // SAFETY: `ptr`/`len` are exactly what `mmap` returned in `map`, and nothing borrowed from the mapping
         // can outlive `self` (the accessors in `mem.rs` tie their lifetimes to `&self`).
         unsafe {
-            libc::munmap(self.ptr.as_ptr().cast(), self.len);
+            c::munmap(self.ptr.as_ptr().cast(), self.len);
         }
     }
 }
@@ -73,22 +75,22 @@ pub(crate) fn map(file: &File, len: usize, access: Access) -> io::Result<Mapping
         ));
     }
     let prot = match access {
-        Access::ReadOnly => libc::PROT_READ,
-        Access::ReadWrite => libc::PROT_READ | libc::PROT_WRITE,
+        Access::ReadOnly => c::PROT_READ,
+        Access::ReadWrite => c::PROT_READ | c::PROT_WRITE,
     };
     // SAFETY: a fresh mapping at an address chosen by the kernel aliases nothing in this process; the
     // descriptor is valid for the duration of the call. Failure is reported as MAP_FAILED and checked.
     let ptr = unsafe {
-        libc::mmap(
+        c::mmap(
             std::ptr::null_mut(),
             len,
             prot,
-            libc::MAP_SHARED,
+            c::MAP_SHARED,
             file.as_raw_fd(),
             0,
         )
     };
-    if ptr == libc::MAP_FAILED {
+    if ptr == c::MAP_FAILED {
         return Err(io::Error::last_os_error());
     }
     match NonNull::new(ptr.cast::<u8>()) {
@@ -132,12 +134,12 @@ pub(crate) fn allocate(file: &File, len: usize, zero_fill: bool) -> io::Result<(
 /// shared memory like anonymous memory.
 #[cfg(target_os = "linux")]
 fn reserve_shm(file: &File, len: usize) -> io::Result<()> {
-    let len = libc::off_t::try_from(len).map_err(|_| io::Error::other("size out of range"))?;
+    let len = i64::try_from(len).map_err(|_| io::Error::other("size out of range"))?;
     loop {
         // SAFETY: a plain system call on a descriptor that is open for the duration of the call.
-        match unsafe { libc::posix_fallocate(file.as_raw_fd(), 0, len) } {
+        match unsafe { c::posix_fallocate(file.as_raw_fd(), 0, len) } {
             0 => return Ok(()),
-            libc::EINTR => {}
+            c::EINTR => {}
             errno => return Err(io::Error::from_raw_os_error(errno)),
         }
     }
@@ -178,12 +180,12 @@ fn shm_name(name: &str) -> io::Result<CString> {
     })
 }
 
-fn shm_open(name: &str, flags: libc::c_int) -> io::Result<File> {
+fn shm_open(name: &str, flags: std::ffi::c_int) -> io::Result<File> {
     let name = shm_name(name)?;
     loop {
         // SAFETY: `name` is a valid NUL-terminated string that outlives the call. The mode is passed as
-        // `c_uint`, which is what the variadic macOS prototype promotes to and what `mode_t` is on Linux.
-        let fd = unsafe { libc::shm_open(name.as_ptr(), flags, MODE as libc::c_uint) };
+        // an `unsigned int`, which is what the variadic macOS prototype promotes to and what `mode_t` is on Linux.
+        let fd = unsafe { c::shm_open(name.as_ptr(), flags, MODE) };
         if fd >= 0 {
             // SAFETY: `fd` was just returned by `shm_open` and is owned by nobody else.
             return Ok(unsafe { File::from_raw_fd(fd) });
@@ -197,7 +199,7 @@ fn shm_open(name: &str, flags: libc::c_int) -> io::Result<File> {
 
 /// Creates a POSIX shared memory object that must not exist yet, mode 0600.
 pub(crate) fn create_shm(name: &str) -> io::Result<File> {
-    shm_open(name, libc::O_RDWR | libc::O_CREAT | libc::O_EXCL)
+    shm_open(name, c::O_RDWR | c::O_CREAT | c::O_EXCL)
 }
 
 /// Opens an existing POSIX shared memory object.
@@ -205,8 +207,8 @@ pub(crate) fn open_shm(name: &str, access: Access) -> io::Result<File> {
     shm_open(
         name,
         match access {
-            Access::ReadOnly => libc::O_RDONLY,
-            Access::ReadWrite => libc::O_RDWR,
+            Access::ReadOnly => c::O_RDONLY,
+            Access::ReadWrite => c::O_RDWR,
         },
     )
 }
@@ -215,7 +217,7 @@ pub(crate) fn open_shm(name: &str, access: Access) -> io::Result<File> {
 pub(crate) fn unlink_shm(name: &str) -> io::Result<()> {
     let name = shm_name(name)?;
     // SAFETY: `name` is a valid NUL-terminated string that outlives the call.
-    if unsafe { libc::shm_unlink(name.as_ptr()) } == 0 {
+    if unsafe { c::shm_unlink(name.as_ptr()) } == 0 {
         Ok(())
     } else {
         Err(io::Error::last_os_error())

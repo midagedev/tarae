@@ -200,6 +200,44 @@ fn states_that_were_once_lost() {
             "x\x1b[H^",
         ),
         (
+            "origin mode in the saved cursor",
+            (8, 6),
+            &[Feed(
+                "1\r\n2\x1b[2;4r\x1b[?6h\x1b[2;3H\x1b7\x1b[?6l\x1b[5;1H",
+            )],
+            "x\x1b8y\x1b[Hz",
+        ),
+        (
+            "origin mode in the main screen's saved cursor",
+            (8, 6),
+            &[Feed("\x1b[2;4r\x1b[?6h\x1b[2;3H\x1b[?1049hq\x1b[?6l")],
+            "\x1b[?1049lx\x1b[Hy",
+        ),
+        (
+            "British and line drawing beside each other",
+            (8, 2),
+            &[Feed("\x1b(A\x1b)0#")],
+            "#\x0eq\x0f#",
+        ),
+        (
+            "a heart printed narrow, and a flag and a family as one",
+            (12, 2),
+            &[Feed("❤\u{fe0f}\x1b[?2027h🇰🇷👩\u{200d}💻\x1b[?2027l")],
+            "🇰🇷",
+        ),
+        (
+            "two half flags that are not one",
+            (12, 2),
+            &[Feed("🇰\x1b[1;2H🇷\x1b[?2027h")],
+            "🇰🇷",
+        ),
+        (
+            "about to wrap on a wrapped row, without autowrap",
+            (4, 3),
+            &[Feed("abcdefgh\x1b[1;4H\x1b[1;3Hcd\x1b7\x1b[?7l")],
+            "Z\x1b[?7h\x1b8Z",
+        ),
+        (
             "insert mode and no autowrap",
             (5, 2),
             &[Feed("abcde\x1b[4h\x1b[?7l\x1b[1;2H")],

@@ -7,6 +7,8 @@
 
 use std::collections::HashMap;
 
+use super::c;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Proc {
     pub pid: i32,
@@ -45,15 +47,15 @@ fn below(root: i32, all: &[Proc]) -> Vec<Proc> {
 #[cfg(target_os = "macos")]
 fn table() -> Vec<Proc> {
     // SAFETY: a null buffer asks for the count.
-    let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+    let count = unsafe { c::proc_listallpids(std::ptr::null_mut(), 0) };
     if count <= 0 {
         return Vec::new();
     }
     // Room for processes born between the two calls.
-    let mut pids = vec![0 as libc::pid_t; count as usize + 64];
-    let bytes = (pids.len() * size_of::<libc::pid_t>()) as libc::c_int;
+    let mut pids = vec![0 as c::pid_t; count as usize + 64];
+    let bytes = (pids.len() * size_of::<c::pid_t>()) as std::ffi::c_int;
     // SAFETY: the buffer is valid for `bytes`.
-    let filled = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
+    let filled = unsafe { c::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
     if filled <= 0 {
         return Vec::new();
     }
@@ -61,12 +63,11 @@ fn table() -> Vec<Proc> {
     let mut out = Vec::with_capacity(pids.len());
     for pid in pids {
         // SAFETY: zeroed is a valid proc_bsdinfo, and the kernel writes at most its size.
-        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-        let size = size_of::<libc::proc_bsdinfo>() as libc::c_int;
+        let mut info: c::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let size = size_of::<c::proc_bsdinfo>() as std::ffi::c_int;
         // SAFETY: the out-pointer is valid for `size` bytes.
-        let n = unsafe {
-            libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size)
-        };
+        let n =
+            unsafe { c::proc_pidinfo(pid, c::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
         // Other users' processes answer nothing; they cannot be descendants of ours.
         if n == size {
             out.push(Proc {
@@ -86,7 +87,7 @@ fn table() -> Vec<Proc> {
     };
     let boot_us = boot_time_us();
     // SAFETY: sysconf has no preconditions.
-    let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as u64;
+    let ticks = unsafe { c::sysconf(c::_SC_CLK_TCK) }.max(1) as u64;
     let mut out = Vec::new();
     for entry in dir.flatten() {
         let Some(pid) = entry
@@ -170,7 +171,7 @@ mod tests {
 
         // SAFETY: signals the two processes this test started.
         unsafe {
-            libc::kill(grand.pid, libc::SIGKILL);
+            c::kill(grand.pid, c::SIGKILL);
         }
         sh.wait().expect("wait");
         assert!(

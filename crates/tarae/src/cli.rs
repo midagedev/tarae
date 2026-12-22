@@ -3,7 +3,7 @@
 use std::io::{IsTerminal, Read, Write};
 use std::process::ExitCode;
 
-use serde_json::{Value, json};
+use crate::json::{Value, json};
 
 use crate::client::Client;
 
@@ -179,7 +179,7 @@ fn run(mut argv: Vec<String>) -> Result<ExitCode, String> {
                 .collect();
             (
                 "run",
-                json!({"argv": args.rest, "cwd": cwd, "env": env, "label": label, "cols": cols, "rows": rows}),
+                json!({"argv": args.rest, "cwd": cwd.to_string_lossy().into_owned(), "env": env, "label": label, "cols": cols, "rows": rows}),
             )
         }
         "ls" | "list" => ("list", json!({})),
@@ -223,7 +223,7 @@ fn run(mut argv: Vec<String>) -> Result<ExitCode, String> {
                 "send" => "send",
                 _ => "type",
             };
-            let params = json!({"session": session, "text": text, "raw": raw, "force": force, "ready_timeout_ms": ready, "settle_ms": settle, "watch_ms": watch});
+            let params = json!({"session": &session, "text": text, "raw": raw, "force": force, "ready_timeout_ms": ready, "settle_ms": settle, "watch_ms": watch});
             if and_wait {
                 // Two calls on one connection: the send's own answer, then the wait's, one line each.
                 let mut client =
@@ -388,7 +388,7 @@ fn print_answer(answer: Result<Value, crate::client::Refused>) -> ExitCode {
             eprintln!("tarae: {}", refused.message);
             println!(
                 "{}",
-                json!({"error": {"code": refused.code, "message": refused.message}})
+                json!({"error": json!({"code": refused.code, "message": refused.message})})
             );
             ExitCode::from(1)
         }

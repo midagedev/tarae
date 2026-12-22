@@ -4,7 +4,7 @@ mod common;
 
 use common::{step, view};
 use proptest::prelude::*;
-use tarae_vt::{Effect, SnapshotOpts, Terminal};
+use tarae_vt::{Effect, Modes, SnapshotOpts, Terminal};
 
 fn fragment() -> impl Strategy<Value = Vec<u8>> {
     let fixed: Vec<&'static [u8]> = vec![
@@ -50,6 +50,8 @@ fn fragment() -> impl Strategy<Value = Vec<u8>> {
         b"\x07",
         b"\x1bc",
         b"\x1b[!p",
+        b"\x1b[?1;7;25;2004s",
+        b"\x1b[?1;7;25;2004r",
         // Sequences cut short or cancelled by what follows.
         b"\x1b[6",
         b"\x1b]7501;state=wor",
@@ -110,6 +112,11 @@ proptest! {
         let cut_effects = feed_cut(&mut cut, &stream, &cuts, live);
         prop_assert_eq!(&whole_effects, &cut_effects);
         prop_assert_eq!(outcome(&whole), outcome(&cut));
+        let announced = whole_effects.iter().rev().find_map(|effect| match effect {
+            Effect::ModesChanged(modes) => Some(*modes),
+            _ => None,
+        });
+        prop_assert_eq!(announced.unwrap_or(Modes::default()), whole.modes(), "a change of mode nobody was told of");
         prop_assert!(live || !whole_effects.iter().any(|effect| matches!(effect, Effect::Reply(_))), "a reply to history");
     }
 

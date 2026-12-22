@@ -7,7 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use serde_json::{Value, json};
+use crate::json::{self, Value, json};
+use crate::sys::c;
 
 use crate::client::Client;
 use crate::filter::QueryFilter;
@@ -81,19 +82,19 @@ fn find_detach(input: &[u8], key: u8) -> Option<usize> {
     None
 }
 
-struct RawTerminal(libc::termios);
+struct RawTerminal(c::termios);
 
 impl RawTerminal {
     fn enter() -> io::Result<RawTerminal> {
         // SAFETY: zeroed termios is a valid out-parameter; both calls only touch it.
         unsafe {
-            let mut saved: libc::termios = std::mem::zeroed();
-            if libc::tcgetattr(0, &mut saved) != 0 {
+            let mut saved: c::termios = std::mem::zeroed();
+            if c::tcgetattr(0, &mut saved) != 0 {
                 return Err(io::Error::last_os_error());
             }
             let mut raw = saved;
-            libc::cfmakeraw(&mut raw);
-            if libc::tcsetattr(0, libc::TCSADRAIN, &raw) != 0 {
+            c::cfmakeraw(&mut raw);
+            if c::tcsetattr(0, c::TCSADRAIN, &raw) != 0 {
                 return Err(io::Error::last_os_error());
             }
             Ok(RawTerminal(saved))
@@ -106,15 +107,15 @@ impl Drop for RawTerminal {
         // The release of the detach key, or a mouse report already on its way, is not for the shell.
         std::thread::sleep(Duration::from_millis(30));
         // SAFETY: restores what tcgetattr gave.
-        unsafe { libc::tcsetattr(0, libc::TCSAFLUSH, &self.0) };
+        unsafe { c::tcsetattr(0, c::TCSAFLUSH, &self.0) };
     }
 }
 
 fn window_size() -> Option<(u16, u16)> {
     // SAFETY: TIOCGWINSZ writes a winsize through a valid pointer.
     let size = unsafe {
-        let mut size: libc::winsize = std::mem::zeroed();
-        (libc::ioctl(1, libc::TIOCGWINSZ, &mut size) == 0).then_some(size)
+        let mut size: c::winsize = std::mem::zeroed();
+        (c::ioctl(1, c::TIOCGWINSZ, &mut size) == 0).then_some(size)
     }?;
     (size.ws_col > 0 && size.ws_row > 0).then_some((size.ws_col, size.ws_row))
 }
@@ -143,7 +144,7 @@ fn open(options: &Options) -> Result<(Value, std::io::BufReader<UnixStream>), St
     let answer = client
         .call(
             "attach",
-            json!({"session": options.session, "read_only": options.read_only,
+            json!({"session": &options.session, "read_only": options.read_only,
                    "cols": size.map(|s| s.0), "rows": size.map(|s| s.1)}),
         )
         .map_err(|e| e.to_string())?
@@ -153,7 +154,7 @@ fn open(options: &Options) -> Result<(Value, std::io::BufReader<UnixStream>), St
 
 pub fn run(options: Options) -> Result<ExitCode, String> {
     // SAFETY: isatty only inspects the descriptor.
-    if unsafe { libc::isatty(0) != 1 || libc::isatty(1) != 1 } {
+    if unsafe { c::isatty(0) != 1 || c::isatty(1) != 1 } {
         return Err("attach: needs a terminal; use read, send and events from a program".into());
     }
     let (joined, mut stream) = open(&options)?;
@@ -202,7 +203,12 @@ pub fn run(options: Options) -> Result<ExitCode, String> {
                 let _ = out.flush();
             }
             Ok((to_client::ENDED, about)) => {
-                break Some(serde_json::from_slice::<Value>(&about).unwrap_or(Value::Null));
+                break Some(
+                    std::str::from_utf8(&about)
+                        .ok()
+                        .and_then(|about| json::parse(about).ok())
+                        .unwrap_or_default(),
+                );
             }
             Ok(_) => {}
             Err(_) if shared.detached.load(Ordering::Acquire) => break None,
@@ -266,13 +272,13 @@ fn keyboard(shared: &Shared, detach: u8, read_only: bool, resize: bool) {
             .shutdown(std::net::Shutdown::Both);
     };
     loop {
-        let mut poll = libc::pollfd {
+        let mut poll = c::pollfd {
             fd: 0,
-            events: libc::POLLIN,
+            events: c::POLLIN,
             revents: 0,
         };
         // SAFETY: one valid pollfd. The timeout is how soon a resized window is noticed.
-        let ready = unsafe { libc::poll(&mut poll, 1, 150) };
+        let ready = unsafe { c::poll(&mut poll, 1, 150) };
         let now = window_size();
         if resize && !read_only && now != size {
             size = now;

@@ -6,59 +6,32 @@
 //!
 //! # Two passes over the same bytes
 //!
-//! * An **emulator core** keeps the grid, the scrollback and the modes. It sits behind the private `Screen`
-//!   trait; everything else in the crate sees only plain data from it.
-//! * A **narrow scanner** (`vte`, the tokenizer the core also parses with) reads what a core ignores or would
-//!   answer in its own voice: OSC 7501 program status, OSC 133 prompt marks, OSC 7, titles, notifications, and
-//!   every query a terminal owes a reply to. It is the only author of replies, so each query gets exactly one,
-//!   in stream order, and replayed history (`live == false`) gets none.
+//! * An **emulator core** (`rattle-vt`) keeps the grid, the scrollback and the modes. Only `core.rs` touches it;
+//!   everything else in the crate sees plain data from it.
+//! * A **narrow scanner** reads what a core ignores or would answer in its own voice: OSC 7501 program status,
+//!   OSC 133 prompt marks, OSC 7, titles, notifications, and every query a terminal owes a reply to. It is the
+//!   only author of replies, so each query gets exactly one, in stream order, and replayed history
+//!   (`live == false`) gets none.
 //!
 //! Where an answer needs the core's state (the cursor position, a mode), the scanner stops right after the
 //! query, the core is fed up to that byte, and the answer is read off it. Effects are produced per sequence,
 //! never by comparing state before and after a call, so how a stream is cut into `feed` calls changes neither
 //! the final state nor the effects.
 //!
-//! # Why the core is `alacritty_terminal`
-//!
-//! `alacritty_terminal` 0.26 and `vt100` 0.18 were fed the same probe programs on a 10×4 screen. Both got
-//! scroll regions, reverse index, insert/delete line and character, scroll up/down, wide characters at the
-//! margin and colon-form SGR right. `vt100` got these wrong, `alacritty_terminal` right:
-//!
-//! | probe | `vt100` 0.18 |
-//! |---|---|
-//! | SGR 9 strikethrough | attribute not stored |
-//! | `CSI 4 h` insert mode | overwrites |
-//! | `CSI ? 7 l` autowrap off | wraps anyway |
-//! | `ESC ( 0` line drawing | prints `lqk` |
-//! | `CSI s` / `CSI u` cursor save/restore | ignored |
-//! | `ESC H` tab stop, `CSI Z` back-tab | ignored / off by one |
-//! | `CSI a`, `CSI e` relative moves | ignored |
-//! | resize | truncates; no reflow of wrapped lines |
-//! | focus reporting (1004), kitty keyboard flags | not tracked |
-//!
-//! Throughput of the two cores alone was comparable (plain text 105 vs 73 MB/s, dense SGR 261 vs 247 MB/s on the
-//! probe's input, M4 Pro). [`Terminal::feed`], which runs both passes, is measured by `examples/throughput`.
-//! `vt100` ships a `contents_formatted` that would have been a head start on [`Terminal::snapshot`], but a
-//! snapshot built from the grid is needed either way to carry state `vt100` does not hold, and a core that
-//! draws the screen wrong cannot be repaired from outside. The cost of the choice: `alacritty_terminal` pulls
-//! in its pty and event-loop dependencies, which are compiled and never called; and it hides the inactive
-//! grid, the scrolling region and the tab stops, which shapes the gaps listed on [`Terminal::snapshot`].
-//!
-//! The core's parser buffers synchronized updates (mode 2026) against a wall-clock timeout. Here its timeout
-//! is never pending: the grid follows the bytes, and mode 2026 is tracked by the scanner as a plain flag.
+//! Synchronized updates (mode 2026) are not held back: the grid follows the bytes, and the mode is a plain flag.
 
 #![forbid(unsafe_code)]
 
 mod cell;
-mod core_alacritty;
+mod core;
 mod scan;
-mod screen;
 mod snapshot;
 mod status;
+mod token;
 
-use core_alacritty::AlacrittyScreen;
-use scan::{Deferred, ScanState, Scanner};
-use screen::{CoreModes, Screen};
+use crate::core::Core;
+use scan::{Deferred, ScanState, Sink};
+use token::Tokenizer;
 
 pub use cell::{Attrs, Cell, CellWidth, Color, Pen};
 pub use status::{
@@ -199,15 +172,13 @@ pub struct SnapshotOpts {
 
 /// One terminal: feed it what the program wrote, ask it what a terminal would know.
 pub struct Terminal {
-    core: Box<dyn Screen + Send>,
-    parser: vte::Parser,
+    core: Core,
+    tokens: Tokenizer,
     scan: ScanState,
     /// The modes last announced with [`Effect::ModesChanged`].
     modes: Modes,
-    /// The first bytes of a character whose rest has not arrived.
-    carry: Vec<u8>,
-    /// Whether the last byte parsed ended a sequence or was plain text.
-    settled: bool,
+    /// The last bytes fed, at most three: enough to tell whether they stop inside a character.
+    tail: Vec<u8>,
     last_output_ms: Option<u64>,
 }
 
@@ -225,12 +196,11 @@ impl Terminal {
     pub fn new(cols: u16, rows: u16, scrollback_lines: usize) -> Terminal {
         let (cols, rows) = size(cols, rows);
         Terminal {
-            core: Box::new(AlacrittyScreen::new(cols, rows, scrollback_lines)),
-            parser: vte::Parser::new(),
-            scan: ScanState::new(cols, rows),
+            core: Core::new(cols, rows, scrollback_lines),
+            tokens: Tokenizer::new(),
+            scan: ScanState::new(),
             modes: Modes::default(),
-            carry: Vec::new(),
-            settled: true,
+            tail: Vec::new(),
             last_output_ms: None,
         }
     }
@@ -247,112 +217,74 @@ impl Terminal {
             return out;
         }
         self.last_output_ms = Some(now_ms);
-        // A character cut in two by the end of the call is kept back whole and parsed with what follows. The
-        // tokenizer would carry the half itself, but it then treats some characters (C1 controls written as
-        // UTF-8) differently from when it sees them in one piece, and the result must not depend on the cut.
-        let joined;
-        let bytes = if self.carry.is_empty() {
-            bytes
-        } else {
-            joined = [self.carry.as_slice(), bytes].concat();
-            self.carry.clear();
-            &joined
-        };
-        let (bytes, tail) = bytes.split_at(bytes.len() - incomplete_utf8_tail(bytes));
-        self.carry.extend_from_slice(tail);
-        // Whether the stream now stands between sequences. A sequence starts with ESC and nothing else, so
-        // only what follows the last ESC can be unfinished, and it is finished if the tokenizer reported
-        // something that only happens outside a sequence.
-        match bytes.iter().rposition(|byte| *byte == 0x1b) {
-            Some(last_escape) => {
-                self.process(&bytes[..last_escape], live, &mut out);
-                self.scan.saw_ground = false;
-                self.process(&bytes[last_escape..], live, &mut out);
-                self.settled = self.scan.saw_ground;
+        self.tail
+            .extend_from_slice(&bytes[bytes.len().saturating_sub(3)..]);
+        let old = self.tail.len().saturating_sub(3);
+        self.tail.drain(..old);
+
+        // The core has had the bytes before `fed`, the scanner those before `at`.
+        let (mut fed, mut at) = (0, 0);
+        while at < bytes.len() {
+            let (taken, token) = self.tokens.next(&bytes[at..]);
+            at += taken;
+            let Some(token) = token else {
+                break;
+            };
+            let mut sink = Sink {
+                out: &mut out,
+                live,
+            };
+            let Some(deferred) = self.scan.token(token, &mut sink) else {
+                continue;
+            };
+            if deferred == Deferred::KittyPush {
+                // Programs that push and never pop are cut off here: a push too many reaches the core as a
+                // cancelled sequence.
+                self.core.feed(&bytes[fed..at - 1]);
+                let full = self.core.kitty_depth() >= MAX_KITTY_STACK;
+                self.core
+                    .feed(if full { b"\x18" } else { &bytes[at - 1..at] });
+            } else {
+                self.core.feed(&bytes[fed..at]);
             }
-            None => {
-                self.scan.saw_ground = false;
-                self.process(bytes, live, &mut out);
-                self.settled |= self.scan.saw_ground;
-            }
+            fed = at;
+            self.resolve(deferred, &mut out);
         }
+        self.core.feed(&bytes[fed..]);
         out
     }
 
-    fn process(&mut self, bytes: &[u8], live: bool, out: &mut Vec<Effect>) {
-        let mut at = 0;
-        while at < bytes.len() {
-            let mut scanner = Scanner {
-                state: &mut self.scan,
-                out,
-                live,
-                stop: None,
-            };
-            let taken = self
-                .parser
-                .advance_until_terminated(&mut scanner, &bytes[at..]);
-            let stop = scanner.stop;
-            let end = at + taken;
-            let stop = match stop {
-                Some(Deferred::KittyPush { flags }) => {
-                    // The core's keyboard stack is unbounded in practice and its overflow path panics, so
-                    // the depth is bounded here: a push too many reaches the core as a cancelled sequence.
-                    self.core.feed(&bytes[at..end - 1]);
-                    if self.scan.kitty_stack.len() < MAX_KITTY_STACK {
-                        self.scan.kitty_stack.push(flags);
-                        self.core.feed(&bytes[end - 1..end]);
-                    } else {
-                        self.core.feed(b"\x18");
-                    }
-                    Some(Deferred::ModesMayHaveChanged)
+    /// Does what a sequence asked for, now that the core stands exactly behind it.
+    fn resolve(&mut self, deferred: Deferred, out: &mut Vec<Effect>) {
+        let mark = |private: bool| if private { "?" } else { "" };
+        let reply = match deferred {
+            Deferred::ModesMayHaveChanged | Deferred::KittyPush => {
+                let modes = self.modes();
+                if modes != self.modes {
+                    self.modes = modes;
+                    out.push(Effect::ModesChanged(modes));
                 }
-                // The core now stands exactly behind the sequence the scanner stopped at.
-                other => {
-                    self.core.feed(&bytes[at..end]);
-                    other
-                }
-            };
-            at = end;
-            match stop {
-                None | Some(Deferred::KittyPush { .. }) => {}
-                Some(Deferred::ModesMayHaveChanged) => {
-                    let modes = self.modes();
-                    if modes != self.modes {
-                        if modes.alt_screen != self.modes.alt_screen {
-                            std::mem::swap(
-                                &mut self.scan.kitty_stack,
-                                &mut self.scan.kitty_stack_inactive,
-                            );
-                        }
-                        self.modes = modes;
-                        out.push(Effect::ModesChanged(modes));
-                    }
-                }
-                Some(Deferred::CursorPosition { private }) => {
-                    let cursor = self.core.cursor();
-                    let mark = if private { "?" } else { "" };
-                    out.push(Effect::Reply(
-                        format!("\x1b[{mark}{};{}R", cursor.row + 1, cursor.col + 1).into_bytes(),
-                    ));
-                }
-                Some(Deferred::ModeReport { private, mode }) => {
-                    let value = match mode_value(&self.modes(), private, mode) {
-                        Some(true) => 1,
-                        Some(false) => 2,
-                        None => 0,
-                    };
-                    let mark = if private { "?" } else { "" };
-                    out.push(Effect::Reply(
-                        format!("\x1b[{mark}{mode};{value}$y").into_bytes(),
-                    ));
-                }
-                Some(Deferred::KittyKeyboard) => {
-                    out.push(Effect::Reply(
-                        format!("\x1b[?{}u", self.core.modes().kitty_keyboard).into_bytes(),
-                    ));
-                }
+                return;
             }
-        }
+            Deferred::CursorPosition { private } => {
+                let (col, row) = self.core.cursor();
+                format!("\x1b[{}{};{}R", mark(private), row + 1, col + 1)
+            }
+            Deferred::ModeReport { private, mode } => {
+                let value = match mode_value(&self.modes(), private, mode) {
+                    Some(true) => 1,
+                    Some(false) => 2,
+                    None => 0,
+                };
+                format!("\x1b[{}{mode};{value}$y", mark(private))
+            }
+            Deferred::KittyKeyboard => format!("\x1b[?{}u", self.modes().kitty_keyboard),
+            Deferred::TextAreaSize => {
+                let (cols, rows) = self.core.size();
+                format!("\x1b[8;{rows};{cols}t")
+            }
+        };
+        out.push(Effect::Reply(reply.into_bytes()));
     }
 
     /// Resizes the screen (to at least 2×1). Wrapped lines reflow; the scrolling region is reset.
@@ -362,9 +294,6 @@ impl Terminal {
             return;
         }
         self.core.resize(cols, rows);
-        self.scan.cols = cols;
-        self.scan.rows = rows;
-        self.scan.scroll_region = None;
     }
 
     /// `(cols, rows)`.
@@ -375,52 +304,7 @@ impl Terminal {
 
     #[must_use]
     pub fn modes(&self) -> Modes {
-        let CoreModes {
-            bracketed_paste,
-            alt_screen,
-            focus_reporting,
-            cursor_visible,
-            mouse_click,
-            mouse_drag,
-            mouse_motion,
-            mouse_sgr,
-            mouse_utf8,
-            alternate_scroll,
-            application_cursor,
-            application_keypad,
-            kitty_keyboard,
-            origin,
-            insert,
-            autowrap,
-            linefeed_newline,
-        } = self.core.modes();
-        let mouse = if mouse_motion {
-            MouseMode::Motion
-        } else if mouse_drag {
-            MouseMode::Drag
-        } else if mouse_click {
-            MouseMode::Click
-        } else {
-            MouseMode::Off
-        };
-        Modes {
-            bracketed_paste,
-            alt_screen,
-            focus_reporting,
-            cursor_visible,
-            mouse,
-            mouse_sgr,
-            mouse_utf8,
-            alternate_scroll,
-            synchronized_output: self.scan.synchronized_output,
-            application_cursor,
-            application_keypad,
-            kitty_keyboard,
-            origin,
-            insert,
-            autowrap,
-            linefeed_newline,
-        }
+        self.core.modes()
     }
 
     /// The window title the program set, or `""`.
@@ -438,8 +322,7 @@ impl Terminal {
     /// The cursor as `(col, row)`, 0-based.
     #[must_use]
     pub fn cursor(&self) -> (u16, u16) {
-        let cursor = self.core.cursor();
-        (cursor.col, cursor.row)
+        self.core.cursor()
     }
 
     /// Rows of scrollback held for the active screen.
@@ -451,46 +334,48 @@ impl Terminal {
     /// The cells of a visible row, `cols` of them. Empty for a row that does not exist.
     #[must_use]
     pub fn row(&self, row: u16) -> Vec<Cell> {
-        if row >= self.core.size().1 {
-            return Vec::new();
+        match self.core.row_dump(row as isize) {
+            Some(row) => row.cells,
+            None => Vec::new(),
         }
-        self.core.row(i32::from(row)).cells
     }
 
     /// Whether a visible row soft-wraps into the next one.
     #[must_use]
     pub fn row_wrapped(&self, row: u16) -> bool {
-        row < self.core.size().1 && self.core.row(i32::from(row)).wrapped
+        self.core
+            .row(row as isize)
+            .is_some_and(|row| row.is_wrapped())
     }
 
     /// The active screen as plain text: one line per row, trailing blanks trimmed, every line ended by `\n`.
     #[must_use]
     pub fn text(&self, opts: TextOpts) -> String {
-        let history =
-            i32::try_from(self.core.history_len().min(opts.history_lines)).unwrap_or(i32::MAX);
-        let rows = i32::from(self.core.size().1);
+        let history = self.core.history_len().min(opts.history_lines);
+        let rows = self.core.size().1 as isize;
         let mut out = String::new();
-        let mut line = String::new();
-        for index in -history..rows {
-            let row = self.core.row(index);
-            let joins = opts.unwrap && row.wrapped && index + 1 < rows;
-            // The column a wide character left empty when it moved to the next row is not part of the line.
-            let cells = if joins && row.pushed_wide {
-                &row.cells[..row.cells.len() - 1]
-            } else {
-                &row.cells[..]
+        // Where the current line starts in `out`.
+        let mut start = 0;
+        for index in 0isize.saturating_sub_unsigned(history)..rows {
+            let Some(row) = self.core.row(index) else {
+                continue;
             };
-            for cell in cells
-                .iter()
-                .filter(|cell| cell.width != CellWidth::Continuation)
-            {
-                line.push(cell.ch);
-                line.push_str(&cell.combining);
-            }
-            if !joins {
-                out.push_str(line.trim_end());
+            if opts.unwrap && row.is_wrapped() && index + 1 < rows {
+                // The column a wide character left empty when it moved to the next row is not part of the line.
+                let cells = row.cells();
+                let count = cells.len() - usize::from(row.is_wide_pushed());
+                for cell in cells.take(count) {
+                    if cell.width != CellWidth::Continuation {
+                        out.push(cell.ch);
+                        out.extend(cell.marks());
+                    }
+                }
+            } else {
+                row.push_text(&mut out);
+                let end = start + out[start..].trim_end().len();
+                out.truncate(end);
                 out.push('\n');
-                line.clear();
+                start = out.len();
             }
         }
         out
@@ -532,11 +417,10 @@ impl Terminal {
     ///
     /// A snapshot describes the state the complete sequences produced; the open one is in neither the snapshot
     /// nor the bytes that follow its position. So a checkpoint, or the position handed to an attaching client,
-    /// belongs where this is `false`. It errs towards `true`: after a sequence the tokenizer swallows without
-    /// a word (a malformed CSI), it stays `true` until the next text or complete sequence.
+    /// belongs where this is `false`.
     #[must_use]
     pub fn mid_sequence(&self) -> bool {
-        !self.settled || !self.carry.is_empty()
+        self.tokens.is_inside() || incomplete_utf8_tail(&self.tail) > 0
     }
 
     /// Sets the colours answered to OSC 10/11/12 queries.
@@ -548,40 +432,37 @@ impl Terminal {
     ///
     /// Fed to a fresh [`Terminal`] of the same size (`live == false`), or written to a real terminal, they
     /// reproduce: every visible cell with its character, colours (16, 256, truecolor) and rendition (bold, dim,
-    /// italic, the underline styles, inverse, hidden, strikethrough), wide characters and combining marks,
-    /// which rows soft-wrap, which screen is active — and, under an active alternate screen, the main screen
-    /// that returns when the program leaves it — the cursor position, its pending wrap and visibility, the
-    /// pen, the saved cursor, the scrolling region, the modes in [`Modes`], the kitty keyboard stack, the
-    /// line-drawing designations and the title; with `history_lines`, also that much scrollback. Bytes the program writes afterwards
-    /// therefore land as they would have: a snapshot plus the stream from its position is a checkpoint.
+    /// italic, the underline styles, blink, inverse, hidden, strikethrough, overline), wide characters, combining
+    /// marks and grapheme clusters, which rows soft-wrap, which screen is active — and, under an active alternate
+    /// screen, the main screen that returns when the program leaves it — the cursor position, its pending wrap and
+    /// visibility, the pen, the saved cursor, the scrolling region, the modes in [`Modes`], the kitty keyboard
+    /// stack, the line-drawing and British designations and the title; with `history_lines`, also that much
+    /// scrollback. Bytes the program writes afterwards therefore land as they would have: a snapshot plus the
+    /// stream from its position is a checkpoint.
     ///
     /// Not reproduced:
-    /// * tab stops set with `ESC H` (the default every-8 stops are assumed), and which of G0/G1 is shifted in;
-    /// * the title stack (the current title is), and the character `CSI b` would repeat;
-    /// * hyperlinks (OSC 8), underline colour (SGR 58), cursor shape, palette changes (OSC 4/104);
-    /// * the alternate screen's saved cursor while the main screen is active;
+    /// * tab stops set with `ESC H` (the default every-8 stops are assumed), and which of G0–G3 is shifted in;
+    /// * the title stack (the current title is), modes put aside with XTSAVE, and the character `CSI b` would
+    ///   repeat;
+    /// * hyperlinks (OSC 8), underline colour (SGR 58), cursor shape, palette changes (OSC 4/104), protection from
+    ///   selective erase (DECSCA);
+    /// * left and right margins (DECSLRM), which tarae does not say it has;
+    /// * the alternate screen's saved cursor while the main screen is active, and what `CSI ? 47 h` would find on
+    ///   it;
     /// * the soft-wrap mark of the bottom row. A mark matters to a later reflow, to [`TextOpts::unwrap`], and
     ///   to how many rows `CSI 2 J` moves into the scrollback;
-    /// * a cursor outside the scrolling region under origin mode, and half a wide character whose other half
-    ///   was erased, in the few places where printing and erasing cannot put it back;
-    /// * on a terminal other than this crate's: a cursor about to wrap, in the rare case where no cell can be
-    ///   printed again to leave it so. The snapshot then sends a wide character to the last column with
-    ///   autowrap off, which this core drops and another terminal may draw. Round trips are tested against
-    ///   this crate's own terminal only;
+    /// * on a terminal other than this crate's: a cursor about to wrap on a row that already runs on into the
+    ///   next one, which only a restored cursor (DECRC) can be. The snapshot then sends a wide character to the
+    ///   last column with autowrap off, which this core drops and another terminal may draw;
     /// * a sequence the stream stands in the middle of — see [`Terminal::mid_sequence`];
     /// * the program status: it is not screen state, see [`Terminal::restore_status`].
     #[must_use]
     pub fn snapshot(&self, opts: SnapshotOpts) -> Vec<u8> {
-        let (_, rows) = self.core.size();
-        snapshot::build(&snapshot::Parts {
-            dump: &self.core.dump(opts.history_lines),
-            modes: self.modes(),
-            title: &self.scan.title,
-            scroll_region: self.scan.scroll_region,
-            kitty_stack: &self.scan.kitty_stack,
-            kitty_stack_inactive: &self.scan.kitty_stack_inactive,
-            rows,
-        })
+        snapshot::build(
+            &self.core.dump(opts.history_lines),
+            &self.modes(),
+            &self.scan.title,
+        )
     }
 }
 

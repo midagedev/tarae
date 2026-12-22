@@ -10,6 +10,7 @@ pub mod daemon;
 pub mod draft;
 pub mod filter;
 pub mod home;
+pub mod json;
 pub mod keeper;
 pub mod session;
 pub mod sys;

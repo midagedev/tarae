@@ -6,9 +6,9 @@ use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
-
 use crate::home;
+use crate::json::{self, Value, json};
+use crate::sys::c;
 
 pub struct Client {
     stream: BufReader<UnixStream>,
@@ -103,7 +103,7 @@ impl Client {
                 "the daemon closed the connection",
             ));
         }
-        let mut response: Value = serde_json::from_str(&line).map_err(io::Error::other)?;
+        let mut response: Value = json::parse(&line).map_err(io::Error::other)?;
         Ok(match response.get_mut("error") {
             Some(error) => Err(Refused {
                 code: error["code"].as_str().unwrap_or("error").to_owned(),
@@ -126,7 +126,7 @@ fn start_daemon() -> io::Result<()> {
     // SAFETY: setsid is async-signal-safe and touches nothing the parent shares.
     unsafe {
         command.pre_exec(|| {
-            libc::setsid();
+            c::setsid();
             Ok(())
         });
     }
