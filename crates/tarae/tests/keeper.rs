@@ -13,6 +13,12 @@ use tarae_ring::{Backing, ChildState, Modes, Reader, Writer};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
+/// The program under test: cargo's build, or the one that `TARAE_PROGRAM` names, such as Rattle's.
+fn tarae() -> PathBuf {
+    std::env::var_os("TARAE_PROGRAM")
+        .map_or_else(|| env!("CARGO_BIN_EXE_tarae").into(), PathBuf::from)
+}
+
 struct Session {
     backing: Backing,
     socket: PathBuf,
@@ -50,8 +56,13 @@ fn spec(script: &str) -> Spec {
 
 /// Starts a keeper the way the daemon does and returns its one line of verdict.
 fn start_raw(spec: &Spec) -> String {
-    let mut starter = Command::new(env!("CARGO_BIN_EXE_tarae"))
-        .arg("__keeper")
+    let mut command = Command::new(tarae());
+    command.arg("__keeper");
+    verdict_of(command, spec)
+}
+
+fn verdict_of(mut command: Command, spec: &Spec) -> String {
+    let mut starter = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -80,6 +91,10 @@ fn start_raw(spec: &Spec) -> String {
 fn start(script: &str) -> Session {
     let spec = spec(script);
     let verdict = start_raw(&spec);
+    session(spec, &verdict)
+}
+
+fn session(spec: Spec, verdict: &str) -> Session {
     let program = verdict
         .strip_prefix("ok ")
         .unwrap_or_else(|| panic!("{verdict}"))
@@ -318,4 +333,31 @@ fn asked_to_stop_the_keeper_hangs_up_on_the_program_and_records_it() {
                 signal: libc::SIGHUP,
             }
     });
+}
+
+/// A starter that ignores SIGCHLD passes that on, and the kernel then reaps children by itself. The keeper has to
+/// undo it, or the exit code is gone.
+#[test]
+fn an_exit_code_is_seen_even_if_the_starter_ignored_the_deaths_of_children() {
+    use std::os::unix::process::CommandExt;
+    let spec = spec("exit 7");
+    let mut command = Command::new(tarae());
+    command.arg("__keeper");
+    // SAFETY: signal is async-signal-safe.
+    unsafe {
+        command.pre_exec(|| {
+            libc::signal(libc::SIGCHLD, libc::SIG_IGN);
+            Ok(())
+        });
+    }
+    let verdict = verdict_of(command, &spec);
+    let session = session(spec, &verdict);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match session.reader.child() {
+            ChildState::Exited { code, .. } => return assert_eq!(code, 7),
+            other => assert!(Instant::now() < deadline, "still {other:?}"),
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }

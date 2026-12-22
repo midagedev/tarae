@@ -90,12 +90,12 @@ impl RawTerminal {
         unsafe {
             let mut saved: c::termios = std::mem::zeroed();
             if c::tcgetattr(0, &mut saved) != 0 {
-                return Err(io::Error::last_os_error());
+                return Err(c::last_error());
             }
             let mut raw = saved;
             c::cfmakeraw(&mut raw);
             if c::tcsetattr(0, c::TCSADRAIN, &raw) != 0 {
-                return Err(io::Error::last_os_error());
+                return Err(c::last_error());
             }
             Ok(RawTerminal(saved))
         }
@@ -115,7 +115,7 @@ fn window_size() -> Option<(u16, u16)> {
     // SAFETY: TIOCGWINSZ writes a winsize through a valid pointer.
     let size = unsafe {
         let mut size: c::winsize = std::mem::zeroed();
-        (c::ioctl(1, c::TIOCGWINSZ, &mut size) == 0).then_some(size)
+        (c::ioctl_winsize(1, c::TIOCGWINSZ, &mut size) == 0).then_some(size)
     }?;
     (size.ws_col > 0 && size.ws_row > 0).then_some((size.ws_col, size.ws_row))
 }

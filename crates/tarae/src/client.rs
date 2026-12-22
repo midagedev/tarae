@@ -2,13 +2,11 @@
 
 use std::io::{self, BufRead, BufReader};
 use std::os::unix::net::UnixStream;
-use std::os::unix::process::CommandExt;
-use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::home;
 use crate::json::{self, Value, json};
-use crate::sys::c;
+use crate::sys::start;
 
 pub struct Client {
     stream: BufReader<UnixStream>,
@@ -117,19 +115,6 @@ impl Client {
 /// Starts the daemon as a process of its own: no terminal, no parent to hang up on it, nothing inherited that
 /// would keep a caller's pipe open.
 fn start_daemon() -> io::Result<()> {
-    let mut command = Command::new(std::env::current_exe()?);
-    command
-        .arg("daemon")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    // SAFETY: setsid is async-signal-safe and touches nothing the parent shares.
-    unsafe {
-        command.pre_exec(|| {
-            c::setsid();
-            Ok(())
-        });
-    }
     // Not waited for on purpose: a second starter loses the lock and exits; the winner runs on.
-    command.spawn().map(drop)
+    start::detached(&std::env::current_exe()?, "daemon")
 }

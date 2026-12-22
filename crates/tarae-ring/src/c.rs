@@ -42,8 +42,21 @@ unsafe extern "C" {
     /// The mode is an argument of its own on Linux and a variadic one here, which arm64 passes differently.
     #[cfg(target_os = "macos")]
     pub(crate) fn shm_open(name: *const c_char, flags: c_int, ...) -> c_int;
+    #[link_name = "__errno_location"]
+    #[cfg(target_os = "linux")]
+    fn errno() -> *mut c_int;
+    #[link_name = "__error"]
+    #[cfg(target_os = "macos")]
+    fn errno() -> *mut c_int;
     #[cfg(target_os = "linux")]
     pub(crate) fn posix_fallocate(fd: c_int, offset: i64, len: i64) -> c_int;
+}
+
+/// What the last failed call of these functions left in `errno`. `std::io::Error::last_os_error` isn't in Rattle's
+/// library. Ask at once: the next call may change it.
+pub(crate) fn last_error() -> std::io::Error {
+    // SAFETY: the C library's pointer to this thread's `errno`.
+    std::io::Error::from_raw_os_error(unsafe { *errno() })
 }
 
 #[cfg(test)]

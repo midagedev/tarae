@@ -1,0 +1,55 @@
+# The same source with rustc and with Rattle (docs/rattle.md).
+name: rattle
+on:
+  push:
+    branches: [rattle-build]
+permissions:
+  contents: read
+concurrency:
+  group: rattle-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  rustc:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: rattle-${{ matrix.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - run: cargo test --locked --workspace --no-fail-fast
+      - if: ${{ !cancelled() }}
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+  rattle:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: dev, options: ""}
+          - {name: O3, options: "-O3"}
+    name: rattle ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Rattle at 3237c1496bb7566637d2bacf51c67d8c984d4e56, checked against this hash before it is unpacked.
+      - uses: mikamika06/rattleup@42b966a2ca8f69924090d3b66606c5a963564931
+        with:
+          version: 3237c1496
+          sha256: 71fce15c5c67b74e81a5236d9e5d1a3018adb6ad7244cd82bafa6cd810b3d78f
+          cache: "true"
+      - run: bash tools/rattle-build.sh tarae.rattle ${{ matrix.options }}
+      - run: ./tarae.rattle --help

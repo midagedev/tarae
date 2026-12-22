@@ -7,11 +7,13 @@
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::UnixStream;
+#[cfg(not(target_os = "linux"))]
 use std::sync::atomic::{AtomicI32, Ordering};
 
 use tarae_ring::{Backing, ChildState, Layout, ModeLatch, Writer};
 
+use crate::sys::listener::Listener;
 use crate::sys::{c, pty};
 use crate::wire::{self, Parsed, Spec, to_daemon, to_keeper};
 
@@ -82,8 +84,10 @@ fn detach_stdio() {
 }
 
 /// Write end of the pipe the signal handler pokes.
+#[cfg(not(target_os = "linux"))]
 static SIGNAL_PIPE: AtomicI32 = AtomicI32::new(-1);
 
+#[cfg(not(target_os = "linux"))]
 extern "C" fn on_signal(signal: std::ffi::c_int) {
     let fd = SIGNAL_PIPE.load(Ordering::Relaxed);
     let byte = [if signal == c::SIGCHLD { b'c' } else { b't' }];
@@ -100,7 +104,7 @@ struct Keeper {
     master_open: bool,
     child_pid: c::pid_t,
     child_gone: bool,
-    listener: UnixListener,
+    listener: Listener,
     daemon: Option<Daemon>,
     signals: OwnedFd,
     /// Bytes for the program, oldest first.
@@ -138,10 +142,9 @@ impl Keeper {
         };
 
         let _ = std::fs::remove_file(&spec.socket);
-        let listener =
-            UnixListener::bind(&spec.socket).map_err(|e| fail(format!("socket: {e}")))?;
+        let listener = Listener::bind(&spec.socket).map_err(|e| fail(format!("socket: {e}")))?;
         listener
-            .set_nonblocking(true)
+            .set_nonblocking()
             .map_err(|e| fail(format!("socket: {e}")))?;
 
         let signals = signal_pipe().map_err(|e| fail(format!("signals: {e}")))?;
@@ -262,7 +265,7 @@ impl Keeper {
                 }
                 continue;
             }
-            let err = io::Error::last_os_error();
+            let err = c::last_error();
             if n < 0
                 && matches!(
                     err.kind(),
@@ -292,13 +295,10 @@ impl Keeper {
     }
 
     fn on_signals(&mut self) {
-        let mut buf = [0u8; 64];
-        // SAFETY: the buffer is valid for its length; the pipe is non-blocking.
-        let n = unsafe { c::read(self.signals.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
-        if n <= 0 {
+        let Some(asked_to_stop) = take_signals(&self.signals) else {
             return;
-        }
-        if buf[..n as usize].contains(&b't') {
+        };
+        if asked_to_stop {
             // Asked to stop: the session ends the way a closed terminal window ends it.
             self.signal_program(c::SIGHUP);
         }
@@ -333,7 +333,7 @@ impl Keeper {
 
     fn accept(&mut self) {
         // The newest connection is the daemon: an older one belongs to a daemon that restarted or died.
-        while let Ok((stream, _)) = self.listener.accept() {
+        while let Ok(stream) = self.listener.accept() {
             if stream.set_nonblocking(true).is_ok() {
                 self.daemon = Some(Daemon {
                     stream,
@@ -454,23 +454,85 @@ fn pollfd(fd: RawFd, events: std::ffi::c_short) -> c::pollfd {
 fn set_nonblocking(fd: RawFd) {
     // SAFETY: fcntl on a descriptor this process owns.
     unsafe {
-        let flags = c::fcntl(fd, c::F_GETFL);
-        c::fcntl(fd, c::F_SETFL, flags | c::O_NONBLOCK);
+        let flags = c::fcntl_get(fd, c::F_GETFL);
+        c::fcntl_set(fd, c::F_SETFL, flags | c::O_NONBLOCK);
     }
 }
 
-/// Routes SIGCHLD and SIGTERM into a pipe the poll loop reads, and makes the keeper deaf to the signals that
-/// kill bystanders: a closed terminal, a Ctrl-C in the shell that started the daemon, a vanished daemon socket.
+/// Makes the keeper deaf to the signals that kill bystanders: a closed terminal, a Ctrl-C in the shell that
+/// started the daemon, a vanished daemon socket.
+fn ignore_bystanders() {
+    for ignored in [c::SIGHUP, c::SIGINT, c::SIGPIPE, c::SIGQUIT] {
+        // SAFETY: ignoring a signal has no preconditions.
+        unsafe { c::signal(ignored, c::SIG_IGN) };
+    }
+}
+
+/// A descriptor that the poll loop reads SIGCHLD and SIGTERM from. No handler runs: Rattle's functions can't be
+/// called from one.
+#[cfg(target_os = "linux")]
+fn signal_pipe() -> io::Result<OwnedFd> {
+    ignore_bystanders();
+    // SAFETY: plain calls on a set that this function owns. The program gets an empty mask back in `pty::spawn`.
+    unsafe {
+        let mut set: c::sigset_t = std::mem::zeroed();
+        c::sigemptyset(&mut set);
+        for signal in [c::SIGCHLD, c::SIGTERM] {
+            // A starter that ignores SIGCHLD would have the kernel reap the program, and its status lost.
+            c::signal(signal, c::SIG_DFL);
+            c::sigaddset(&mut set, signal);
+        }
+        if c::sigprocmask(c::SIG_BLOCK, &set, std::ptr::null_mut()) != 0 {
+            return Err(c::last_error());
+        }
+        let fd = c::signalfd(-1, &set, c::SFD_NONBLOCK | c::SFD_CLOEXEC);
+        if fd < 0 {
+            return Err(c::last_error());
+        }
+        Ok(OwnedFd::from_raw_fd(fd))
+    }
+}
+
+/// Takes what has arrived: whether SIGTERM is among it, or `None` for nothing.
+#[cfg(target_os = "linux")]
+fn take_signals(signals: &OwnedFd) -> Option<bool> {
+    let mut asked_to_stop = None;
+    loop {
+        // SAFETY: zeroed is a valid record, and the kernel writes whole ones; the descriptor doesn't block.
+        let (n, info) = unsafe {
+            let mut info: c::signalfd_siginfo = std::mem::zeroed();
+            let size = size_of::<c::signalfd_siginfo>();
+            let n = c::read(signals.as_raw_fd(), (&raw mut info).cast(), size);
+            (n, info)
+        };
+        if n <= 0 {
+            return asked_to_stop;
+        }
+        let stop = info.ssi_signo == c::SIGTERM as u32;
+        asked_to_stop = Some(stop || asked_to_stop == Some(true));
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn take_signals(signals: &OwnedFd) -> Option<bool> {
+    let mut buf = [0u8; 64];
+    // SAFETY: the buffer is valid for its length; the pipe is non-blocking.
+    let n = unsafe { c::read(signals.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
+    (n > 0).then(|| buf[..n as usize].contains(&b't'))
+}
+
+/// Routes SIGCHLD and SIGTERM into a pipe the poll loop reads.
+#[cfg(not(target_os = "linux"))]
 fn signal_pipe() -> io::Result<OwnedFd> {
     let mut fds = [-1 as RawFd; 2];
     // SAFETY: the array has room for both descriptors.
     if unsafe { c::pipe(fds.as_mut_ptr()) } != 0 {
-        return Err(io::Error::last_os_error());
+        return Err(c::last_error());
     }
     for fd in fds {
         set_nonblocking(fd);
         // SAFETY: fcntl on a descriptor this process owns.
-        unsafe { c::fcntl(fd, c::F_SETFD, c::FD_CLOEXEC) };
+        unsafe { c::fcntl_set(fd, c::F_SETFD, c::FD_CLOEXEC) };
     }
     SIGNAL_PIPE.store(fds[1], Ordering::Relaxed);
     // SAFETY: the handler only calls write(2); zeroed sigaction is a valid starting value.
@@ -481,9 +543,7 @@ fn signal_pipe() -> io::Result<OwnedFd> {
         c::sigemptyset(&mut action.sa_mask);
         c::set_sigaction(c::SIGCHLD, &action, std::ptr::null_mut());
         c::set_sigaction(c::SIGTERM, &action, std::ptr::null_mut());
-        for ignored in [c::SIGHUP, c::SIGINT, c::SIGPIPE, c::SIGQUIT] {
-            c::signal(ignored, c::SIG_IGN);
-        }
+        ignore_bystanders();
         Ok(OwnedFd::from_raw_fd(fds[0]))
     }
 }

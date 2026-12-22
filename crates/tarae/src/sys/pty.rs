@@ -43,7 +43,7 @@ impl std::error::Error for SpawnError {}
 fn os_err(step: &'static str) -> SpawnError {
     SpawnError {
         step,
-        source: io::Error::last_os_error(),
+        source: c::last_error(),
     }
 }
 
@@ -163,7 +163,7 @@ pub fn spawn(cmd: &Command<'_>) -> Result<Child, SpawnError> {
         };
         if n > 0 {
             got += n as usize;
-        } else if n == 0 || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+        } else if n == 0 || c::last_error().kind() != io::ErrorKind::Interrupted {
             break;
         }
     }
@@ -195,7 +195,7 @@ unsafe fn child(
 ) -> ! {
     unsafe {
         let fail = |step: u8| -> ! {
-            let errno = *errno_location();
+            let errno = *c::errno();
             let mut msg = [step, 0, 0, 0, 0];
             msg[1..].copy_from_slice(&errno.to_ne_bytes());
             c::write(report, msg.as_ptr().cast(), msg.len());
@@ -204,7 +204,7 @@ unsafe fn child(
         if c::setsid() < 0 {
             fail(0);
         }
-        if c::ioctl(slave, c::TIOCSCTTY as _, 0) < 0 {
+        if c::ioctl_int(slave, c::TIOCSCTTY, 0) < 0 {
             fail(1);
         }
         if c::chdir(cwd.as_ptr()) < 0 {
@@ -237,36 +237,26 @@ unsafe fn child(
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-unsafe fn errno_location() -> *mut std::ffi::c_int {
-    unsafe { c::__error() }
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "ios")))]
-unsafe fn errno_location() -> *mut std::ffi::c_int {
-    unsafe { c::__errno_location() }
-}
-
-fn set_cloexec(fd: RawFd) -> io::Result<()> {
+pub(super) fn set_cloexec(fd: RawFd) -> io::Result<()> {
     // SAFETY: fcntl on a descriptor the caller owns.
-    let flags = unsafe { c::fcntl(fd, c::F_GETFD) };
-    if flags < 0 || unsafe { c::fcntl(fd, c::F_SETFD, flags | c::FD_CLOEXEC) } < 0 {
-        return Err(io::Error::last_os_error());
+    let flags = unsafe { c::fcntl_get(fd, c::F_GETFD) };
+    if flags < 0 || unsafe { c::fcntl_set(fd, c::F_SETFD, flags | c::FD_CLOEXEC) } < 0 {
+        return Err(c::last_error());
     }
     Ok(())
 }
 
 /// Tells the terminal, and through it the program (SIGWINCH), its new size.
 pub fn resize(master: &OwnedFd, cols: u16, rows: u16) -> io::Result<()> {
-    let size = c::winsize {
+    let mut size = c::winsize {
         ws_row: rows,
         ws_col: cols,
         ws_xpixel: 0,
         ws_ypixel: 0,
     };
     // SAFETY: TIOCSWINSZ reads one winsize from a valid pointer.
-    if unsafe { c::ioctl(master.as_raw_fd(), c::TIOCSWINSZ, &size) } < 0 {
-        return Err(io::Error::last_os_error());
+    if unsafe { c::ioctl_winsize(master.as_raw_fd(), c::TIOCSWINSZ, &mut size) } < 0 {
+        return Err(c::last_error());
     }
     Ok(())
 }

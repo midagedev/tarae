@@ -6,9 +6,8 @@
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::fd::AsRawFd;
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -19,7 +18,8 @@ use tarae_vt::TaskStatus;
 use crate::home;
 use crate::json::{self, Value, json};
 use crate::session::{Follow, Session, blocked_kind, task_state};
-use crate::sys::{c, pty};
+use crate::sys::listener::Listener;
+use crate::sys::{c, pty, start};
 use crate::wire::{self, Spec, from_client, to_client};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -82,7 +82,7 @@ pub fn run() -> io::Result<()> {
     }
     let path = home::socket(&home);
     let _ = std::fs::remove_file(&path);
-    let listener = UnixListener::bind(&path)?;
+    let listener = Listener::bind(&path)?;
 
     let daemon = Arc::new(Daemon {
         home,
@@ -92,8 +92,10 @@ pub fn run() -> io::Result<()> {
     });
     daemon.recover();
 
-    for stream in listener.incoming() {
-        let Ok(stream) = stream else { continue };
+    loop {
+        let Ok(stream) = listener.accept() else {
+            continue;
+        };
         if !same_user(&stream) {
             continue;
         }
@@ -102,8 +104,6 @@ pub fn run() -> io::Result<()> {
             .name("client".into())
             .spawn(move || daemon.serve(stream));
     }
-    drop(lock);
-    Ok(())
 }
 
 /// Only the user the daemon runs as may talk to it. The directory's mode says the same; this holds even if
@@ -797,22 +797,18 @@ fn describe(session: &Session) -> Value {
     })
 }
 
+/// The program that keeps sessions: this one. A build can name another, which is how the tests run one compiler's
+/// daemon with the other's keeper.
+fn keeper_program() -> io::Result<PathBuf> {
+    match option_env!("TARAE_KEEPER_PROGRAM") {
+        Some(path) => Ok(PathBuf::from(path)),
+        None => std::env::current_exe(),
+    }
+}
+
 /// Starts a keeper for `spec` and returns the program's pid once the program is running.
 fn start_keeper(spec: &Spec) -> io::Result<u32> {
-    let mut starter = Command::new(std::env::current_exe()?)
-        .arg("__keeper")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
-    if let Some(mut stdin) = starter.stdin.take() {
-        stdin.write_all(&spec.encode())?;
-    }
-    let mut verdict = String::new();
-    if let Some(mut stdout) = starter.stdout.take() {
-        stdout.read_to_string(&mut verdict)?;
-    }
-    let _ = starter.wait();
+    let verdict = start::ask(&keeper_program()?, "__keeper", &spec.encode())?;
     let verdict = verdict.trim();
     match verdict.strip_prefix("ok ").and_then(|pid| pid.parse().ok()) {
         Some(pid) => Ok(pid),

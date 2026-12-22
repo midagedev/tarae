@@ -12,6 +12,12 @@ use serde_json::Value;
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
+/// The program under test: cargo's build, or the one that `TARAE_PROGRAM` names, such as Rattle's.
+fn tarae() -> PathBuf {
+    std::env::var_os("TARAE_PROGRAM")
+        .map_or_else(|| env!("CARGO_BIN_EXE_tarae").into(), PathBuf::from)
+}
+
 struct Home(PathBuf);
 
 impl Home {
@@ -24,7 +30,7 @@ impl Home {
     }
 
     fn cmd(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_tarae"))
+        Command::new(tarae())
             .args(args)
             .env("TARAE_HOME", &self.0)
             .env_remove("TARAE_SESSION")
@@ -110,7 +116,7 @@ const WORKS_ON_ENTER: &str = "stty -echo; printf '\\033[?2004hready\\n'; \
 fn a_program_runs_in_the_callers_directory_and_shows_on_read() {
     let home = Home::new();
     let dir = std::env::temp_dir().canonicalize().unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_tarae"))
+    let out = Command::new(tarae())
         .args([
             "run",
             "--label",
@@ -353,7 +359,8 @@ fn the_session_and_its_screen_outlive_a_daemon_killed_without_warning() {
 #[test]
 fn a_hook_can_state_the_status_from_inside_the_session() {
     let home = Home::new();
-    let tarae = env!("CARGO_BIN_EXE_tarae");
+    let tarae = tarae();
+    let tarae = tarae.display();
     let gate = home.0.join("go");
     let id = home.run(&format!(
         "printf '\\033[?2004h'; {tarae} report working >/dev/null; echo started; \
@@ -447,7 +454,7 @@ impl Person {
             );
             (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave))
         };
-        let child = Command::new(env!("CARGO_BIN_EXE_tarae"))
+        let child = Command::new(tarae())
             .arg("attach")
             .args(args)
             .env("TARAE_HOME", &home.0)
@@ -631,7 +638,7 @@ fn events_tell_a_turn_from_start_to_end_without_being_asked() {
     let home = Home::new();
     let id = home.run(WORKS_ON_ENTER);
     home.until(&id, "ready", |s| s.contains("ready"));
-    let mut events = Command::new(env!("CARGO_BIN_EXE_tarae"))
+    let mut events = Command::new(tarae())
         .args(["events", &id])
         .env("TARAE_HOME", &home.0)
         .stdout(Stdio::piped())
@@ -788,4 +795,47 @@ fn a_paste_drawn_late_is_not_taken_for_the_answer_to_enter() {
     home.until(&id, "start-up", |s| s.contains('>'));
     let sent = home.cmd(&["send", "--watch", "1000", &id, "please fix the build"]);
     assert_eq!(sent.status.code(), Some(3), "{}", text(&sent.stdout));
+}
+
+/// What a caller left open must not be held by a daemon or a keeper that lives on after it: whoever reads the
+/// other end would wait for ever.
+#[test]
+fn nothing_that_the_caller_had_open_is_kept() {
+    use std::io::Read;
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::process::CommandExt;
+
+    let home = Home::new();
+    let mut fds = [-1; 2];
+    // SAFETY: the array has room for both descriptors, which are then owned here.
+    let (mut reading, writing) = unsafe {
+        assert_eq!(libc::pipe(fds.as_mut_ptr()), 0);
+        for fd in fds {
+            libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+        }
+        libc::fcntl(fds[0], libc::F_SETFL, libc::O_NONBLOCK);
+        (
+            std::fs::File::from_raw_fd(fds[0]),
+            OwnedFd::from_raw_fd(fds[1]),
+        )
+    };
+    let theirs = writing.as_raw_fd();
+    let mut command = Command::new(tarae());
+    command
+        .args(["run", "--", "/bin/sh", "-c", "sleep 30"])
+        .env("TARAE_HOME", &home.0)
+        .stdin(Stdio::null());
+    // SAFETY: dup2 is async-signal-safe. The copy at 40 is inherited.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::dup2(theirs, 40) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    assert!(command.output().unwrap().status.success());
+    drop(writing);
+    let got = reading.read(&mut [0u8; 8]);
+    assert_eq!(got.ok(), Some(0), "somebody still has the pipe open");
 }

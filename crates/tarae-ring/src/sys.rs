@@ -91,7 +91,7 @@ pub(crate) fn map(file: &File, len: usize, access: Access) -> io::Result<Mapping
         )
     };
     if ptr == c::MAP_FAILED {
-        return Err(io::Error::last_os_error());
+        return Err(c::last_error());
     }
     match NonNull::new(ptr.cast::<u8>()) {
         Some(ptr) => Ok(Mapping { ptr, len }),
@@ -190,7 +190,7 @@ fn shm_open(name: &str, flags: std::ffi::c_int) -> io::Result<File> {
             // SAFETY: `fd` was just returned by `shm_open` and is owned by nobody else.
             return Ok(unsafe { File::from_raw_fd(fd) });
         }
-        let err = io::Error::last_os_error();
+        let err = c::last_error();
         if err.kind() != io::ErrorKind::Interrupted {
             return Err(err);
         }
@@ -220,6 +220,6 @@ pub(crate) fn unlink_shm(name: &str) -> io::Result<()> {
     if unsafe { c::shm_unlink(name.as_ptr()) } == 0 {
         Ok(())
     } else {
-        Err(io::Error::last_os_error())
+        Err(c::last_error())
     }
 }
