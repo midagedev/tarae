@@ -1,4 +1,4 @@
-From 0072336c3c242e0df43612c07b7ecd02e8a1833a Mon Sep 17 00:00:00 2001
+From 649f8f89eaff2df02efb339427a0b57d646f243e Mon Sep 17 00:00:00 2001
 From: midagedev <midagedev@gmail.com>
 Date: Tue, 22 Dec 2026 17:51:30 +0900
 Subject: [PATCH] rattle-mac: make the library's MIR once for --unproved-o3
@@ -8,34 +8,36 @@ again, which was most of its time. It is now kept in the store.
 
 - An entry's name is a hash of the `rattle mir` command and of all that it
   reads: the compiler, the dependencies' interfaces and every file of the
-  crate. The path of the crate counts too, since a panic in a `.rs` file
-  names it. selfbuild's key leaves the path out, so it isn't enough here.
+  crate. The path of the crate counts too. No library crate's MIR has its
+  path today, but a panic in a `.rs` file would name it, and selfbuild's
+  key leaves the path out.
 - An entry starts with a hash of its name and its MIR, and is renamed into
   place once it is whole. A damaged one is made again, and there is no lock.
 - Nothing is kept if a file changed while the compiler ran, or if the crate
-  has a folder that is a link.
-- The program's own crates are made every time, as before. The baseline,
-  --prove, --o3 and --quick don't use it.
+  has a folder that is a link. A store that can't be written doesn't stop
+  the build.
+- Crates with other names than the library's are made every time, as
+  before. The baseline, --prove, --o3 and --quick don't use it.
 
 tests/rattle-mac/library_mir_test.py checks this with a stand-in compiler.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 ---
- rattle/tests/rattle-mac/library_mir_test.py | 256 ++++++++++++++++++++
+ rattle/tests/rattle-mac/library_mir_test.py | 287 ++++++++++++++++++++
  rattle/tests/rattle-mac/unproved-o3.sh      |   7 +
- rattle/tools/rattle-mac/README.md           |   3 +
+ rattle/tools/rattle-mac/README.md           |   4 +
  rattle/tools/rattle-mac/build.sh            |  20 +-
- rattle/tools/rattle-mac/library_mir.py      | 102 ++++++++
- 5 files changed, 382 insertions(+), 6 deletions(-)
+ rattle/tools/rattle-mac/library_mir.py      | 115 ++++++++
+ 5 files changed, 427 insertions(+), 6 deletions(-)
  create mode 100755 rattle/tests/rattle-mac/library_mir_test.py
  create mode 100755 rattle/tools/rattle-mac/library_mir.py
 
 diff --git a/rattle/tests/rattle-mac/library_mir_test.py b/rattle/tests/rattle-mac/library_mir_test.py
 new file mode 100755
-index 000000000..0e38f9c44
+index 000000000..fef873a2d
 --- /dev/null
 +++ b/rattle/tests/rattle-mac/library_mir_test.py
-@@ -0,0 +1,256 @@
+@@ -0,0 +1,287 @@
 +#!/usr/bin/env python3
 +# Copyright 2026 Anthropic PBC
 +# SPDX-License-Identifier: Apache-2.0
@@ -44,6 +46,7 @@ index 000000000..0e38f9c44
 +The stand-in's MIR is a list of all that it was given and has read, the root's path too. So an entry that
 +is used wrongly gives another MIR than the compiler itself, which every step here is compared with.
 +"""
++import hashlib
 +import os
 +import shutil
 +import signal
@@ -76,6 +79,8 @@ index 000000000..0e38f9c44
 +    time.sleep(float(os.environ.get("SLEEP", "0")))
 +    if os.environ.get("FAIL"):
 +        sys.exit("error: no")
++    if os.environ.get("DIE"):
++        os.kill(os.getpid(), 9)
 +    f.write(text[5000:])
 +if os.environ.get("NO_OUTPUT"):
 +    os.remove(out)
@@ -247,10 +252,11 @@ index 000000000..0e38f9c44
 +check("a folder in an entry's place isn't used", build(command()) != "kept")
 +os.rmdir(entry)
 +
-+for what, env in (("a compiler that fails", {"FAIL": "1"}), ("a compiler that writes nothing", {"NO_OUTPUT": "1"})):
++for what, env in (("a compiler that fails", {"FAIL": "1"}), ("a compiler that a signal ends", {"DIE": "1"}),
++                  ("a compiler that writes nothing", {"NO_OUTPUT": "1"})):
 +    count = entries()
 +    status = build(command(), **env)
-+    check(what + " fails the build and leaves nothing", status == 1 and entries() == count and not os.path.exists(here("out.mir")))
++    check(what + " fails the build and leaves nothing", status == 1 and entries() == count)
 +check("and the next build works", build(command()) == "made")
 +
 +os.remove(entry)
@@ -287,8 +293,35 @@ index 000000000..0e38f9c44
 +edited = build(command())
 +write(moved, "darwin")
 +check("two builds of other sources at once", edited == "kept" and build(command()) in ("kept", "made"))
-+left = [e for e in entries() if not e.endswith(".mir")]
-+check("only the killed build left a folder", len(left) == 1)
++check("nothing but entries is left", all(e.endswith(".mir") for e in entries()))
++
++first = os.path.join(src, "!.rt")
++write(first, "text")
++whole = build(command())
++os.remove(first)
++broken = [first, os.path.join(src, hashlib.sha256(b"text").hexdigest())]
++for path in broken:
++    os.symlink("absent.rt", path)
++check("a file and broken links with its hash as a name differ", (whole, build(command())) == ("made", "made"))
++for path in broken:
++    os.remove(path)
++os.chdir(src)
++relative = command("lib.rt")
++first = build(relative)
++write(moved, "edited")
++check("a root without a folder", (first, build(relative)) == ("made", "made"))
++os.chdir("/")
++write(moved, "darwin")
++
++if os.getuid():  # root reads and writes everything
++    os.chmod(here("a", "std", "src", "sys"), 0o311)
++    check("a folder that can't be listed stops the build", build(command()) == 1)
++    os.chmod(here("a", "std", "src", "sys"), 0o755)
++    for entry in entries():
++        os.remove(entry)
++    os.chmod(here("store", "mir", "std"), 0o555)
++    check("a store that can't be written doesn't", build(command()) == "made" and not entries())
++    os.chmod(here("store", "mir", "std"), 0o755)
 +shutil.rmtree(work)
 +print("library_mir_test: %d failed" % failed)
 +sys.exit(1 if failed else 0)
@@ -311,19 +344,20 @@ index 25a4e849f..d70d98a0f 100755
    local message=$1 crates=$2
    shift 2
 diff --git a/rattle/tools/rattle-mac/README.md b/rattle/tools/rattle-mac/README.md
-index 65f299676..1973999e4 100644
+index 65f299676..4f3e6c8ed 100644
 --- a/rattle/tools/rattle-mac/README.md
 +++ b/rattle/tools/rattle-mac/README.md
-@@ -124,6 +124,8 @@ arithmetic wraps and unreachable code traps. Only numbers, `bool`, `char` and po
+@@ -124,6 +124,9 @@ arithmetic wraps and unreachable code traps. Only numbers, `bool`, `char` and po
  fail the build. So does code that needs type tables at run time, and the error names the function: a call of
  a `dyn`'s method does, and in std `thread::spawn`, files and `lock().unwrap()` do. Rust crates,
  `--quick`, `--prove`, `--self-link`, `--axiom` and `--link-option` are refused.
 +The MIR of the library crates is made once and kept in the store, in `mir/` (`library_mir.py`): a change of
-+the compiler, of a library source or of its path makes it again. Your own crates' MIR is made every time.
++the compiler, of a library source or of its path makes it again. The MIR of crates with other names is made
++every time. Old entries are not removed: `mir/` can be deleted at any time.
  [The LLVM backend](../variant-b-llvm/README.md) is a tested prototype: compare the program's results with a
  baseline build. `tests/rattle-mac/unproved-o3.sh` does so for a program that calls C.
  
-@@ -169,6 +171,7 @@ not given to the driver.
+@@ -169,6 +172,7 @@ not given to the driver.
  - `tests/rattle-mac/llvm-c.sh WORK` and `tests/rattle-mac/llvm-constants.sh WORK` compare the LLVM lowering of
    `extern "C"` and of constants with the baseline.
  - `tests/rattle-mac/unproved-o3.sh WORK` checks the unproved LLVM route with a program that calls C.
@@ -374,10 +408,10 @@ index 8ab79ec6a..654b58761 100755
      "$tree/tools/variant-b-llvm/build.sh" "$optimized" macos-arm64 O3 "${mirs[@]}" > "$work/llvm.log" 2>&1 ||
 diff --git a/rattle/tools/rattle-mac/library_mir.py b/rattle/tools/rattle-mac/library_mir.py
 new file mode 100755
-index 000000000..21d91c358
+index 000000000..ebfe55966
 --- /dev/null
 +++ b/rattle/tools/rattle-mac/library_mir.py
-@@ -0,0 +1,102 @@
+@@ -0,0 +1,115 @@
 +#!/usr/bin/env python3
 +# Copyright 2026 Anthropic PBC
 +# SPDX-License-Identifier: Apache-2.0
@@ -388,13 +422,13 @@ index 000000000..21d91c358
 +An entry's name is a hash of the command and of all that it reads: the compiler, the two interfaces of
 +each dependency and every file below ROOT's folder. ROOT's path counts too, since the MIR of a `.rs` file
 +gives its path in panic messages. An entry starts with a hash of its name and its MIR, and gets its name
-+only once it is whole. So a damaged one is made again, and builds need no lock.
++only once it is whole. So a damaged one is made again, and builds need no lock. If the store can't be
++written, the build goes on without it.
 +"""
 +import hashlib
 +import os
 +import subprocess
 +import sys
-+import tempfile
 +
 +FORMAT = "rattle-mac library MIR 1"
 +
@@ -416,6 +450,9 @@ index 000000000..21d91c358
 +        with open(path, "rb") as f:
 +            text(hashlib.sha256(f.read()).hexdigest())
 +
++    def fail(error):
++        raise error
++
 +    text(FORMAT)
 +    file(command[0])
 +    for option, word in zip(command, command[1:]):
@@ -423,8 +460,8 @@ index 000000000..21d91c358
 +            file(word)
 +        else:
 +            text(word)
-+    top = os.path.dirname(command[-1])
-+    for folder, folders, names in os.walk(top):
++    top = os.path.dirname(command[-1]) or "."
++    for folder, folders, names in os.walk(top, onerror=fail):
 +        folders.sort()
 +        if any(os.path.islink(os.path.join(folder, name)) for name in folders):
 +            return None, None
@@ -434,6 +471,8 @@ index 000000000..21d91c358
 +            text(os.path.relpath(path, top))
 +            if os.path.isfile(path):
 +                file(path)
++            else:
++                text(None)
 +    return h.hexdigest(), state
 +
 +
@@ -451,30 +490,38 @@ index 000000000..21d91c358
 +    return data[64:] if data[:64] == seal(key, data[64:]) else None
 +
 +
++def keep(entry, key, mir):
++    made = "%s.%d.tmp" % (entry, os.getpid())
++    try:
++        os.makedirs(os.path.dirname(entry), exist_ok=True)
++        with open(made, "wb") as f:
++            f.write(seal(key, mir) + mir)
++        os.replace(made, entry)
++    except OSError as e:
++        print("library MIR: not kept: %s" % e)
++        if os.path.exists(made):
++            os.remove(made)
++
++
 +def main():
 +    store, name, out, command = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
-+    folder = os.path.join(store, "mir", name)
-+    os.makedirs(folder, exist_ok=True)
 +    key, state = inputs(command)
-+    entry = os.path.join(folder, "%s.mir" % key)
++    entry = os.path.join(store, "mir", name, "%s.mir" % key)
 +    mir = kept(entry, key) if key else None
 +    how = "kept"
 +    if mir is None:
 +        how = "made"
-+        with tempfile.TemporaryDirectory(prefix="tmp.", dir=folder) as tmp:
-+            made = os.path.join(tmp, name + ".mir")
-+            code = subprocess.call(command[:-1] + ["--output", made, command[-1]])
-+            if code:
-+                sys.exit(code if code > 0 else 1)
-+            with open(made, "rb") as f:
-+                mir = f.read()
-+            # Nothing is kept if a file changed meanwhile, as the MIR may not be of what was hashed.
-+            if key and (key, state) == inputs(command):
-+                with open(made, "wb") as f:
-+                    f.write(seal(key, mir) + mir)
-+                os.replace(made, entry)
-+    with open(out, "wb") as f:
-+        f.write(mir)
++        code = subprocess.call(command[:-1] + ["--output", out, command[-1]])
++        if code:
++            sys.exit(code if code > 0 else 1)
++        with open(out, "rb") as f:
++            mir = f.read()
++        # Nothing is kept if a file changed meanwhile, as the MIR may not be of what was hashed.
++        if key and (key, state) == inputs(command):
++            keep(entry, key, mir)
++    else:
++        with open(out, "wb") as f:
++            f.write(mir)
 +    print("library MIR: %s %s" % (name, how))
 +
 +

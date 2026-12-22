@@ -100,7 +100,7 @@ same-time)
   ! grep -q 'rc=[^0]' par?.txt; ok $? "three builds at once"
   for i in 1 2 3; do same first par$i; done
   build after --store "$S" --unproved-o3; kept after "$ALL"; same first after
-  [ -z "$(find "$S/mir" -name 'tmp.*')" ]; ok $? "no leftovers" ;;
+  [ -z "$(find "$S/mir" -name '*.tmp')" ]; ok $? "no leftovers" ;;
 killed)
   build first --store "$S" --unproved-o3   # so selfbuild has nothing to do later, and the kill is in the MIR phase
   # With KILL-shell the compiler lives on, and may finish its entry before the next build looks.
@@ -108,13 +108,13 @@ killed)
     rm -rf "$S/mir" killed
     perl -e '$SIG{INT} = "DEFAULT"; setpgrp; exec @ARGV' /bin/bash "$B" "$T/app.crates" -o "$T/killed/app" --store "$S" --unproved-o3 > killed.log 2>&1 &
     pid=$!; n=0
-    until ls "$S"/mir/std/tmp.* > /dev/null 2>&1 || [ $n = 1200 ]; do sleep 0.5; n=$((n + 1)); done
+    until [ -e "$T/killed/app.build/llvm/std.mir.log" ] || [ $n = 1200 ]; do sleep 0.5; n=$((n + 1)); done
     sleep 2; if [ "${how#*-}" = all ]; then kill -"${how%-*}" -- -$pid; else kill -"${how%-*}" $pid; fi
     wait $pid; echo "RESULT $how: exit $?"
     ls "$S"/mir/std/*.mir > /dev/null 2>&1; none=$?; [ $how = KILL-shell ] || { [ $none != 0 ]; ok $? "$how: no entry for std"; }
     build after-$how --store "$S" --unproved-o3; [ $how = KILL-shell ] || kept after-$how "core os access global alloc heap"; same first after-$how
     sleep 5; build later-$how --store "$S" --unproved-o3; kept later-$how "$ALL"; same first later-$how
-    echo "RESULT $how: $(find "$S/mir" -name 'tmp.*' | wc -l | tr -d ' ') temporary folders left"
+    echo "RESULT $how: $(find "$S/mir" -name '*.tmp' | wc -l | tr -d ' ') temporary files left"
   done ;;
 damaged)
   build first --store "$S" --unproved-o3; e=$(ls "$S"/mir/std/*.mir); c=$(ls "$S"/mir/core/*.mir); cp "$e" good
