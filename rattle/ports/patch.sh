@@ -7,7 +7,9 @@ git clone -q --depth 2 -b unproved-o3 --filter=blob:none --sparse https://github
 git -C src sparse-checkout set rattle antt/lib antt/port antt/third_party x86-model; git -C src log -1 --format='branch %H'
 export RATTLE_BIN=$(brew --prefix)/opt/rattle-macos/bin/rattle; V=$T/src/rattle
 case $1 in
-  test) bash $V/tests/rattle-mac/unproved-o3.sh $T/w; echo "RESULT new test rc=$?"; for f in $T/w/*/*.build/llvm.log $T/w/refused.log; do echo "LOG $f"; tail -25 $f | cut -c1-300 | sed 's/^/LOG /'; done
+  test) bash $V/tests/rattle-mac/unproved-o3.sh $T/w; echo "RESULT new test rc=$?"; for m in baseline optimized; do b=$(ls $T/w/*/$m); $b > o.txt 2> e.txt; echo "RESULT $m rc=$?"; sed "s/^/RESULT $m: /" o.txt e.txt; done
+    lldb -b -o run -k "bt 12" -k "disassemble -c 12" -k quit $b 2>&1 | tail -45 | cut -c1-220 | sed 's/^/LOG /'
+    grep -n "low_byte\|call_back\|@mix\|@many\|@getpid" $T/w/*/optimized.build/llvm/optimized.ll | cut -c1-300 | head -20 | sed 's/^/LOG /'; for f in $T/w/*/*.build/llvm.log $T/w/refused.log; do echo "LOG $f"; tail -25 $f | cut -c1-300 | sed 's/^/LOG /'; done
     bash $V/tools/rattle-mac/build.sh $P/../ports/narrow/n.crates -o n --unproved-o3 > n.log 2>&1; echo "RESULT narrow build rc=$?"; ./n | sed 's/^/RESULT narrow new: /' ;;
   old-lowering) git -C src checkout -q HEAD~1 -- rattle/tools/variant-b-llvm/mir2ll.py
     for c in app struct; do bash $V/tools/rattle-mac/build.sh $V/tests/rattle-mac/unproved-o3/$c.crates -o $c --unproved-o3 > $c.log 2>&1; echo "RESULT old lowering $c build rc=$?"; [ -x $c ] && ./$c | sed "s/^/RESULT old lowering $c: /"; tail -25 $c.build/llvm.log | cut -c1-300 | sed 's/^/LOG /'; done
