@@ -8,18 +8,10 @@ concurrency:
 permissions:
   contents: read
 jobs:
-  mircache:
+  tarae-macos:
     runs-on: macos-latest
     timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        arms: ["test redundant-o3"]
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
-      - env: {ARMS: "${{ matrix.arms }}"}
-        run: |
-          bad=0; IFS=:
-          for a in $ARMS; do echo "== $a"; IFS=' '; bash rattle/ports/mircache/run.sh $a || bad=1; IFS=:; done
-          exit $bad
+      - run: bash rattle/ports/tarae/run.sh
