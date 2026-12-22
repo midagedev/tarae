@@ -1,6 +1,6 @@
 //! Terminal bytes cut into the tokens the scanner reads.
 //!
-//! The rules are the emulator core's (`rattle-vt`, `parser.rs`), so that both passes agree on where every sequence
+//! The rules are the emulator core's (`yeoul`, `parser.rs`), so that both passes agree on where every sequence
 //! ends: C1 controls exist only in their 7-bit form, a control inside a sequence runs at once, CAN and SUB drop
 //! whatever is open, and any ESC ends a string.
 

@@ -1,6 +1,6 @@
 //! What one screen cell looks like to a caller.
 
-pub use rattle_vt::{Attrs, CellWidth, Color};
+pub use yeoul::{Attrs, CellWidth, Color};
 
 /// Colours and rendition: what SGR sets, for a cell or for the text a program prints next.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

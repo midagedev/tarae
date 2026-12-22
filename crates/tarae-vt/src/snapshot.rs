@@ -6,7 +6,7 @@
 
 use std::fmt::Write as _;
 
-use rattle_vt::{Charset, char_width};
+use yeoul::{Charset, char_width};
 
 use crate::cell::{Attrs, Cell, CellWidth, Color, Pen};
 use crate::core::{CursorDump, GridDump, RowDump, ScreenDump};

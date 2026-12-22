@@ -8,8 +8,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-# The emulator core: grid, scrollback, reflow, modes. A copy, see its manifest.
-rattle-vt = { path = "../../vendor/rattle-vt" }
+# MIT AND Unicode-3.0. The emulator core: grid, scrollback, reflow, modes. It has no dependencies.
+yeoul = { git = "https://github.com/midagedev/yeoul", rev = "509568a385c62012ad97c3fcfb160c67f7e9dec7" }
 
 [dev-dependencies]
 # proptest: MIT OR Apache-2.0. Random terminal programs with shrinking, for the snapshot round-trip and the

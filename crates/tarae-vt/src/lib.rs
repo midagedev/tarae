@@ -6,7 +6,7 @@
 //!
 //! # Two passes over the same bytes
 //!
-//! * An **emulator core** (`rattle-vt`) keeps the grid, the scrollback and the modes. Only `core.rs` touches it;
+//! * An **emulator core** (`yeoul`) keeps the grid, the scrollback and the modes. Only `core.rs` touches it;
 //!   everything else in the crate sees plain data from it.
 //! * A **narrow scanner** reads what a core ignores or would answer in its own voice: OSC 7501 program status,
 //!   OSC 133 prompt marks, OSC 7, titles, notifications, and every query a terminal owes a reply to. It is the

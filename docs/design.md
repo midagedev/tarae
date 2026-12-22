@@ -101,7 +101,7 @@ unanswered, which a program handles, rather than arriving late in its input box,
 
 The emulator is touched by one file (`core.rs`), so the core can be replaced without touching the rest.
 
-The binary has no dependency from a registry: the C library's functions it calls are declared in `sys/c.rs` and in
+The emulator core, yeoul, is the binary's only dependency from outside this repository: the C library's functions it calls are declared in `sys/c.rs` and in
 tarae-ring's `c.rs`, and `json.rs` is the JSON it speaks. The `libc` and `serde_json` crates are what the tests
 compare these with.
 
@@ -175,7 +175,6 @@ crates/tarae-ring     the shared ring: mapping, positions, wake-ups. The only cr
 crates/tarae-vt       bytes in → screen, modes, status, replies, snapshot. No I/O.
 crates/tarae          the binary: keeper (`tarae __keeper`), daemon, CLI
 crates/tarae-bench    measurement tools (never published)
-vendor/rattle-vt      a copy of the emulator core
 ```
 
 OS specifics (pty, process tree, peer credentials, shared memory) live in one `sys` module per crate that needs

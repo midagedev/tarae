@@ -1,6 +1,6 @@
-//! The emulator core, `rattle-vt`, as the rest of the crate sees it: bytes in, plain data out.
+//! The emulator core, `yeoul`, as the rest of the crate sees it: bytes in, plain data out.
 
-use rattle_vt::{Attrs, Charset, Cursor, Grid, Row, Term};
+use yeoul::{Attrs, Charset, Cursor, Grid, Row, Term};
 
 use crate::cell::{Cell, Pen};
 use crate::{Modes, MouseMode};
@@ -61,7 +61,7 @@ fn clamp(value: usize) -> u16 {
     u16::try_from(value).unwrap_or(u16::MAX)
 }
 
-fn pen(core: rattle_vt::Pen) -> Pen {
+fn pen(core: yeoul::Pen) -> Pen {
     let mut attrs = core.attrs;
     // Protection from selective erase is no rendition, and SGR does not set it.
     attrs.remove(Attrs::PROTECTED);
