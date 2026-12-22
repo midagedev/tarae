@@ -1,37 +1,3 @@
-From 649f8f89eaff2df02efb339427a0b57d646f243e Mon Sep 17 00:00:00 2001
-From: midagedev <midagedev@gmail.com>
-Date: Tue, 22 Dec 2026 17:51:30 +0900
-Subject: [PATCH] rattle-mac: make the library's MIR once for --unproved-o3
-
-Every build with --unproved-o3 made the MIR of the whole standard library
-again, which was most of its time. It is now kept in the store.
-
-- An entry's name is a hash of the `rattle mir` command and of all that it
-  reads: the compiler, the dependencies' interfaces and every file of the
-  crate. The path of the crate counts too. No library crate's MIR has its
-  path today, but a panic in a `.rs` file would name it, and selfbuild's
-  key leaves the path out.
-- An entry starts with a hash of its name and its MIR, and is renamed into
-  place once it is whole. A damaged one is made again, and there is no lock.
-- Nothing is kept if a file changed while the compiler ran, or if the crate
-  has a folder that is a link. A store that can't be written doesn't stop
-  the build.
-- Crates with other names than the library's are made every time, as
-  before. The baseline, --prove, --o3 and --quick don't use it.
-
-tests/rattle-mac/library_mir_test.py checks this with a stand-in compiler.
-
-Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
----
- rattle/tests/rattle-mac/library_mir_test.py | 287 ++++++++++++++++++++
- rattle/tests/rattle-mac/unproved-o3.sh      |   7 +
- rattle/tools/rattle-mac/README.md           |   4 +
- rattle/tools/rattle-mac/build.sh            |  20 +-
- rattle/tools/rattle-mac/library_mir.py      | 115 ++++++++
- 5 files changed, 427 insertions(+), 6 deletions(-)
- create mode 100755 rattle/tests/rattle-mac/library_mir_test.py
- create mode 100755 rattle/tools/rattle-mac/library_mir.py
-
 diff --git a/rattle/tests/rattle-mac/library_mir_test.py b/rattle/tests/rattle-mac/library_mir_test.py
 new file mode 100755
 index 000000000..fef873a2d
@@ -344,7 +310,7 @@ index 25a4e849f..d70d98a0f 100755
    local message=$1 crates=$2
    shift 2
 diff --git a/rattle/tools/rattle-mac/README.md b/rattle/tools/rattle-mac/README.md
-index 65f299676..4f3e6c8ed 100644
+index 8db667c20..ebbda8c54 100644
 --- a/rattle/tools/rattle-mac/README.md
 +++ b/rattle/tools/rattle-mac/README.md
 @@ -124,6 +124,9 @@ arithmetic wraps and unreachable code traps. Only numbers, `bool`, `char` and po
@@ -362,9 +328,9 @@ index 65f299676..4f3e6c8ed 100644
    `extern "C"` and of constants with the baseline.
  - `tests/rattle-mac/unproved-o3.sh WORK` checks the unproved LLVM route with a program that calls C.
 +- `tests/rattle-mac/library_mir_test.py` checks the store of the library's MIR with a stand-in compiler.
+ - `tests/rattle-mac/redundant.sh WORK` tests [`library/redundant`](../../library/redundant/README.md), and that quick
+   and LLVM `-O3` don't merge its runs.
  - `tests/rattle-mac/prove-llvm.sh WORK` checks the proved LLVM route with a two-crate program and a large
-   array constant, rejects a corrupted verdict MIR, and verifies that an invalid contract fails before a
-   reused output is optimized.
 diff --git a/rattle/tools/rattle-mac/build.sh b/rattle/tools/rattle-mac/build.sh
 index 8ab79ec6a..654b58761 100755
 --- a/rattle/tools/rattle-mac/build.sh
@@ -527,6 +493,3 @@ index 000000000..ebfe55966
 +
 +if __name__ == "__main__":
 +    main()
--- 
-2.54.0 (Apple Git-157)
-

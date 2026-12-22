@@ -3,7 +3,7 @@
 #   run.sh time | std | links | global | compiler | same-time | killed | damaged | baseline | test NAME
 # Lines that start with RESULT are the evidence; the exit status is 1 if a check fails.
 set -u
-ARM=$1 HERE=$(cd "$(dirname "$0")" && pwd) P=$PWD/rattle/probe BASE=4472abb01
+ARM=$1 HERE=$(cd "$(dirname "$0")" && pwd) P=$PWD/rattle/probe BASE=2d82fa480
 ALL="core os access global alloc heap std"
 T=$(cd "$(mktemp -d)" && pwd -P); cd "$T" || exit 1
 brew install punnerud/rattle/rattle-macos > brew.log 2>&1 || tail -5 brew.log

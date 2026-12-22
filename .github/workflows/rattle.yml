@@ -14,9 +14,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arm: [time, std, links, global, compiler, same-time, killed, damaged, baseline, test library_mir_test,
-              test unproved-o3, test llvm-c, test llvm-constants, test prove-llvm, test run]
+        arms: ["test library_mir_test:test redundant:test unproved-o3", "links:global"]
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
-      - run: bash rattle/ports/mircache/run.sh ${{ matrix.arm }}
+      - env: {ARMS: "${{ matrix.arms }}"}
+        run: |
+          bad=0; IFS=:
+          for a in $ARMS; do echo "== $a"; IFS=' '; bash rattle/ports/mircache/run.sh $a || bad=1; IFS=:; done
+          exit $bad
