@@ -10,10 +10,12 @@ case $1 in
   test) bash $V/tests/rattle-mac/unproved-o3.sh $T/w; echo "RESULT new test rc=$?"; mkdir -p /tmp/mir; cp $T/w/*/optimized.build/llvm/*.mir $T/w/*/optimized.build/llvm/optimized.ll /tmp/mir/; for m in baseline optimized; do b=$(ls $T/w/*/$m); $b > o.txt 2> e.txt; echo "RESULT $m rc=$?"; sed "s/^/RESULT $m: /" o.txt e.txt; done
     lldb -b -o run -k "bt 12" -k "disassemble -c 12" -k quit $b 2>&1 | tail -45 | cut -c1-220 | sed 's/^/LOG /'
     grep -n "low_byte\|call_back\|@mix\|@many\|@getpid" $T/w/*/optimized.build/llvm/optimized.ll | cut -c1-300 | head -20 | sed 's/^/LOG /'; for f in $T/w/*/*.build/llvm.log $T/w/refused.log; do echo "LOG $f"; tail -25 $f | cut -c1-300 | sed 's/^/LOG /'; done
-    bash $V/tools/rattle-mac/build.sh $P/../ports/narrow/n.crates -o n --unproved-o3 > n.log 2>&1; echo "RESULT narrow build rc=$?"; ./n | sed 's/^/RESULT narrow new: /' ;;
+    bash $V/tools/rattle-mac/build.sh $P/../ports/narrow/n.crates -o n --unproved-o3 > n.log 2>&1; echo "RESULT narrow build rc=$?"; ./n | sed 's/^/RESULT narrow new: /'
+    bash $V/tools/rattle-mac/build.sh $P/../ports/callback/c.crates -o c --unproved-o3 > c.log 2>&1; echo "RESULT callback build rc=$?"; ./c > c.txt 2>&1; echo "RESULT callback new rc=$? (want 42): $(cat c.txt)" ;;
   old-lowering) git -C src checkout -q HEAD~1 -- rattle/tools/variant-b-llvm/mir2ll.py
     for c in app struct; do bash $V/tools/rattle-mac/build.sh $V/tests/rattle-mac/unproved-o3/$c.crates -o $c --unproved-o3 > $c.log 2>&1; echo "RESULT old lowering $c build rc=$?"; [ -x $c ] && ./$c | sed "s/^/RESULT old lowering $c: /"; tail -25 $c.build/llvm.log | cut -c1-300 | sed 's/^/LOG /'; done
-    bash $V/tools/rattle-mac/build.sh $P/../ports/narrow/n.crates -o n --unproved-o3 > n.log 2>&1; echo "RESULT narrow build rc=$?"; ./n | sed 's/^/RESULT narrow old: /' ;;
+    bash $V/tools/rattle-mac/build.sh $P/../ports/narrow/n.crates -o n --unproved-o3 > n.log 2>&1; echo "RESULT narrow build rc=$?"; ./n | sed 's/^/RESULT narrow old: /'
+    bash $V/tools/rattle-mac/build.sh $P/../ports/callback/c.crates -o c --unproved-o3 > c.log 2>&1; echo "RESULT callback build rc=$?"; ./c > c.txt 2>&1; echo "RESULT callback old rc=$? (want 42): $(cat c.txt)" ;;
   bench) for n in bench pty; do printf '%s %s std\n' $n $P/$n.rs > $n.crates
       for m in baseline unproved-o3; do f=(); [ $m = baseline ] || f=(--unproved-o3); s=$SECONDS
         bash $V/tools/rattle-mac/build.sh $n.crates -o $n-$m ${f[@]+"${f[@]}"} > $n-$m.log 2>&1; echo "RESULT $n $m build rc=$? $((SECONDS-s))s"; tail -3 $n-$m.log | cut -c1-250
