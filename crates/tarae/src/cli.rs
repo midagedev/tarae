@@ -377,7 +377,10 @@ fn print_answer(answer: Result<Value, crate::client::Refused>) -> ExitCode {
             // A wait that ran out of time is an answer, and also not what was asked for.
             if value.get("reached") == Some(&Value::Bool(false)) {
                 ExitCode::from(124)
-            } else if value.get("submitted").is_some_and(|s| s != "observed") {
+            } else if value
+                .get("submitted")
+                .is_some_and(|s| s.as_str() != Some("observed"))
+            {
                 // The silent failure this tool exists to end: the text is in the box and nobody sent it.
                 ExitCode::from(3)
             } else {

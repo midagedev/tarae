@@ -129,12 +129,6 @@ impl IndexMut<&str> for Value {
     }
 }
 
-impl PartialEq<str> for Value {
-    fn eq(&self, other: &str) -> bool {
-        self.as_str() == Some(other)
-    }
-}
-
 impl From<&Value> for Value {
     fn from(value: &Value) -> Value {
         value.clone()
