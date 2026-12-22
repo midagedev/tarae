@@ -63,6 +63,7 @@ jobs:
           mkdir -p bin
           bash tools/rattle-build.sh tarae bin/tarae-rattle ${{ matrix.options }}
           bash tools/rattle-build.sh peer bin/peer-rattle ${{ matrix.options }}
+          bash tools/rattle-build.sh same bin/same-rattle ${{ matrix.options }}
           TARAE_KEEPER_PROGRAM=$PWD/target/debug/tarae \
             bash tools/rattle-build.sh tarae bin/tarae-rattle-daemon ${{ matrix.options }}
       - name: Compile with rustc
@@ -71,6 +72,28 @@ jobs:
           TARAE_KEEPER_PROGRAM=$PWD/bin/tarae-rattle cargo build --locked -p tarae
           cp target/debug/tarae bin/tarae-rustc-daemon
           cargo test --locked --no-run -p tarae -p tarae-ring
+          cargo build --locked -p tarae --example same
+      - name: The same output for random input
+        if: ${{ !cancelled() }}
+        run: |
+          target/debug/examples/same 20000 > rustc.txt
+          bin/same-rattle 20000 > rattle.txt
+          wc -l rustc.txt rattle.txt
+          cmp rustc.txt rattle.txt
+      - name: Which programs run
+        if: ${{ !cancelled() }}
+        run: |
+          for program in bin/tarae-rattle bin/tarae-rattle-daemon bin/tarae-rustc-daemon; do
+            export TARAE_HOME=$(mktemp -d /tmp/tarae-w.XXXX)
+            $program run -- sleep 60 > /dev/null
+            pid=$($program get 1 | python3 -c 'import json, sys; print(json.load(sys.stdin)["pid"])')
+            daemon=$($program daemon info | python3 -c 'import json, sys; print(json.load(sys.stdin)["pid"])')
+            keeper=$(ps -o ppid= -p $pid | tr -d ' ')
+            echo "$program: daemon $(readlink /proc/$daemon/exe), keeper $(readlink /proc/$keeper/exe)"
+            ls -l /proc/$daemon/fd /proc/$keeper/fd | awk '{print $9, $10, $11}'
+            $program rm 1 --force > /dev/null
+            $program daemon stop
+          done
       - name: Rattle's program
         if: ${{ !cancelled() }}
         run: TARAE_PROGRAM=$PWD/bin/tarae-rattle cargo test --locked -p tarae --tests --no-fail-fast
@@ -86,3 +109,41 @@ jobs:
       - name: One ring between the two
         if: ${{ !cancelled() }}
         run: TARAE_RING_PEER=$PWD/bin/peer-rattle cargo test --locked -p tarae-ring --test process -- --nocapture
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: programs-${{ matrix.name }}
+          path: bin
+          retention-days: 3
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: mikamika06/rattleup@42b966a2ca8f69924090d3b66606c5a963564931
+        with:
+          version: 3237c1496
+          sha256: 71fce15c5c67b74e81a5236d9e5d1a3018adb6ad7244cd82bafa6cd810b3d78f
+          cache: "true"
+      - name: Compile
+        run: |
+          mkdir -p bin/rattle bin/rustc bin/rustc-v3
+          for program in tarae throughput ring-bench; do
+            bash tools/rattle-build.sh $program bin/rattle/$program -O3
+          done
+          rustup show active-toolchain || rustup toolchain install
+          build() { # build FOLDER: Rattle's code is for x86-64-v3, so rustc's is made for that too
+            cargo build --locked --release -p tarae --target-dir target/$1
+            cargo build --locked --release -p tarae-vt --example throughput --target-dir target/$1
+            cargo build --locked --release -p tarae-ring --example bench --target-dir target/$1
+            cp target/$1/release/tarae target/$1/release/examples/throughput bin/$1/
+            cp target/$1/release/examples/bench bin/$1/ring-bench
+          }
+          build rustc
+          RUSTFLAGS="-C target-cpu=x86-64-v3" build rustc-v3
+      - name: Compare
+        run: |
+          grep -m1 "model name" /proc/cpuinfo; nproc
+          python3 tools/rattle-compare.py 7 rustc=bin/rustc rustc-v3=bin/rustc-v3 rattle=bin/rattle | tee -a "$GITHUB_STEP_SUMMARY"

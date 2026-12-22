@@ -4,6 +4,7 @@
 #   tarae                       the keeper, the daemon and the command line
 #   peer, ring-bench            examples of tarae-ring
 #   throughput                  an example of tarae-vt
+#   same                        an example of tarae
 #
 # RATTLE_HOME is a prebuilt Rattle distribution with bin/, lib/ and toolchain/ (default: /opt/rattle). It runs on
 # x86-64 Linux. TARAE_KEEPER_PROGRAM, if set, is the program that the daemon starts as its keeper.
@@ -67,11 +68,11 @@ screen() {
 }
 main() { compile main_program "$here/crates/$1"; }
 case $program in
-  tarae)
+  tarae | same)
     ring
     screen
     compile tarae "$here/crates/tarae/src/lib.rs" "${environment[@]}"
-    main tarae/src/main.rs
+    if [ "$program" = tarae ]; then main tarae/src/main.rs; else main tarae/examples/same.rs; fi
     ;;
   peer) ring; main tarae-ring/examples/peer.rs ;;
   ring-bench) ring; main tarae-ring/examples/bench.rs ;;

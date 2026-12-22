@@ -129,7 +129,9 @@ mod linux {
     #[derive(Clone, Copy)]
     pub struct signalfd_siginfo {
         pub ssi_signo: u32,
-        rest: [u32; 31],
+        pub ssi_errno: i32,
+        /// Fields of other sizes, up to 64-bit ones, that nothing here reads.
+        rest: [u64; 15],
     }
 
     #[repr(C)]
@@ -182,6 +184,10 @@ mod linux {
         pub gid: u32,
     }
 
+    #[allow(
+        clashing_extern_declarations,
+        reason = "one variadic function, once for each list of arguments"
+    )]
     unsafe extern "C" {
         #[link_name = "__errno_location"]
         pub fn errno() -> *mut c_int;
@@ -366,7 +372,7 @@ mod tests {
         #[cfg(target_os = "linux")]
         same_layout! {
             ucred { pid uid gid }
-            signalfd_siginfo { ssi_signo }
+            signalfd_siginfo { ssi_signo ssi_errno }
             socklen_t {}
         }
         #[cfg(target_os = "macos")]
