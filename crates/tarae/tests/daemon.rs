@@ -12,10 +12,15 @@ use serde_json::Value;
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
-/// The program under test: cargo's build, or the one that `TARAE_PROGRAM` names, such as Rattle's.
+/// The program under test: cargo's build, or those that `TARAE_PROGRAM` names, with `:` between them and each in
+/// its turn. So two compilers' builds take turns as the caller, and as the daemon that a caller starts.
 fn tarae() -> PathBuf {
-    std::env::var_os("TARAE_PROGRAM")
-        .map_or_else(|| env!("CARGO_BIN_EXE_tarae").into(), PathBuf::from)
+    static TURN: AtomicU32 = AtomicU32::new(0);
+    let Some(named) = std::env::var_os("TARAE_PROGRAM") else {
+        return env!("CARGO_BIN_EXE_tarae").into();
+    };
+    let programs: Vec<PathBuf> = std::env::split_paths(&named).collect();
+    programs[TURN.fetch_add(1, Ordering::Relaxed) as usize % programs.len()].clone()
 }
 
 struct Home(PathBuf);

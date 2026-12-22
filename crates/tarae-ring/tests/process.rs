@@ -2,54 +2,22 @@
 //!
 //! The child is this test binary re-executed with `TARAE_RING_CHILD` set; `child_entry` is then the only test
 //! that runs and it never returns. The parent owns the backing object's name and removes it — a process killed
-//! with SIGKILL cannot.
+//! with SIGKILL cannot. `TARAE_RING_PEER` names another program to be the child: `examples/peer.rs`, made by
+//! another compiler.
 
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
-use tarae_ring::{Backing, ChildState, Lapped, Layout, ModeLatch, Modes, Reader, Viewer, Writer};
+use tarae_ring::{Backing, ChildState, Lapped, Modes, Reader, Viewer, Writer};
+
+#[path = "../examples/peer.rs"]
+mod peer;
+use peer::{
+    LAYOUT, MAX_CHUNK, backing_from, chunk_at, parking_reader, play, table, verify, waking_writer,
+};
 
 const ROLE: &str = "TARAE_RING_CHILD";
 const KIND: &str = "TARAE_RING_KIND";
 const NAME: &str = "TARAE_RING_NAME";
-
-const LAYOUT: Layout = Layout {
-    ring_bytes: 1 << 20,
-    checkpoint_bytes: 4096,
-};
-
-/// Content repeats with a prime period, so a chunk for any position is a slice of one table and the writing
-/// process spends its time inside `write` (where the kill should land), while a byte moved by any multiple of
-/// the ring size is still wrong.
-const PERIOD: u64 = 65_521;
-
-fn pat(pos: u64) -> u8 {
-    ((pos % PERIOD).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 56) as u8
-}
-
-/// `table(n)[pos % PERIOD..][..len]` is the content for `len <= n` bytes at `pos`.
-fn table(max_len: usize) -> Vec<u8> {
-    (0..PERIOD + max_len as u64).map(pat).collect()
-}
-
-fn chunk_at(table: &[u8], pos: u64, len: usize) -> &[u8] {
-    &table[(pos % PERIOD) as usize..][..len]
-}
-
-#[track_caller]
-fn verify(pos: u64, bytes: &[u8]) {
-    for (i, b) in bytes.iter().enumerate() {
-        let at = pos + i as u64;
-        assert_eq!(*b, pat(at), "wrong byte at position {at}");
-    }
-}
-
-fn backing_from(kind: &str, name: &str) -> Backing {
-    match kind {
-        "shm" => Backing::Shm { name: name.into() },
-        "file" => Backing::File { path: name.into() },
-        other => panic!("unknown backing kind {other}"),
-    }
-}
 
 /// Not a test of its own: the body of the child process.
 #[test]
@@ -58,90 +26,33 @@ fn child_entry() {
         return;
     };
     let backing = backing_from(&std::env::var(KIND).unwrap(), &std::env::var(NAME).unwrap());
-    match role.as_str() {
-        "flooding-writer" => flooding_writer(&backing),
-        "misbehaving-reader" => misbehaving_reader(&backing),
-        other => panic!("unknown role {other}"),
-    }
-}
-
-/// The largest chunk the flooding writer uses: what a keeper reads from a pty at once.
-const MAX_CHUNK: usize = 64 << 10;
-
-/// Creates the ring and writes until killed, in chunks of one byte to `MAX_CHUNK`.
-///
-/// Unthrottled it laps a 1 MiB ring every few tens of microseconds, which starves any reader. So it first
-/// writes at a pace a reader can follow (a pause per quarter ring), and once the reader raises its `waiting`
-/// flag — the parent's signal that it has verified enough — it does nothing but write, so that the kill
-/// almost always lands inside a copy.
-fn flooding_writer(backing: &Backing) -> ! {
-    let mut writer = Writer::create(backing, LAYOUT).unwrap();
-    writer.set_child(ChildState::Running {
-        pid: std::process::id(),
-    });
-    let mut latch = ModeLatch::new();
-    writer.set_modes(latch.feed(b"\x1b[?2004h\x1b[?1049h"));
-    let table = table(MAX_CHUNK);
-    let mut seed = 0x2545_f491_4f6c_dd1du64;
-    let mut paced = 0usize;
-    loop {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        let len = match seed % 16 {
-            0 => MAX_CHUNK,
-            1..=4 => 1 + (seed >> 8) as usize % 64,
-            _ => 1 + (seed >> 8) as usize % MAX_CHUNK,
-        };
-        writer.write(chunk_at(&table, writer.head(), len));
-        paced += len;
-        if paced >= LAYOUT.ring_bytes / 4 {
-            paced = 0;
-            if !writer.reader_waiting() {
-                std::thread::sleep(Duration::from_micros(200));
-            }
-        }
-    }
-}
-
-/// Opens the ring as the daemon would and then does everything a broken or hostile reader can do through the
-/// API, until killed.
-fn misbehaving_reader(backing: &Backing) -> ! {
-    let reader = Reader::open(backing).unwrap();
-    let mut buf = vec![0u8; 64 << 10];
-    let payload = vec![0xabu8; LAYOUT.checkpoint_bytes];
-    let mut pos = reader.oldest();
-    let mut n = 0u64;
-    loop {
-        n += 1;
-        match reader.read_at(pos, &mut buf) {
-            Ok(len) => {
-                verify(pos, &buf[..len]);
-                pos += len as u64;
-            }
-            Err(Lapped { oldest }) => pos = oldest,
-        }
-        reader.set_waiting(n.is_multiple_of(2));
-        reader.advance_answered(if n.is_multiple_of(3) { u64::MAX } else { pos });
-        if n.is_multiple_of(64) {
-            reader.write_checkpoint(pos, &payload).unwrap();
-        }
-    }
+    play(&role, &backing);
 }
 
 fn spawn(role: &str, backing: &Backing) -> Child {
+    command(role, backing)
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
+fn command(role: &str, backing: &Backing) -> Command {
     let (kind, name) = match backing {
         Backing::Shm { name } => ("shm", name.clone()),
         Backing::File { path } => ("file", path.to_str().unwrap().to_owned()),
     };
-    Command::new(std::env::current_exe().unwrap())
+    if let Some(program) = std::env::var_os("TARAE_RING_PEER") {
+        let mut command = Command::new(program);
+        command.args([role, kind, &name]);
+        return command;
+    }
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
         .args(["--exact", "child_entry", "--nocapture", "--test-threads=1"])
         .env(ROLE, role)
         .env(KIND, kind)
-        .env(NAME, name)
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap()
+        .env(NAME, name);
+    command
 }
 
 /// Kills the child on every way out of a test, including a failed assertion, and removes the ring.
@@ -394,4 +305,50 @@ fn reader_killed_writer_unaffected() {
             "{backing:?}: wrote {head} bytes, slowest write {slowest:?}, waiting flag left {waiting_left_behind}"
         );
     }
+}
+
+#[test]
+fn no_wakeup_is_lost_between_processes() {
+    if std::env::var(ROLE).is_ok() {
+        return;
+    }
+    // The child writes and this process parks. The test runner's own lines come first on its stdout, and only
+    // cost a look at the ring.
+    let [backing, _] = backings("w");
+    let _ = Writer::unlink(&backing);
+    let mut child = command("waking-writer", &backing)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut wake = child.stdout.take().unwrap();
+    let guard = Guard {
+        child,
+        backing: backing.clone(),
+    };
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let reader = loop {
+        match Reader::open(&backing) {
+            Ok(reader) => break reader,
+            Err(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(1)),
+            Err(err) => panic!("the child never produced a ring: {err}"),
+        }
+    };
+    let parks = parking_reader(&reader, &mut wake);
+    drop(guard);
+
+    // And the other way round.
+    let mut writer = Writer::create(&backing, LAYOUT).unwrap();
+    let child = command("parking-reader", &backing)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut guard = Guard {
+        child,
+        backing: backing.clone(),
+    };
+    let mut wake = guard.child.stdin.take().unwrap();
+    waking_writer(&mut writer, &backing, &mut wake);
+    assert!(guard.child.wait().unwrap().success());
+    eprintln!("parked {parks} times of {}", peer::ROUNDS);
 }

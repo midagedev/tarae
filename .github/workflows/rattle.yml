@@ -51,5 +51,38 @@ jobs:
           version: 3237c1496
           sha256: 71fce15c5c67b74e81a5236d9e5d1a3018adb6ad7244cd82bafa6cd810b3d78f
           cache: "true"
-      - run: bash tools/rattle-build.sh tarae.rattle ${{ matrix.options }}
-      - run: ./tarae.rattle --help
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: mixed-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Compile with Rattle
+        run: |
+          mkdir -p bin
+          bash tools/rattle-build.sh tarae bin/tarae-rattle ${{ matrix.options }}
+          bash tools/rattle-build.sh peer bin/peer-rattle ${{ matrix.options }}
+          TARAE_KEEPER_PROGRAM=$PWD/target/debug/tarae \
+            bash tools/rattle-build.sh tarae bin/tarae-rattle-daemon ${{ matrix.options }}
+      - name: Compile with rustc
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          TARAE_KEEPER_PROGRAM=$PWD/bin/tarae-rattle cargo build --locked -p tarae
+          cp target/debug/tarae bin/tarae-rustc-daemon
+          cargo test --locked --no-run -p tarae -p tarae-ring
+      - name: Rattle's program
+        if: ${{ !cancelled() }}
+        run: TARAE_PROGRAM=$PWD/bin/tarae-rattle cargo test --locked -p tarae --tests --no-fail-fast
+      - name: Rattle's daemon, rustc's keeper
+        if: ${{ !cancelled() }}
+        run: TARAE_PROGRAM=$PWD/bin/tarae-rattle-daemon cargo test --locked -p tarae --test daemon
+      - name: rustc's daemon, Rattle's keeper
+        if: ${{ !cancelled() }}
+        run: TARAE_PROGRAM=$PWD/bin/tarae-rustc-daemon cargo test --locked -p tarae --test daemon
+      - name: Both in turn, also as each other's next daemon
+        if: ${{ !cancelled() }}
+        run: TARAE_PROGRAM=$PWD/bin/tarae-rattle:$PWD/target/debug/tarae cargo test --locked -p tarae --test daemon
+      - name: One ring between the two
+        if: ${{ !cancelled() }}
+        run: TARAE_RING_PEER=$PWD/bin/peer-rattle cargo test --locked -p tarae-ring --test process -- --nocapture

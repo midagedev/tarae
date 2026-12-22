@@ -1,6 +1,9 @@
 #!/bin/bash
-# rattle-build.sh OUT [OPTION]...: compiles tarae with Rattle, crate by crate and without proofs. The options are
-# those of its `object` step, such as -O3.
+# rattle-build.sh PROGRAM OUT [OPTION]...: compiles a program with Rattle, crate by crate and without proofs. The
+# options are those of its `object` step, such as -O3. PROGRAM is one of
+#   tarae                       the keeper, the daemon and the command line
+#   peer, ring-bench            examples of tarae-ring
+#   throughput                  an example of tarae-vt
 #
 # RATTLE_HOME is a prebuilt Rattle distribution with bin/, lib/ and toolchain/ (default: /opt/rattle). It runs on
 # x86-64 Linux. TARAE_KEEPER_PROGRAM, if set, is the program that the daemon starts as its keeper.
@@ -8,8 +11,9 @@
 # tarae calls C, so `rattle build` isn't enough: the system's linker makes an image of what Rattle imports from
 # libc, and Rattle's linker adds the program to it.
 set -euo pipefail
-out=$1
-shift
+program=$1
+out=$2
+shift 2
 here=$(cd "$(dirname "$0")/.." && pwd)
 home=${RATTLE_HOME:-/opt/rattle}
 toolchain=$home/toolchain
@@ -56,15 +60,28 @@ level=("$@")
 version() { sed -n 's/^version = "\(.*\)"/\1/p' "$here/$1"; }
 environment=(--env "tarae/CARGO_PKG_VERSION=$(version crates/tarae/Cargo.toml)")
 [ -z "${TARAE_KEEPER_PROGRAM:-}" ] || environment+=(--env "tarae/TARAE_KEEPER_PROGRAM=$TARAE_KEEPER_PROGRAM")
-compile yeoul "$yeoul/src/lib.rs"
-compile tarae_ring "$here/crates/tarae-ring/src/lib.rs"
-compile tarae_vt "$here/crates/tarae-vt/src/lib.rs" --env "tarae_vt/CARGO_PKG_VERSION=$(version Cargo.toml)"
-compile tarae "$here/crates/tarae/src/lib.rs" "${environment[@]}"
-compile tarae_main "$here/crates/tarae/src/main.rs"
+ring() { compile tarae_ring "$here/crates/tarae-ring/src/lib.rs"; }
+screen() {
+  compile yeoul "$yeoul/src/lib.rs"
+  compile tarae_vt "$here/crates/tarae-vt/src/lib.rs" --env "tarae_vt/CARGO_PKG_VERSION=$(version Cargo.toml)"
+}
+main() { compile main_program "$here/crates/$1"; }
+case $program in
+  tarae)
+    ring
+    screen
+    compile tarae "$here/crates/tarae/src/lib.rs" "${environment[@]}"
+    main tarae/src/main.rs
+    ;;
+  peer) ring; main tarae-ring/examples/peer.rs ;;
+  ring-bench) ring; main tarae-ring/examples/bench.rs ;;
+  throughput) screen; main tarae-vt/examples/throughput.rs ;;
+  *) echo "rattle-build: no program is called $program" >&2 && exit 2 ;;
+esac
 
-rattle imports --crate-name tarae_main --library-crates "$library" --output "$work/imports.o" "${objects[@]}"
+rattle imports --crate-name main_program --library-crates "$library" --output "$work/imports.o" "${objects[@]}"
 cc "$work/imports.o" -o "$work/image" -lutil
-rattle link --unproved --crate-name tarae_main --library-crates "$library" --image "$work/image" \
+rattle link --unproved --crate-name main_program --library-crates "$library" --image "$work/image" \
   --output "$work/program" "${objects[@]}"
 cp "$work/program" "$out"
 chmod +x "$out"

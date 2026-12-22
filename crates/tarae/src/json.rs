@@ -781,7 +781,7 @@ mod tests {
         let mut value = json!({"a": 1, "b": "x", "c": Value::Null, "d": json!({"e": true})});
         assert_eq!(value["a"].as_u64(), Some(1));
         assert_eq!(value["d"]["e"].as_bool(), Some(true));
-        assert!(value["b"] == *"x" && value["c"].is_null());
+        assert!(value["b"].as_str() == Some("x") && value["c"].is_null());
         assert!(value["none"]["deeper"].is_null() && value.get("none").is_none());
         value["f"] = json!(1.5);
         value["d"]["e"] = json!(vec!["y"]);
