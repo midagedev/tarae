@@ -19,8 +19,15 @@ built=$toolchain/root/$(setting BIN)/library
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-yeoul=$(cd "$here" && cargo metadata --locked --format-version 1 |
-  python3 -c 'import json, sys; print(*(p["targets"][0]["src_path"] for p in json.load(sys.stdin)["packages"] if p["name"] == "yeoul"))')
+# The engine, at the commit that Cargo.lock has.
+source=$(sed -n 's/^source = "git+\(.*yeoul\)?rev=[0-9a-f]*#\([0-9a-f]*\)"/\1 \2/p' "$here/Cargo.lock")
+yeoul=$here/target/yeoul-${source#* }
+if [ ! -d "$yeoul" ]; then
+  git clone --quiet "${source% *}" "$work/yeoul"
+  git -C "$work/yeoul" checkout --quiet "${source#* }"
+  mkdir -p "$here/target"
+  mv "$work/yeoul" "$yeoul"
+fi
 
 rattle() { "$home/bin/rattle" "$@"; }
 
@@ -48,7 +55,7 @@ compile() { # compile NAME ROOT [OPTION]...
 level=("$@")
 environment=(--env "tarae/CARGO_PKG_VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' "$here/crates/tarae/Cargo.toml")")
 [ -z "${TARAE_KEEPER_PROGRAM:-}" ] || environment+=(--env "tarae/TARAE_KEEPER_PROGRAM=$TARAE_KEEPER_PROGRAM")
-compile yeoul "$yeoul"
+compile yeoul "$yeoul/src/lib.rs"
 compile tarae_ring "$here/crates/tarae-ring/src/lib.rs"
 compile tarae_vt "$here/crates/tarae-vt/src/lib.rs"
 compile tarae "$here/crates/tarae/src/lib.rs" "${environment[@]}"

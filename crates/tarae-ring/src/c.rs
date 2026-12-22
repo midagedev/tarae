@@ -26,6 +26,11 @@ pub(crate) const O_EXCL: c_int = 0x800;
 #[cfg(target_os = "linux")]
 pub(crate) const EINTR: c_int = 4;
 
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+pub(crate) use macos::shm_open;
+
 unsafe extern "C" {
     pub(crate) fn mmap(
         address: *mut c_void,
@@ -39,9 +44,6 @@ unsafe extern "C" {
     pub(crate) fn shm_unlink(name: *const c_char) -> c_int;
     #[cfg(target_os = "linux")]
     pub(crate) fn shm_open(name: *const c_char, flags: c_int, mode: u32) -> c_int;
-    /// The mode is an argument of its own on Linux and a variadic one here, which arm64 passes differently.
-    #[cfg(target_os = "macos")]
-    pub(crate) fn shm_open(name: *const c_char, flags: c_int, ...) -> c_int;
     #[link_name = "__errno_location"]
     #[cfg(target_os = "linux")]
     fn errno() -> *mut c_int;
