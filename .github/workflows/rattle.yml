@@ -8,13 +8,15 @@ concurrency:
 permissions:
   contents: read
 jobs:
-  ports:
+  mircache:
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     strategy:
       fail-fast: false
-      matrix: {arm: [unproved-o3, llvm-c, llvm-constants, prove-llvm, programs]}
+      matrix:
+        arm: [time, std, links, global, compiler, same-time, killed, damaged, baseline, test library_mir_test,
+              test unproved-o3, test llvm-c, test llvm-constants, test prove-llvm, test run]
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
-      - run: bash rattle/ports/merged.sh ${{ matrix.arm }}
+      - run: bash rattle/ports/mircache/run.sh ${{ matrix.arm }}

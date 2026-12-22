@@ -1,0 +1,485 @@
+From 0072336c3c242e0df43612c07b7ecd02e8a1833a Mon Sep 17 00:00:00 2001
+From: midagedev <midagedev@gmail.com>
+Date: Tue, 22 Dec 2026 17:51:30 +0900
+Subject: [PATCH] rattle-mac: make the library's MIR once for --unproved-o3
+
+Every build with --unproved-o3 made the MIR of the whole standard library
+again, which was most of its time. It is now kept in the store.
+
+- An entry's name is a hash of the `rattle mir` command and of all that it
+  reads: the compiler, the dependencies' interfaces and every file of the
+  crate. The path of the crate counts too, since a panic in a `.rs` file
+  names it. selfbuild's key leaves the path out, so it isn't enough here.
+- An entry starts with a hash of its name and its MIR, and is renamed into
+  place once it is whole. A damaged one is made again, and there is no lock.
+- Nothing is kept if a file changed while the compiler ran, or if the crate
+  has a folder that is a link.
+- The program's own crates are made every time, as before. The baseline,
+  --prove, --o3 and --quick don't use it.
+
+tests/rattle-mac/library_mir_test.py checks this with a stand-in compiler.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ rattle/tests/rattle-mac/library_mir_test.py | 256 ++++++++++++++++++++
+ rattle/tests/rattle-mac/unproved-o3.sh      |   7 +
+ rattle/tools/rattle-mac/README.md           |   3 +
+ rattle/tools/rattle-mac/build.sh            |  20 +-
+ rattle/tools/rattle-mac/library_mir.py      | 102 ++++++++
+ 5 files changed, 382 insertions(+), 6 deletions(-)
+ create mode 100755 rattle/tests/rattle-mac/library_mir_test.py
+ create mode 100755 rattle/tools/rattle-mac/library_mir.py
+
+diff --git a/rattle/tests/rattle-mac/library_mir_test.py b/rattle/tests/rattle-mac/library_mir_test.py
+new file mode 100755
+index 000000000..0e38f9c44
+--- /dev/null
++++ b/rattle/tests/rattle-mac/library_mir_test.py
+@@ -0,0 +1,256 @@
++#!/usr/bin/env python3
++# Copyright 2026 Anthropic PBC
++# SPDX-License-Identifier: Apache-2.0
++"""library_mir_test.py: tools/rattle-mac/library_mir.py with a stand-in compiler, in seconds, on any system.
++
++The stand-in's MIR is a list of all that it was given and has read, the root's path too. So an entry that
++is used wrongly gives another MIR than the compiler itself, which every step here is compared with.
++"""
++import os
++import shutil
++import signal
++import subprocess
++import sys
++import tempfile
++import time
++
++TOOL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../tools/rattle-mac/library_mir.py")
++COMPILER = """#!%s
++import os, sys, time
++words = sys.argv[1:]
++at = words.index("--output")
++out = words[at + 1]
++del words[at:at + 2]
++if os.environ.get("RUNS"):
++    open(os.environ["RUNS"], "a").write("run\\n")
++top, seen = os.path.dirname(words[-1]), []
++for option, word in zip(words, words[1:]):
++    seen.append(open(word).read() if option in ("--interface", "--codegen-interface") else word)
++for folder, folders, names in os.walk(top, followlinks=True):
++    folders.sort()
++    for name in sorted(names):
++        path = os.path.join(folder, name)
++        seen.append(os.path.relpath(path, top) + ": " + (open(path).read() if os.path.isfile(path) else "none"))
++text = "VERSION 1" + repr(seen) + "x" * 100000
++with open(out, "w") as f:
++    f.write(text[:5000])
++    f.flush()
++    time.sleep(float(os.environ.get("SLEEP", "0")))
++    if os.environ.get("FAIL"):
++        sys.exit("error: no")
++    f.write(text[5000:])
++if os.environ.get("NO_OUTPUT"):
++    os.remove(out)
++""" % sys.executable
++
++work = tempfile.mkdtemp(prefix="library mir ")  # with spaces, as a store may have
++here = lambda *parts: os.path.join(work, *parts)
++failed = 0
++
++
++def check(what, holds):
++    global failed
++    print("%s %s" % ("PASS" if holds else "FAIL", what))
++    failed += not holds
++
++
++def write(path, text, mode="w"):
++    os.makedirs(os.path.dirname(path), exist_ok=True)
++    with open(path, mode) as f:
++        f.write(text)
++
++
++def read(path):
++    with open(path, "rb") as f:
++        return f.read()
++
++
++def command(root=None, name="std", target="aarch64-macos", deps=("core", "os"), more=()):
++    words = [here("rattle"), "mir", "--library-crates", "core,std", "--crate-name", name, "--target", target] + list(more)
++    for d in deps:
++        words += ["--interface", here("deps", d + ".interface"), "--codegen-interface", here("deps", d + ".rtc")]
++    return words + [root or here("a", "std", "src", "lib.rt")]
++
++
++def start(words, name="std", out="out.mir", **env):
++    return subprocess.Popen([sys.executable, TOOL, here("store"), name, here(out)] + words, stdout=subprocess.PIPE,
++                            stderr=subprocess.PIPE, env=dict(os.environ, RUNS=here("runs"), **env))
++
++
++def build(words, name="std", **env):
++    """made or kept, or its exit status if it failed, and None if the MIR isn't the compiler's own."""
++    if os.path.exists(here("out.mir")):
++        os.remove(here("out.mir"))
++    before = os.path.getsize(here("runs")) if os.path.exists(here("runs")) else 0
++    p = start(words, name, **env)
++    said = p.communicate()[0].decode()
++    if p.returncode:
++        return p.returncode
++    subprocess.check_call(words[:-1] + ["--output", here("fresh.mir"), words[-1]])
++    how = said.split()[-1]
++    ran = os.path.getsize(here("runs")) != before
++    return how if read(here("out.mir")) == read(here("fresh.mir")) and ran == (how == "made") else None
++
++
++def entries(name="std"):
++    folder = here("store", "mir", name)
++    return sorted(os.path.join(folder, e) for e in os.listdir(folder)) if os.path.isdir(folder) else []
++
++
++def wait_for_run():
++    size = os.path.getsize(here("runs"))
++    p = yield
++    while os.path.getsize(here("runs")) == size and p.poll() is None:
++        time.sleep(0.01)
++    time.sleep(0.2)
++    yield
++
++
++def during(change, words):
++    """Runs change while the compiler is at work."""
++    wait = wait_for_run()
++    next(wait)
++    p = start(words, SLEEP="1")
++    wait.send(p)
++    change(p)
++    p.communicate()
++    return p.returncode
++
++
++src = here("a", "std", "src")
++write(here("rattle"), COMPILER)
++os.chmod(here("rattle"), 0o755)
++for d in ("core", "os"):
++    write(here("deps", d + ".interface"), d)
++    write(here("deps", d + ".rtc"), d + " code")
++write(here("third_party", "vec.rt"), "vec")
++write(os.path.join(src, "lib.rt"), "mod vec; mod sys;")
++write(os.path.join(src, "sys", "darwin.rt"), "darwin")
++write(os.path.join(src, "sys", "note.txt"), "for include_str!")
++os.symlink("../../../third_party/vec.rt", os.path.join(src, "vec.rt"))
++
++check("the first build makes it", build(command()) == "made")
++check("the second takes it from the store", build(command()) == "kept")
++
++
++def misses(what, change, undo, words=command):
++    change()
++    changed = build(words()), build(words())
++    undo()
++    check(what, changed == ("made", "kept") and build(command()) == "kept")
++
++
++def edit(path, text="edited"):
++    old = read(path)
++    return lambda: write(path, text), lambda: write(path, old, "wb")
++
++
++def nothing():
++    pass
++
++
++for what, path in (("the compiler", here("rattle")), ("the root", os.path.join(src, "lib.rt")),
++                   ("a module", os.path.join(src, "sys", "darwin.rt")),
++                   ("an included text", os.path.join(src, "sys", "note.txt")),
++                   ("a file that a link leads to", here("third_party", "vec.rt")),
++                   ("a dependency's interface", here("deps", "os.interface")),
++                   ("a dependency's codegen interface", here("deps", "os.rtc"))):
++    text = COMPILER.replace("VERSION 1", "VERSION 2") if what == "the compiler" else "edited"
++    misses("another MIR for a change of " + what, *edit(path, text))
++extra = os.path.join(src, "sys", "linux.rt")
++misses("a new file", lambda: write(extra, ""), lambda: os.remove(extra))
++moved = os.path.join(src, "sys", "darwin.rt")
++misses("a renamed file", lambda: os.rename(moved, extra), lambda: os.rename(extra, moved))
++misses("a removed file", lambda: os.rename(moved, here("aside")), lambda: os.rename(here("aside"), moved))
++link = os.path.join(src, "vec.rt")
++write(here("third_party", "other.rt"), "other")
++
++
++def retarget(to):
++    os.remove(link)
++    os.symlink("../../../third_party/" + to, link)
++
++
++misses("a link that leads elsewhere", lambda: retarget("other.rt"), lambda: retarget("vec.rt"))
++misses("a broken link", lambda: retarget("absent.rt"), lambda: retarget("vec.rt"))
++misses("another target", nothing, nothing, lambda: command(target="x86_64-linux"))
++misses("another option", nothing, nothing, lambda: command(more=["--feature", "std/linux-calls"]))
++misses("a dependency less", nothing, nothing, lambda: command(deps=["core"]))
++misses("dependencies in another order", nothing, nothing, lambda: command(deps=["os", "core"]))
++misses("another crate name", nothing, nothing, lambda: command(name="alloc"))
++misses("the same sources in another folder", lambda: shutil.copytree(here("a"), here("b"), symlinks=True), nothing,
++       lambda: command(here("b", "std", "src", "lib.rt")))
++write(os.path.join(src, "lib.rs"), "mod vec; mod sys;")
++one, two = build(command()), build(command(os.path.join(src, "lib.rs")))
++os.remove(os.path.join(src, "lib.rs"))
++check("another root in the same folder", (one, two) == ("made", "made") and build(command()) == "kept")
++
++write(here("folder", "deep.rt"), "deep")
++os.symlink(here("folder"), os.path.join(src, "linked"))
++count = len(entries())
++check("nothing is kept if a folder is a link", (build(command()), build(command())) == ("made", "made"))
++write(here("folder", "deep.rt"), "deeper")
++check("so a change behind that link counts", build(command()) == "made" and len(entries()) == count)
++os.remove(os.path.join(src, "linked"))
++
++for entry in entries():
++    os.remove(entry)
++build(command())
++entry = entries()[0]
++good = read(entry)
++build(command(target="x86_64-linux"))
++other = read(next(e for e in entries() if e != entry))
++for what, bytes_ in (("an empty entry", b""), ("half an entry", good[:len(good) // 2]), ("one byte changed", good[:900] + b"?" + good[901:]),
++                     ("bytes added", good + b"x"), ("no hash", good[64:]), ("another entry's bytes", other)):
++    write(entry, bytes_, "wb")
++    check("made again: " + what, build(command()) == "made" and read(entry) == good and build(command()) == "kept")
++os.remove(entry)
++os.mkdir(entry)
++check("a folder in an entry's place isn't used", build(command()) != "kept")
++os.rmdir(entry)
++
++for what, env in (("a compiler that fails", {"FAIL": "1"}), ("a compiler that writes nothing", {"NO_OUTPUT": "1"})):
++    count = entries()
++    status = build(command(), **env)
++    check(what + " fails the build and leaves nothing", status == 1 and entries() == count and not os.path.exists(here("out.mir")))
++check("and the next build works", build(command()) == "made")
++
++os.remove(entry)
++status = during(lambda p: p.kill(), command())
++time.sleep(1.2)  # the compiler outlives it, and writes its file
++check("a killed build leaves no entry", status == -signal.SIGKILL and not os.path.exists(entry))
++check("and the next build makes it", build(command()) == "made" and build(command()) == "kept")
++
++
++def twice(p):
++    write(moved, "edited")
++    write(moved, "darwin")
++
++
++for what, change, undo in (("a source that changes while it is compiled", *edit(moved)),
++                           ("an interface that changes meanwhile", *edit(here("deps", "os.interface"))),
++                           ("a compiler that changes meanwhile", *edit(here("rattle"), COMPILER.replace("VERSION 1", "VERSION 2"))),
++                           ("a source that changes and changes back", lambda: twice(None), nothing),
++                           ("a file that comes and goes", lambda: (write(extra, ""), os.remove(extra)), nothing)):
++    os.remove(entry)
++    status = during(lambda p: change(), command())
++    undo()
++    check("not kept: " + what, status == 0 and not os.path.exists(entry) and build(command()) == "made")
++
++os.remove(entry)
++several = [start(command(), out="out%d.mir" % i, SLEEP="0.3") for i in range(4)]
++statuses = [p.communicate() and p.returncode for p in several]
++check("four builds at once", statuses == [0] * 4 and build(command()) == "kept" and
++      all(read(here("out%d.mir" % i)) == read(here("out.mir")) for i in range(4)))
++one, two = start(command(), out="one.mir", SLEEP="0.3"), None
++write(moved, "edited")
++two = start(command(), out="two.mir", SLEEP="0.3")
++one.communicate(), two.communicate()
++edited = build(command())
++write(moved, "darwin")
++check("two builds of other sources at once", edited == "kept" and build(command()) in ("kept", "made"))
++left = [e for e in entries() if not e.endswith(".mir")]
++check("only the killed build left a folder", len(left) == 1)
++shutil.rmtree(work)
++print("library_mir_test: %d failed" % failed)
++sys.exit(1 if failed else 0)
+diff --git a/rattle/tests/rattle-mac/unproved-o3.sh b/rattle/tests/rattle-mac/unproved-o3.sh
+index 25a4e849f..d70d98a0f 100755
+--- a/rattle/tests/rattle-mac/unproved-o3.sh
++++ b/rattle/tests/rattle-mac/unproved-o3.sh
+@@ -34,6 +34,13 @@ ir=$work/optimized.build/llvm/optimized.ll
+ grep -q '^define ' "$ir"
+ if grep -qE ' (nsw|nuw) ' "$ir"; then echo "FAIL: LLVM was told a proof's facts" >&2; exit 1; fi
+ 
++# Another build takes the library's MIR from the store, and is the same.
++"$build" "$programs/app.crates" -o "$work/again/optimized" --unproved-o3 2>&1 | tee "$work/again.log"
++grep -q 'phase mir .*(from the store: core os access global alloc heap std)' "$work/again.log"
++for file in "$work"/optimized.build/llvm/*.mir "$ir"; do
++  cmp "$file" "$work/again/optimized.build/llvm/$(basename "$file")" || { echo 'FAIL: the store changed the build' >&2; exit 1; }
++done
++
+ refuses() { # MESSAGE CRATES OPTION...
+   local message=$1 crates=$2
+   shift 2
+diff --git a/rattle/tools/rattle-mac/README.md b/rattle/tools/rattle-mac/README.md
+index 65f299676..1973999e4 100644
+--- a/rattle/tools/rattle-mac/README.md
++++ b/rattle/tools/rattle-mac/README.md
+@@ -124,6 +124,8 @@ arithmetic wraps and unreachable code traps. Only numbers, `bool`, `char` and po
+ fail the build. So does code that needs type tables at run time, and the error names the function: a call of
+ a `dyn`'s method does, and in std `thread::spawn`, files and `lock().unwrap()` do. Rust crates,
+ `--quick`, `--prove`, `--self-link`, `--axiom` and `--link-option` are refused.
++The MIR of the library crates is made once and kept in the store, in `mir/` (`library_mir.py`): a change of
++the compiler, of a library source or of its path makes it again. Your own crates' MIR is made every time.
+ [The LLVM backend](../variant-b-llvm/README.md) is a tested prototype: compare the program's results with a
+ baseline build. `tests/rattle-mac/unproved-o3.sh` does so for a program that calls C.
+ 
+@@ -169,6 +171,7 @@ not given to the driver.
+ - `tests/rattle-mac/llvm-c.sh WORK` and `tests/rattle-mac/llvm-constants.sh WORK` compare the LLVM lowering of
+   `extern "C"` and of constants with the baseline.
+ - `tests/rattle-mac/unproved-o3.sh WORK` checks the unproved LLVM route with a program that calls C.
++- `tests/rattle-mac/library_mir_test.py` checks the store of the library's MIR with a stand-in compiler.
+ - `tests/rattle-mac/prove-llvm.sh WORK` checks the proved LLVM route with a two-crate program and a large
+   array constant, rejects a corrupted verdict MIR, and verifies that an invalid contract fails before a
+   reused output is optimized.
+diff --git a/rattle/tools/rattle-mac/build.sh b/rattle/tools/rattle-mac/build.sh
+index 8ab79ec6a..654b58761 100755
+--- a/rattle/tools/rattle-mac/build.sh
++++ b/rattle/tools/rattle-mac/build.sh
+@@ -55,6 +55,7 @@
+ #                          crates with it. No verdict covers the program, and LLVM isn't told of any proof's facts.
+ #                          Only numbers and pointers, and structs around one, may cross extern "C"; Rust crates
+ #                          are refused
++#                          The library's MIR is made once and kept in the store (library_mir.py)
+ # Environment: RATTLE_BIN (default: `rattle` on PATH), RUSTC (default Homebrew's rustc), CARGO, CC, OBJCOPY,
+ #   MACHO_EXEC (the writer's driver, for --self-link with a `rattle` that has no `link --executable`),
+ #   RATTLE_STORE and RATTLE_LIB (above),
+@@ -601,15 +602,22 @@ if [ "$unproved_o3" = 1 ]; then
+   optimized=$llvm_dir/$(basename "$out")
+   mkdir -p "$llvm_dir" || die "cannot create $llvm_dir"
+   rm -f "$out" "$optimized" "$optimized.report.json"
+-  mirs=()
+-  while IFS=$'\t' read -r name root; do
++  mirs=() kept=
++  while IFS=$'\t' read -r name is_library root; do
+     opts=(); while IFS= read -r line; do opts+=("$line"); done < <(deps_options "$name")
+-    "$RATTLE_BIN" mir --library-crates $LIBS --crate-name "$name" --target aarch64-macos ${opts[@]+"${opts[@]}"} \
+-      --output "$llvm_dir/$name.mir" "$root" > "$llvm_dir/$name.mir.log" 2>&1 ||
++    mir=("$RATTLE_BIN" mir --library-crates $LIBS --crate-name "$name" --target aarch64-macos ${opts[@]+"${opts[@]}"})
++    # The library's MIR is kept in the store. The program's own crates are made every time.
++    if [ "$is_library" = True ]; then
++      mir=(python3 "$here/library_mir.py" "$store" "$name" "$llvm_dir/$name.mir" "${mir[@]}")
++    else
++      mir+=(--output "$llvm_dir/$name.mir")
++    fi
++    "${mir[@]}" "$root" > "$llvm_dir/$name.mir.log" 2>&1 ||
+       { tail -20 "$llvm_dir/$name.mir.log" >&2; die "rattle mir $name failed"; }
++    ! grep -qx "library MIR: $name kept" "$llvm_dir/$name.mir.log" || kept="$kept $name"
+     mirs+=("$llvm_dir/$name.mir")
+-  done < <(q 'print("\n".join("%s\t%s" % (r["name"], r["root"]) for r in p["rattle"]))')
+-  say "phase mir $(since "$t") s"
++  done < <(q 'print("\n".join("%s\t%s\t%s" % (r["name"], r["library"], r["root"]) for r in p["rattle"]))')
++  say "phase mir $(since "$t") s (from the store:${kept:- none})"
+   t=$(now)
+   MIR2LL_FLAGS=--strict RT_CACHE="$llvm_dir/runtime" LINK_OBJECTS="${c_objects[*]-}" \
+     "$tree/tools/variant-b-llvm/build.sh" "$optimized" macos-arm64 O3 "${mirs[@]}" > "$work/llvm.log" 2>&1 ||
+diff --git a/rattle/tools/rattle-mac/library_mir.py b/rattle/tools/rattle-mac/library_mir.py
+new file mode 100755
+index 000000000..21d91c358
+--- /dev/null
++++ b/rattle/tools/rattle-mac/library_mir.py
+@@ -0,0 +1,102 @@
++#!/usr/bin/env python3
++# Copyright 2026 Anthropic PBC
++# SPDX-License-Identifier: Apache-2.0
++"""library_mir.py STORE NAME OUT RATTLE mir OPTION... ROOT: writes a library crate's MIR to OUT, for
++build.sh --unproved-o3. It copies what an earlier build kept in STORE/mir/NAME, or else runs the command
++(which is given without --output) and keeps its output. It prints which of the two it did.
++
++An entry's name is a hash of the command and of all that it reads: the compiler, the two interfaces of
++each dependency and every file below ROOT's folder. ROOT's path counts too, since the MIR of a `.rs` file
++gives its path in panic messages. An entry starts with a hash of its name and its MIR, and gets its name
++only once it is whole. So a damaged one is made again, and builds need no lock.
++"""
++import hashlib
++import os
++import subprocess
++import sys
++import tempfile
++
++FORMAT = "rattle-mac library MIR 1"
++
++
++def inputs(command):
++    """The hash that names the command's entry, and the state of the files that it covers. It is None for a
++    folder with a link to another folder, whose files the hash would miss."""
++    h, state = hashlib.sha256(), []
++
++    def text(s):
++        h.update(repr(s).encode("utf-8", "backslashreplace") + b"\n")
++
++    def stat(path):
++        s = os.stat(path)
++        state.append((path, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns))
++
++    def file(path):
++        stat(path)
++        with open(path, "rb") as f:
++            text(hashlib.sha256(f.read()).hexdigest())
++
++    text(FORMAT)
++    file(command[0])
++    for option, word in zip(command, command[1:]):
++        if option in ("--interface", "--codegen-interface"):
++            file(word)
++        else:
++            text(word)
++    top = os.path.dirname(command[-1])
++    for folder, folders, names in os.walk(top):
++        folders.sort()
++        if any(os.path.islink(os.path.join(folder, name)) for name in folders):
++            return None, None
++        stat(folder)
++        for name in sorted(names):
++            path = os.path.join(folder, name)
++            text(os.path.relpath(path, top))
++            if os.path.isfile(path):
++                file(path)
++    return h.hexdigest(), state
++
++
++def seal(key, mir):
++    return hashlib.sha256(key.encode() + mir).hexdigest().encode()
++
++
++def kept(entry, key):
++    """The entry's MIR, or None if there is none or it is damaged."""
++    try:
++        with open(entry, "rb") as f:
++            data = f.read()
++    except OSError:
++        return None
++    return data[64:] if data[:64] == seal(key, data[64:]) else None
++
++
++def main():
++    store, name, out, command = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
++    folder = os.path.join(store, "mir", name)
++    os.makedirs(folder, exist_ok=True)
++    key, state = inputs(command)
++    entry = os.path.join(folder, "%s.mir" % key)
++    mir = kept(entry, key) if key else None
++    how = "kept"
++    if mir is None:
++        how = "made"
++        with tempfile.TemporaryDirectory(prefix="tmp.", dir=folder) as tmp:
++            made = os.path.join(tmp, name + ".mir")
++            code = subprocess.call(command[:-1] + ["--output", made, command[-1]])
++            if code:
++                sys.exit(code if code > 0 else 1)
++            with open(made, "rb") as f:
++                mir = f.read()
++            # Nothing is kept if a file changed meanwhile, as the MIR may not be of what was hashed.
++            if key and (key, state) == inputs(command):
++                with open(made, "wb") as f:
++                    f.write(seal(key, mir) + mir)
++                os.replace(made, entry)
++    with open(out, "wb") as f:
++        f.write(mir)
++    print("library MIR: %s %s" % (name, how))
++
++
++if __name__ == "__main__":
++    main()
+-- 
+2.54.0 (Apple Git-157)
+
