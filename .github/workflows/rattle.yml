@@ -73,6 +73,7 @@ jobs:
           cp target/debug/tarae bin/tarae-rustc-daemon
           cargo test --locked --no-run -p tarae -p tarae-ring
           cargo build --locked -p tarae --example same
+          cargo build --locked -p tarae-ring --example peer
       - name: The same output for random input
         if: ${{ !cancelled() }}
         run: |
@@ -109,6 +110,29 @@ jobs:
       - name: One ring between the two
         if: ${{ !cancelled() }}
         run: TARAE_RING_PEER=$PWD/bin/peer-rattle cargo test --locked -p tarae-ring --test process -- --nocapture
+      - name: The same again, ten times
+        if: ${{ !cancelled() }}
+        run: |
+          failed=0
+          for turn in $(seq 10); do
+            TARAE_PROGRAM=$PWD/bin/tarae-rattle:$PWD/target/debug/tarae \
+              cargo test -q --locked -p tarae --test daemon --test keeper || failed=$((failed + 1))
+            TARAE_RING_PEER=$PWD/bin/peer-rattle \
+              cargo test -q --locked -p tarae-ring --test process || failed=$((failed + 1))
+          done
+          echo "$failed of 20 failed"
+          test $failed = 0
+      - name: The atomic instructions of the ring
+        if: ${{ !cancelled() }}
+        run: |
+          for program in bin/peer-rattle target/debug/examples/peer; do
+            echo "== $program"
+            objdump -d --no-show-raw-insn $program > all.s
+            grep -cE '^[0-9a-f]+ <' all.s || true
+            grep -E '\s(lock |xchg +%[a-z0-9]+,[^%]*\(|mfence)' all.s | awk '{$1=""; print $2, $3}' | sort | uniq -c | sort -rn | awk 'NR<=12'
+            awk '/^[0-9a-f]+ </ {name=$2} /xchg +%[a-z0-9]+,.*\(|lock |mfence/ {n[name]++} END {for (x in n) print n[x], x}' all.s \
+              | grep -iE 'ring|writer|reader|peer|waiting' | sort -rn | awk 'NR<=40'
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:

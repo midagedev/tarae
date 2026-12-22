@@ -18,7 +18,11 @@ import sys
 import tempfile
 import time
 
-AGENT = r"stty -echo; printf '\033[?2004hready> '; while read line; do printf 'answer\r\nready> '; done"
+# It says that it works, which is how `send` sees that the Enter arrived; without that, `send` exits with 3.
+AGENT = (
+    r"printf '\033[?2004h\033]7501;state=idle\007ready> '; while read line; do "
+    r"printf '\033]7501;state=working\007'; sleep 0.05; printf 'answer\r\n\033]7501;state=idle\007ready> '; done"
+)
 BIG = 100 << 20
 
 
@@ -80,7 +84,11 @@ def measure_program(folder, big):
         out["get, ms"] = median_ms(100, lambda: tarae("get", one))
         out["read, ms"] = median_ms(100, lambda: tarae("read", one))
         out["ls of 20 sessions, ms"] = median_ms(60, lambda: tarae("ls"))
-        out["send until it is seen, ms"] = median_ms(15, lambda: tarae("send", one, "hello there"))
+        times = []
+        for _ in range(15):
+            until(10, lambda: json.loads(tarae("get", one))["status"]["state"] == "idle")
+            times.append(median_ms(1, lambda: tarae("send", one, "hello there")))
+        out["send until it is seen, ms"] = statistics.median(times)
         out["keeper, private KiB"] = private_kib(keeper_of(json.loads(tarae("get", one))["pid"]))
         long = tarae("run", "--", "sh", "-c", "seq 1 100000; echo done.; sleep 1000").strip()
         until(30, lambda: "done." in tarae("read", long))
