@@ -10,11 +10,11 @@ permissions:
 jobs:
   ports:
     runs-on: macos-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     strategy:
       fail-fast: false
-      matrix: {arm: [new, old, prove]}
+      matrix: {arm: [unproved-o3, llvm-c, llvm-constants, prove-llvm, programs]}
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
-      - run: bash rattle/ports/c-abi.sh ${{ matrix.arm }}
+      - run: bash rattle/ports/merged.sh ${{ matrix.arm }}
