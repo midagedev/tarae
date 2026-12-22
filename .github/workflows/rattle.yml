@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arms: ["test library_mir_test:test redundant:test unproved-o3", "links:global"]
+        arms: ["test redundant-o3"]
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}

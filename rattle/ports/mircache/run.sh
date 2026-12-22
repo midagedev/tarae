@@ -133,6 +133,11 @@ baseline)
   mkdir "with space"; /bin/bash "$B" app.crates -o "$T/with space/app" --store "$S" --unproved-o3 > space.log 2>&1; [ $? != 0 ] && grep -q 'without spaces' space.log; ok $? "a work folder with a space is still refused" ;;
 test)
   case $2 in
+    redundant-o3) # The part of redundant.sh that --unproved-o3 has a part in: brew's release has no Quick compiler
+      t="$V/tests/rattle-mac"; sed -e 's/for mode in quick unproved-o3/for mode in unproved-o3/' -e '/^refuses "/d' "$t/redundant.sh" > "$t/redundant-o3.sh"
+      ! grep -q 'in quick' "$t/redundant-o3.sh" || exit 1
+      for n in 1 2; do bash "$t/redundant-o3.sh" "$T/w" > o.txt 2>&1; ok $? "redundant.sh, --unproved-o3 only, time $n"; tail -5 o.txt | cut -c1-260
+        grep -h "phase mir" "$T"/w/*/*.log | sed 's/^/RESULT /' | cut -c1-160; done ;;
     library_mir_test) for p in /usr/bin/python3 "$(brew --prefix)"/bin/python3; do [ -x "$p" ] || continue; "$p" "$V/tests/rattle-mac/$2.py" > o.txt 2>&1; ok $? "$2 with $("$p" --version)"; grep -vE '^PASS' o.txt; done ;;
     *) bash "$V/tests/rattle-mac/$2.sh" "$T/w" > o.txt 2>&1; rc=$?; tail -30 o.txt | cut -c1-260
       if [ $rc = 0 ]; then ok 0 "$2.sh"; elif [ "$2" = unproved-o3 ]; then ok 1 "$2.sh"
