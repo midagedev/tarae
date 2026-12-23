@@ -1,0 +1,25 @@
+# FUNCTION: FROM @@ TO, one place of the code and what comes instead. tools/prove.py --broken expects a refusal.
+get: unwrap_or(0) @@ unwrap_or(1)
+new: params_len: 0 @@ params_len: 33
+is_inside: != State::Ground @@ == State::Ground
+next: self.state == State::Ground @@ self.state == State::Osc
+next: return (at, Some(self.token(end))); @@ return (at - 1, Some(self.token(end)));
+next: if at == bytes.len() @@ if at == bytes.len() + 1
+token: ..self.params_len @@ ..self.params_len + 1
+token: private: self.private @@ private: 0
+byte: State::Osc if !self.osc_too_long @@ State::Osc if self.osc_too_long
+byte: self.params_full = false; @@
+byte: 0x18 | 0x1a @@ 0x18
+in_state: self.osc.len() < MAX_OSC @@ self.osc.len() <= MAX_OSC
+in_state: self.osc.clear(); @@
+in_state: _ if byte == 0x07 @@ _ if byte == 0x08
+in_state: 0x3c..=0x3f if self.state == State::CsiEntry @@ 0x3c..=0x3f if self.state != State::CsiEntry
+in_state: byte >= 0x40 @@ byte > 0x40
+end: !self.intermediates_overflow @@ self.intermediates_overflow
+intermediate: == MAX_INTERMEDIATES @@ == MAX_INTERMEDIATES + 1
+intermediate: self.intermediates_len += 1; @@
+digit: self.params_len - 1 @@ self.params_len
+digit: self.params_len == 0 @@ self.params_len == 1
+digit: saturating_mul(10) @@ saturating_mul(16)
+separator: self.params_full = true; @@
+separator: == MAX_PARAMS @@ == MAX_PARAMS + 1

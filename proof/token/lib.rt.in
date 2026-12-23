@@ -1,0 +1,83 @@
+//! The tokenizer, which the daemon runs over all output of every session.
+
+#![total]
+#![targets("aarch64-macos", "x86_64-linux")]
+
+ghost { from native.List use get_elem? };
+
+// item tarae-vt/src/token.rs MAX_PARAMS
+// item tarae-vt/src/token.rs MAX_INTERMEDIATES
+// item tarae-vt/src/token.rs MAX_OSC
+
+#[derive(Drop)]
+// item tarae-vt/src/token.rs Token
+
+#[derive(Clone, Copy)]
+// item tarae-vt/src/token.rs Params
+
+impl Params<'_> {
+    pub(crate) fn get(self, index: usize) -> u16
+        ensures { elim (get_elem? self.field-0.now index) [ Some value ↦ result ≡ value | None ↦ result ≡ 0 ] }
+    // body tarae-vt/src/token.rs
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+// item tarae-vt/src/token.rs State
+
+#[derive(Drop)]
+// item tarae-vt/src/token.rs Tokenizer
+
+#[derive(Clone, Copy)]
+// item tarae-vt/src/token.rs End
+
+impl Tokenizer {
+    pub(crate) fn new() -> Tokenizer
+        ensures { specs.IsSound result × (result.state ≡ types.Ground) }
+    // body tarae-vt/src/token.rs
+
+    pub(crate) fn is_inside(&self) -> bool
+        ensures { result ≡ false ↔ self.now.state ≡ types.Ground }
+    // body tarae-vt/src/token.rs
+
+    pub(crate) fn next(&mut self, bytes: &[u8]) -> (usize, Option<Token<'_>>)
+        requires { specs.IsSound self.old }
+        ensures sound { specs.IsSound self.new }
+        ensures runs { specs.IsRun (specs.run self.old 0 bytes.now) result.0 self.new result.1 }
+    // body tarae-vt/src/token.rs
+
+    fn token(&self, end: End) -> Token<'_>
+        requires { specs.IsSound self.now }
+        ensures { result ≡ specs.token_of self.now end }
+    // body tarae-vt/src/token.rs
+
+    fn byte(&mut self, byte: u8) -> Option<End>
+        requires { specs.IsSound self.old }
+        ensures sound { specs.IsSound self.new }
+        ensures steps { (self.new, result) ≡ specs.step self.old byte }
+    // body tarae-vt/src/token.rs
+
+    fn in_state(&mut self, byte: u8) -> Option<End>
+        requires { specs.IsSound self.old }
+        ensures sound { specs.IsSound self.new }
+        ensures steps { (self.new, result) ≡ specs.in_state self.old.state self.old byte }
+    // body tarae-vt/src/token.rs
+
+    fn end(&mut self, end: End) -> Option<End>
+        ensures { (self.new, result) ≡ specs.ended self.old end }
+    // body tarae-vt/src/token.rs
+
+    fn intermediate(&mut self, byte: u8)
+        requires { specs.IsSound self.old }
+        ensures { self.new ≡ specs.intermediate self.old byte }
+    // body tarae-vt/src/token.rs
+
+    fn digit(&mut self, digit: u8)
+        requires { specs.IsSound self.old }
+        ensures { self.new ≡ specs.digit self.old digit }
+    // body tarae-vt/src/token.rs
+
+    fn separator(&mut self)
+        requires { specs.IsSound self.old }
+        ensures { self.new ≡ specs.separator self.old }
+    // body tarae-vt/src/token.rs
+}

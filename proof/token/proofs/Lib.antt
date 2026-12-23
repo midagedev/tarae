@@ -1,0 +1,80 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Runs
+
+from Prim.Native.Nat use ◌*◌, ◌+◌, ◌-◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.token.crate.needs use
+    impl-Params-get-returns-goal, impl-Tokenizer-next-loop-at-preserved-goal,
+    impl-Tokenizer-digit-returns-goal, impl-Tokenizer-next-loop-at-then-eq-preserved-goal, impl-Tokenizer-next-returns-in-Some-clause-runs-goal
+from Rattle.token.crate.proofs.Runs use digit_added, got, last, one, skipped
+from Rattle.token.specs use begun, digit, run
+from RattleGenerated.Prelude use None, Some, drop, inl, inr, length, min, ◌≡◌, ◌≤◌
+from native.List use set
+from std.Path use ap, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto)
+
+pub impl-Params-get-returns {𝓁} : impl-Params-get-returns-goal {𝓁}
+impl-Params-get-returns known =
+    got known.args.self.field-0.now known.args.index known.get.result known.copied.result known.unwrap_or.result
+      known.get.ensures.value known.copied.ensures.value known.unwrap_or.ensures.chooses
+
+pub impl-Tokenizer-next-loop-at-then-eq-preserved {𝓁} : impl-Tokenizer-next-loop-at-then-eq-preserved-goal {𝓁}
+impl-Tokenizer-next-loop-at-then-eq-preserved known =
+    let it = known.loop-at.self in
+    let bytes = known.args.bytes.now in
+    let at = known.loop-at-then-eq.at in
+    let steps = skipped it known.element-bytes.value (grind only (known.eq.ensures.value, known.if-eq.is))
+      known.if-bytes-ne27.is known.if-bytes-ne7.is in
+    let moved = sym (one it it bytes at known.element-bytes.value known.element-bytes.is steps) in
+    let fits : known.at.result ≤ length bytes =
+      omega only (known.at.is, known.if-at-len.is, known.len-then-eq.ensures.value) in
+    (fits, omega only (known.at.is, known.loop-at-then-eq.invariant.1),
+      ap (λ n. run it n (drop n bytes)) known.at.is ∙ moved ∙ known.loop-at-then-eq.invariant.2)
+
+pub impl-Tokenizer-next-loop-at-preserved {𝓁} : impl-Tokenizer-next-loop-at-preserved-goal {𝓁}
+impl-Tokenizer-next-loop-at-preserved known =
+    let bytes = known.args.bytes.now in
+    let it = known.loop-at.self in
+    let here : run it known.if-eq.at (drop known.if-eq.at bytes) ≡ run known.args.self.old 0 bytes =
+      elim known.if-eq.branch [
+        | inl way ↦ ap (λ n. run it n (drop n bytes)) way.at-is ∙ way.loop-at-then-eq.invariant.2
+        | inr way ↦ ap (λ n. run it n (drop n bytes)) way.at-is ∙ known.loop-at.invariant.2
+      ] in
+    let moved = sym (one it known.borrow-byte.new bytes known.if-eq.at known.element-bytes.value known.element-bytes.is
+      (ap (λ end. (known.borrow-byte.new, end)) (sym known.in-None.is) ∙ known.byte-end.ensures.steps)) in
+    let fits : known.at.result ≤ length bytes = grind (known.at.is, known.element-bytes.is) in
+    (known.byte-end.ensures.sound, fits,
+      ap (λ n. run known.borrow-byte.new n (drop n bytes)) known.at.is ∙ moved ∙ here)
+
+pub impl-Tokenizer-next-returns-in-Some-clause-runs {𝓁} : impl-Tokenizer-next-returns-in-Some-clause-runs-goal {𝓁}
+impl-Tokenizer-next-returns-in-Some-clause-runs known =
+    let bytes = known.args.bytes.now in
+    let it = known.loop-at.self in
+    let here : run it known.if-eq.at (drop known.if-eq.at bytes) ≡ run known.args.self.old 0 bytes =
+      elim known.if-eq.branch [
+        | inl way ↦ ap (λ n. run it n (drop n bytes)) way.at-is ∙ way.loop-at-then-eq.invariant.2
+        | inr way ↦ ap (λ n. run it n (drop n bytes)) way.at-is ∙ known.loop-at.invariant.2
+      ] in
+    let ran = sym here ∙ last it known.borrow-byte.new bytes known.if-eq.at known.element-bytes.value known.in-Some.field-0
+      known.element-bytes.is (ap (λ end. (known.borrow-byte.new, end)) (sym known.in-Some.is) ∙ known.byte-end.ensures.steps) in
+    grind_qf only (ran, known.at.is, known.end-self, known.token.ensures.value)
+
+pub impl-Tokenizer-digit-returns {𝓁} : impl-Tokenizer-digit-returns-goal {𝓁}
+impl-Tokenizer-digit-returns known =
+    let old = known.args.self.old in
+    let params = known.if-params_len-eq0.self-params in
+    let len = known.if-params_len-eq0.self-params_len in
+    let begins : begun old ≡ record old { params = params; params_len = len } =
+      elim known.if-params_len-eq0.branch [
+        | inl way ↦ grind (way.if-params_len-eq0.is, way.self-params-is, way.self-params_len-is)
+        | inr way ↦ grind (way.if-params_len-eq0.is, way.self-params-is, way.self-params_len-is)
+      ] in
+    let added = digit_added old known.args.digit params len known.element-self-params.value known.if-params_full.is begins
+      known.element-self-params.is in
+    let value = known.end-value ∙ known.saturating_add-value.ensures.value
+      ∙ ap (λ n. min (n + known.from.result) 65535) known.saturating_mul.ensures.value
+      ∙ ap (λ n. min (min (known.element-self-params.value * 10) 65535 + n) 65535) known.from.ensures.value in
+    known.end-self ∙ ap (λ n. record old { params = set params (len - 1) n; params_len = len }) value ∙ added

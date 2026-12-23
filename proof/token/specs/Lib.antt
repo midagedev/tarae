@@ -1,0 +1,140 @@
+-- What the tokenizer does with each byte, as a function of its state and that byte.
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.token.types use
+    Apc, Bell, Csi, CsiEntry, CsiIgnore, CsiIntermediate, CsiParam, End, Escape, EscapeIntermediate, Graphics, Ground,
+    MAX_INTERMEDIATES, MAX_OSC, MAX_PARAMS, Osc, OtherString, State, Token, Tokenizer
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, ltb, min, not, take, true, ◌&&◌, ◌||◌, ◌++◌,
+    ◌∷◌, ◌≡◌
+from native.List use get_or, set
+
+-- ---- What always holds, so that no index is out of range and no OSC takes more than 16 KiB.
+
+abbrev pub IsSound : Tokenizer → Type 0
+IsSound it =
+    (length it.params ≡ 32) × (it.params_len ≤ 32) × (it.params_full ≡ true → it.params_len ≡ 32)
+    × (length it.intermediates ≡ 2) × (it.intermediates_len ≤ 2) × (length it.osc ≤ MAX_OSC)
+
+-- ---- One byte
+
+abbrev pub Step : Type 0
+Step = Tokenizer × Option End
+
+abbrev pub to : State → Tokenizer → Tokenizer
+to state it = record it { state = state }
+
+abbrev pub on : Tokenizer → Step
+on it = (it, None)
+
+abbrev pub ended : Tokenizer → End → Step
+ended it end = (to Ground it, cond it.intermediates_overflow None (Some end))
+
+abbrev pub intermediate : Tokenizer → ℕ → Tokenizer
+intermediate it byte =
+    cond (eqb it.intermediates_len 2) (record it { intermediates_overflow = true })
+      (record it { intermediates = set it.intermediates it.intermediates_len byte;
+        intermediates_len = it.intermediates_len + 1 })
+
+-- The first digit or separator makes the first parameter.
+abbrev pub begun : Tokenizer → Tokenizer
+begun it = cond (eqb it.params_len 0) (record it { params = set it.params 0 0; params_len = 1 }) it
+
+abbrev pub more_digits : Tokenizer → ℕ → Tokenizer
+more_digits it value =
+    let last = it.params_len - 1 in
+    record it { params = set it.params last (min (min (get_or it.params last 0 * 10) 65535 + value) 65535) }
+
+abbrev pub digit : Tokenizer → ℕ → Tokenizer
+digit it value = cond it.params_full it (more_digits (begun it) value)
+
+abbrev pub one_more : Tokenizer → Tokenizer
+one_more it =
+    cond (eqb it.params_len 32) (record it { params_full = true })
+      (record it { params = set it.params it.params_len 0; params_len = it.params_len + 1 })
+
+abbrev pub separator : Tokenizer → Tokenizer
+separator it = one_more (begun it)
+
+abbrev pub between : ℕ → ℕ → ℕ → Bool
+between low high byte = leb low byte && leb byte high
+
+-- BEL counts inside a sequence too. Other controls do nothing here, nor do DEL and what isn't ASCII.
+abbrev pub in_sequence : ℕ → Tokenizer → Step → Step
+in_sequence byte it then = cond (eqb byte 0x07) (it, Some Bell) (cond (between 0x20 0x7e byte) then (on it))
+
+abbrev pub in_parameters : Bool → Tokenizer → ℕ → Step
+in_parameters is_first it byte =
+    cond (between 0x30 0x39 byte) (on (to CsiParam (digit it (byte - 0x30))))
+      (cond (between 0x3a 0x3b byte) (on (to CsiParam (separator it)))
+        (cond (between 0x3c 0x3f byte)
+          (cond is_first (on (record it { private = byte; state = CsiParam })) (on (to CsiIgnore it)))
+          (cond (between 0x20 0x2f byte) (on (to CsiIntermediate (intermediate it byte))) (ended it (Csi byte)))))
+
+abbrev pub in_state : State → Tokenizer → ℕ → Step
+in_state Ground it byte = in_sequence byte it (on it)
+in_state Escape it byte = in_sequence byte it (
+    cond (between 0x20 0x2f byte) (on (to EscapeIntermediate (intermediate it byte)))
+      (cond (eqb byte 0x5b) (on (to CsiEntry it))
+        (cond (eqb byte 0x5d) (on (record it { osc = []; osc_too_long = false; state = Osc }))
+          (cond (eqb byte 0x5f) (on (to Apc it))
+            (cond (eqb byte 0x50 || eqb byte 0x58 || eqb byte 0x5e) (on (to OtherString it)) (ended it (Escape byte)))))))
+in_state EscapeIntermediate it byte = in_sequence byte it (
+    cond (between 0x20 0x2f byte) (on (intermediate it byte)) (ended it (Escape byte)))
+in_state CsiEntry it byte = in_sequence byte it (in_parameters true it byte)
+in_state CsiParam it byte = in_sequence byte it (in_parameters false it byte)
+in_state CsiIntermediate it byte = in_sequence byte it (
+    cond (between 0x20 0x2f byte) (on (intermediate it byte))
+      (cond (between 0x30 0x3f byte) (on (to CsiIgnore it)) (ended it (Csi byte))))
+in_state CsiIgnore it byte = in_sequence byte it (cond (leb 0x40 byte) (on (to Ground it)) (on it))
+in_state Osc it byte =
+    cond (eqb byte 0x07) (to Ground it, cond it.osc_too_long None (Some (Osc true)))
+      (cond (ltb byte 0x20) (on it)
+        (cond (ltb (length it.osc) MAX_OSC) (on (record it { osc = it.osc ++ byte ∷ [] }))
+          (on (record it { osc_too_long = true }))))
+in_state Apc it byte =
+    cond (ltb byte 0x20) (on it) (cond (eqb byte 0x47) (on (to Graphics it)) (on (to OtherString it)))
+in_state Graphics it _ = on it
+in_state OtherString it _ = on it
+
+-- What an ESC ends: an OSC that is kept, or a command of the graphics protocol.
+abbrev pub cut_by_escape : State → Tokenizer → Option End
+cut_by_escape Osc it = cond it.osc_too_long None (Some (Osc false))
+cut_by_escape Graphics _ = Some Graphics
+cut_by_escape _ _ = None
+
+abbrev pub step : Tokenizer → ℕ → Step
+step it byte =
+    cond (eqb byte 0x1b)
+      (record it { state = Escape; private = 0; params_len = 0; params_full = false; intermediates_len = 0;
+        intermediates_overflow = false }, cut_by_escape it.state it)
+      (cond (eqb byte 0x18 || eqb byte 0x1a) (on (to Ground it)) (in_state it.state it byte))
+
+-- ---- Many bytes, up to the first token
+
+pub record Run : Type 0 where
+  pub used : ℕ
+  pub after : Tokenizer
+  pub end : Option End
+
+abbrev pub run : Tokenizer → ℕ → List ℕ → Run
+run it used [] = record { used = used; after = it; end = None }
+run it used (byte ∷ rest) = elim (step it byte).1 [
+  | None ↦ run (step it byte).0 (used + 1) rest
+  | Some end ↦ record { used = used + 1; after = (step it byte).0; end = Some end }
+]
+
+abbrev pub token_of : Tokenizer → End → Token
+token_of _ Bell = Bell
+token_of it (Escape last) = Escape (record { now = take it.intermediates_len it.intermediates }) last
+token_of it (Csi last) =
+    Csi it.private (record { field-0 = record { now = take it.params_len it.params } })
+      (record { now = take it.intermediates_len it.intermediates }) last
+token_of it (Osc bell) = Osc (record { now = it.osc }) bell
+token_of _ Graphics = Graphics
+
+abbrev pub token_at : Tokenizer → Option End → Option Token
+token_at it None = None
+token_at it (Some end) = Some (token_of it end)
+
+abbrev pub IsRun : Run → ℕ → Tokenizer → Option Token → Type 0
+IsRun run used after token = (used ≡ run.used) × (after ≡ run.after) × (token ≡ token_at run.after run.end)

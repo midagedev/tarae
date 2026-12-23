@@ -1,0 +1,102 @@
+-- Running over bytes one after the other.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_at
+from Rattle.core.specs.Sequences.Slice use Gets, HasAt
+from Rattle.token.specs use Run, Step, begun, digit, more_digits, run, step
+from Rattle.token.types use End, Ground, Tokenizer
+from RattleGenerated.Prelude use List, None, Option, Some, [], drop, cond, eqb, false, length, min, refl, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌
+from RattleOwnership.References use RefValue
+from native.List use get_or, set, get_elem?, get_elem?-eq-none
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- What `run` does after a byte.
+abbrev stop_or : Tokenizer → Option End → ℕ → List ℕ → Run
+stop_or after None used rest = run after (used + 1) rest
+stop_or after (Some end) used rest = record { used = used + 1; after = after; end = Some end }
+
+same : (after : Tokenizer) (end : Option End) (used : ℕ) (rest : List ℕ)
+    → elim end [
+        | None ↦ run after (used + 1) rest
+        | Some end ↦ record { used = used + 1; after = after; end = Some end }
+      ] ≡ stop_or after end used rest
+same after None used rest = refl
+same after (Some end) used rest = refl
+
+after_byte : (it : Tokenizer) (used byte : ℕ) (rest : List ℕ)
+    → run it used (byte ∷ rest) ≡ stop_or (step it byte).0 (step it byte).1 used rest
+after_byte it used byte rest = same (step it byte).0 (step it byte).1 used rest
+
+pub one : (it after : Tokenizer) (bytes : List ℕ) (at byte : ℕ) → get_elem? bytes at ≡ Some byte
+    → (after, None) ≡ step it byte → run it at (drop at bytes) ≡ run after (at + 1) (drop (at + 1) bytes)
+one it after bytes at byte is steps =
+    let next : suc at ≡ at + 1 = omega in
+    ap (run it at) (drop_at bytes at is) ∙ grind_qf only (steps, next)
+
+pub last : (it after : Tokenizer) (bytes : List ℕ) (at byte : ℕ) (end : End) → get_elem? bytes at ≡ Some byte
+    → (after, Some end) ≡ step it byte
+    → run it at (drop at bytes) ≡ record { used = at + 1; after = after; end = Some end }
+last it after bytes at byte end is steps = ap (run it at) (drop_at bytes at is) ∙ grind_qf only steps
+
+pub skipped : (it : Tokenizer) (byte : ℕ) → it.state ≡ Ground → byte ≢ 0x1b → byte ≢ 0x07 → (it, None) ≡ step it byte
+skipped it byte ground escape bell = grind (ground, escape, bell)
+
+-- The point of it: it makes no difference where a stream is cut. What a first piece without the end of a token leaves
+-- is all that the next piece needs to give what both give at once.
+pub cut_anywhere : (it : Tokenizer) (used : ℕ) (front back : List ℕ) → (run it used front).end ≡ None
+    → run it used (front ++ back) ≡ run (run it used front).after (run it used front).used back
+cut_anywhere it used [] back _ = refl
+cut_anywhere it used (byte ∷ front) back none =
+    let first = after_byte it used byte front in
+    after_byte it used byte (front ++ back)
+      ∙ split (λ after. cut_anywhere after (used + 1) front back) (step it byte).0 (step it byte).1
+          (ap (λ run. run.end) (sym first) ∙ none)
+      ∙ ap (λ first. run first.after first.used back) (sym first)
+  where
+    split : ((after : Tokenizer) → (run after (used + 1) front).end ≡ None
+          → run after (used + 1) (front ++ back)
+            ≡ run (run after (used + 1) front).after (run after (used + 1) front).used back)
+        → (after : Tokenizer) (end : Option End)
+        → (stop_or after end used front).end ≡ None
+        → stop_or after end used (front ++ back)
+          ≡ run (stop_or after end used front).after (stop_or after end used front).used back
+    split next after None none = next after none
+    split _ after (Some end) none = absurd (cc only none)
+
+-- And the tokenizer always moves on.
+pub moves : (it : Tokenizer) (used : ℕ) (bytes : List ℕ) → used ≤ (run it used bytes).used
+moves it used [] = omega
+moves it used (byte ∷ rest) =
+    subst (λ run. used ≤ run.used) (sym (after_byte it used byte rest))
+      (by_end (λ after. moves after (used + 1) rest) (step it byte).0 (step it byte).1)
+  where
+    by_end : ((after : Tokenizer) → used + 1 ≤ (run after (used + 1) rest).used) → (after : Tokenizer) (end : Option End) → used ≤ (stop_or after end used rest).used
+    by_end next after None = omega only (next after)
+    by_end _ after (Some end) = omega
+
+-- What `slice.get(index).copied().unwrap_or(0)` gives.
+pub got : (list : List ℕ) (at : ℕ) (found : Option (RefValue ℕ)) (copied : Option ℕ) (result : ℕ)
+    → Gets (at < length list) (λ it. HasAt list at it.now) found
+    → copied ≡ elim found [ Some it ↦ Some it.now | None ↦ None ]
+    → result ≡ elim copied [ Some value ↦ value | None ↦ 0 ]
+    → elim (get_elem? list at) [ Some value ↦ result ≡ value | None ↦ result ≡ 0 ]
+got list at (Some it) copied result (_, is) copied_is result_is =
+    subst (λ here. elim here [ Some value ↦ result ≡ value | None ↦ result ≡ 0 ]) (sym is) (grind only (copied_is, result_is))
+got list at None copied result out copied_is result_is =
+    subst (λ here. elim here [ Some value ↦ result ≡ value | None ↦ result ≡ 0 ]) (sym (get_elem?-eq-none list (omega out)))
+      (grind only (copied_is, result_is))
+
+pub get_or_is : (list : List ℕ) (at value : ℕ) → get_elem? list at ≡ Some value → get_or list at 0 ≡ value
+get_or_is [] at value is = absurd (cc only is)
+get_or_is (first ∷ list) zero value is = grind only is
+get_or_is (first ∷ list) (suc at) value is = get_or_is list at value is
+
+pub digit_added : (old : Tokenizer) (value : ℕ) (params : List ℕ) (len last : ℕ) → old.params_full ≡ false
+    → begun old ≡ record old { params = params; params_len = len } → get_elem? params (len - 1) ≡ Some last
+    → record old { params = set params (len - 1) (min (min (last * 10) 65535 + value) 65535); params_len = len }
+      ≡ digit old value
+digit_added old value params len last room begins is =
+    let number = get_or_is params (len - 1) last is in
+    ap (λ n. record old { params = set params (len - 1) (min (min (n * 10) 65535 + value) 65535); params_len = len })
+        (sym number)
+      ∙ ap (λ it. more_digits it value) (sym begins)
+      ∙ ap (λ full. cond full old (more_digits (begun old) value)) (sym room)

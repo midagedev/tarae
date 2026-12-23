@@ -23,9 +23,10 @@ A proof of a function also means that it doesn't panic: no index out of range, n
 | `place::place` | the one or two pieces of a write or a read lie inside the ring; after the write the ring holds the last bytes of the history; a read gives that slice of the history, in order |
 | `place::newer_slot`, `slot_to_write` | a checkpoint is never written over the slot that a reader takes; a write that dies half way leaves the older one in force, and a complete one is the newest |
 | `ModeLatch::feed` and what it calls | the modes after any bytes are those of the table in `proof/modes/specs/Lib.antt`, applied byte by byte: so it makes no difference where the output is cut into pieces |
+| `Tokenizer::next` and what it calls, in tarae-vt | no output of a program makes it panic, and it keeps at most 16 KiB of an OSC. It gives the first token of the table in `proof/token/specs/Lib.antt`, applied byte by byte, and says how many bytes that took: so it makes no difference where the output is cut into pieces |
 | `json::parse` and what it calls | no text makes it panic: it never cuts a character in two, reads past the end or nests deeper than `MAX_DEPTH`. Its scanners also always end. That the value is the right one, and that the parser itself ends, is not proved |
 
-Each of them was also broken on purpose, in 90 places altogether that `proof/*/broken` lists, and the proof of the
+Each of them was also broken on purpose, in 114 places altogether that `proof/*/broken` lists, and the proof of the
 broken code was refused each time: a contract that says nothing would have let it pass.
 
 ## Assumed
@@ -49,14 +50,14 @@ broken code was refused each time: a contract that says nothing would have let i
 
 ## Tested, not proved
 
-What the JSON parser and writer give (against `serde_json`, with random and broken input), the emulator's scanners, the
-status rules, the snapshots, and the decisions of the keeper, the daemon and the link between them.
+What the JSON parser and writer give (against `serde_json`, with random and broken input), what the scanner makes of
+the tokens, the status rules, the snapshots, and the decisions of the keeper, the daemon and the link between them.
 
 ## Running it
 
 ```sh
 python3 tools/prove.py              # everything in proof/
-python3 tools/prove.py ring         # one of wire, ring, modes, json
+python3 tools/prove.py ring         # one of wire, ring, modes, json, token
 python3 tools/prove.py --broken     # breaks the code and expects a refusal
 ```
 
