@@ -122,10 +122,25 @@ pub struct Spec {
     pub rows: u16,
     pub cwd: PathBuf,
     pub argv: Vec<OsString>,
+    /// The program's whole environment on the way to a keeper. In the record of a session only what `KEPT` names.
     pub env: Vec<OsString>,
 }
 
+/// The variables that a session's record keeps: where the program has its own files, for a caller that looks something up
+/// there when the program is gone. Their values are paths. Nothing that can be a secret belongs here.
+const KEPT: [&str; 2] = ["HOME", "CLAUDE_CONFIG_DIR"];
+
 impl Spec {
+    /// Drops the environment, but for what `KEPT` names. Whether there was something to drop.
+    pub fn forget_environment(&mut self) -> bool {
+        let before = self.env.len();
+        self.env.retain(|pair| {
+            let name = pair.as_bytes().split(|b| *b == b'=').next();
+            KEPT.iter().any(|kept| name == Some(kept.as_bytes()))
+        });
+        self.env.len() < before
+    }
+
     pub fn encode(&self) -> Vec<u8> {
         let mut out = vec![SPEC_VERSION, u8::from(self.ring_is_file)];
         out.extend_from_slice(&self.ring_bytes.to_le_bytes());

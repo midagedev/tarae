@@ -20,7 +20,7 @@ pub fn dir() -> io::Result<PathBuf> {
     Ok(dir)
 }
 
-fn ensure_private(dir: &Path) -> io::Result<()> {
+pub fn ensure_private(dir: &Path) -> io::Result<()> {
     match std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)

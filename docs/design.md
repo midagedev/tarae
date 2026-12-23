@@ -192,6 +192,12 @@ frames for terminal bytes (`wire.rs` has the kinds), and `events` turns it into 
 `session.run` carries the caller's working directory and environment: the keeper is forked by a daemon that may
 have been started hours ago from somewhere else.
 
+The environment can have tokens in it, so it goes to the keeper through a pipe and to no file. The session's record
+(`sessions/ID/spec`, mode 0600) keeps two variables, `HOME` and `CLAUDE_CONFIG_DIR`: a caller that looks for what an agent
+wrote about itself needs the folder, also when the agent is gone. The arguments are in the record, as everybody can see them
+in `ps`. Records from before this had everything; a daemon that finds one writes it anew. What programs print is another
+matter: see the ring's file above.
+
 Methods: `session.run`, `list`, `get`, `read`, `paste`, `send`, `keys`, `signal`, `resize`, `wait`, `kill`,
 `remove`, `label`, `events`, `attach`. The CLI is a thin client of the same socket; there is no second
 way in.

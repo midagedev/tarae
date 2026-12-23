@@ -1275,3 +1275,100 @@ fn a_program_that_does_not_read_can_be_signalled_and_killed() {
     home.soon(&["kill", &id]);
     assert_ne!(home.json(&["get", &id])["exit"], Value::Null);
 }
+
+const NONE: [PathBuf; 0] = [];
+/// Not a word that anything else in a session's files could have.
+const SECRET: &str = "hunter2-correct-horse";
+
+/// The files below `dir` that have `SECRET` in them.
+fn files_with_the_secret(dir: &std::path::Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        if entry.file_type().unwrap().is_dir() {
+            found.extend(files_with_the_secret(&path));
+        } else if std::fs::read(&path)
+            .is_ok_and(|it| it.windows(SECRET.len()).any(|w| w == SECRET.as_bytes()))
+        {
+            found.push(path);
+        }
+    }
+    found
+}
+
+/// A session whose program has `SECRET` in its environment, and says so when it is asked.
+fn run_with_the_secret(home: &Home) -> String {
+    // The arguments are in the record, so the secret is not whole in them.
+    let (one, other) = SECRET.split_at(8);
+    let script = format!(
+        "stty -echo; echo up; while read go; do [ \"$A_TOKEN\" = {one}''{other} ] && echo has it; done"
+    );
+    let out = Command::new(tarae())
+        .args(["run", "--", "/bin/sh", "-c", &script])
+        .env("TARAE_HOME", &home.0)
+        .env("A_TOKEN", SECRET)
+        .env("CLAUDE_CONFIG_DIR", "/its/folder")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let id = text(&out.stdout).trim().to_owned();
+    home.until(&id, "the program", |s| s.contains("up"));
+    id
+}
+
+fn record(home: &Home, id: &str) -> (PathBuf, tarae::wire::Spec) {
+    let path = home.0.join("sessions").join(id).join("spec");
+    let spec = tarae::wire::Spec::decode(&std::fs::read(&path).unwrap()).unwrap();
+    (path, spec)
+}
+
+#[test]
+fn the_environment_reaches_the_program_and_no_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = Home::new();
+    let id = run_with_the_secret(&home);
+    assert_eq!(files_with_the_secret(&home.0), NONE);
+    assert!(!home.ok(&["get", &id]).contains(SECRET));
+    let (path, spec) = record(&home, &id);
+    let mode = |path: &std::path::Path| path.metadata().unwrap().permissions().mode() & 0o777;
+    assert_eq!((mode(&path), mode(path.parent().unwrap())), (0o600, 0o700));
+    let names = |env: &[std::ffi::OsString]| -> Vec<String> {
+        let name =
+            |it: &std::ffi::OsString| it.to_str().unwrap().split('=').next().map(str::to_owned);
+        env.iter().filter_map(name).collect()
+    };
+    let mut kept = names(&spec.env);
+    kept.sort();
+    assert_eq!(kept, ["CLAUDE_CONFIG_DIR", "HOME"]);
+
+    // SAFETY: kills the daemon this test started.
+    unsafe { libc::kill(home.daemon_pid(), libc::SIGKILL) };
+    home.ok(&["keys", &id, "enter"]);
+    home.until(&id, "the program after the daemon", |s| {
+        s.contains("has it")
+    });
+    assert_eq!(files_with_the_secret(&home.0), NONE);
+}
+
+#[test]
+fn a_record_from_before_loses_the_environment_and_the_session_goes_on() {
+    let home = Home::new();
+    let id = run_with_the_secret(&home);
+    home.ok(&["daemon", "stop"]);
+    // As daemons wrote it once.
+    let (path, mut spec) = record(&home, &id);
+    spec.env = vec![
+        format!("A_TOKEN={SECRET}").into(),
+        "CLAUDE_CONFIG_DIR=/its/folder".into(),
+        "PATH=/bin".into(),
+    ];
+    std::fs::write(&path, spec.encode()).unwrap();
+    assert_eq!(files_with_the_secret(&home.0).len(), 1);
+
+    home.ok(&["keys", &id, "enter"]);
+    home.until(&id, "the program", |s| s.contains("has it"));
+    assert_eq!(files_with_the_secret(&home.0), NONE);
+    spec.env = vec!["CLAUDE_CONFIG_DIR=/its/folder".into()];
+    assert_eq!(record(&home, &id).1, spec);
+}

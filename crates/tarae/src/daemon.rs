@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::fd::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -157,9 +158,14 @@ impl Daemon {
                 highest = highest.max(n);
             }
             let dir = entry.path();
-            let Some((spec, label)) = read_meta(&dir) else {
+            let Some((mut spec, label)) = read_meta(&dir) else {
                 continue;
             };
+            // Earlier daemons wrote down the whole environment. No keeper reads the record: each had its own through
+            // a pipe.
+            if spec.forget_environment() {
+                let _ = write_spec(&dir, &spec);
+            }
             match Session::recover(id.clone(), label, dir.clone(), spec) {
                 Ok(session) => drop(self.sessions().insert(id, session)),
                 // The ring is gone (a reboot, for a shared-memory ring): nothing of the session is left to show.
@@ -535,7 +541,7 @@ impl Daemon {
         argv[0] = program.into();
 
         let dir = home::session_dir(&self.home, &id);
-        std::fs::create_dir_all(&dir)?;
+        home::ensure_private(&dir)?;
         let mut spec = Spec {
             socket: dir.join("k.sock"),
             ring: home::ring_name(&self.home, &id).into(),
@@ -560,6 +566,8 @@ impl Daemon {
             spec.ring_is_file = true;
             keeper = start_keeper(&spec);
         }
+        // The program has it now, and nobody else needs it: not the record, and not this process.
+        spec.forget_environment();
         let started = keeper.and_then(|pid| {
             write_meta(&dir, &spec, label.as_deref())?;
             let (cols, rows) = (spec.cols, spec.rows);
@@ -882,13 +890,27 @@ fn start_keeper(spec: &Spec) -> io::Result<u32> {
     }
 }
 
-/// The session's record on disk: what a later daemon needs to find its keeper and ring again.
+/// The session's record on disk: what a later daemon needs to find its keeper and ring again. Not what the program got in
+/// its environment, which can have secrets; see `Spec::forget_environment`.
 fn write_meta(dir: &Path, spec: &Spec, label: Option<&str>) -> io::Result<()> {
-    std::fs::write(dir.join("spec"), spec.encode())?;
+    write_spec(dir, spec)?;
     if let Some(label) = label {
         std::fs::write(dir.join(LABEL_FILE), label)?;
     }
     Ok(())
+}
+
+/// Puts the record in the place of an older one in one step: without it a session is lost.
+fn write_spec(dir: &Path, spec: &Spec) -> io::Result<()> {
+    let new = dir.join("spec.new");
+    let _ = std::fs::remove_file(&new);
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&new)?;
+    file.write_all(&spec.encode())?;
+    std::fs::rename(new, dir.join("spec"))
 }
 
 fn read_meta(dir: &Path) -> Option<(Spec, Option<String>)> {
