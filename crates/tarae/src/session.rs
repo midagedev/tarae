@@ -4,7 +4,7 @@
 //! rebuilt at any time, which is what lets the daemon crash or be upgraded under running programs.
 
 use std::collections::HashSet;
-use std::io::{self, Read, Write};
+use std::io;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicUsize;
@@ -18,8 +18,9 @@ use tarae_vt::{
 };
 
 use crate::draft::Draft;
+use crate::link::{Heard, Link};
 use crate::sys::proc;
-use crate::wire::{self, Spec, to_daemon, to_keeper};
+use crate::wire::Spec;
 
 const SCROLLBACK_LINES: usize = 10_000;
 /// How many lines above the screen a checkpoint carries: the first of these that fits, and the screen alone if none
@@ -46,8 +47,7 @@ pub struct Session {
     arrived: Condvar,
     /// Signalled whenever the screen, the status or the life of the session changed.
     changed: Condvar,
-    /// The way to the keeper; `None` once it is gone.
-    keeper: Mutex<Option<UnixStream>>,
+    keeper: Arc<Link>,
     epoch: Instant,
     /// People attached right now.
     pub attached: AtomicUsize,
@@ -195,7 +195,7 @@ impl Session {
             }
         };
         let reader = Reader::open(&backing)?;
-        let keeper = UnixStream::connect(&spec.socket).ok();
+        let keeper = Link::new(UnixStream::connect(&spec.socket).ok())?;
 
         let view = read_view(&dir).unwrap_or_default();
         let new_term = |cols, rows| {
@@ -261,7 +261,7 @@ impl Session {
             fed: Mutex::new(Fed { pos, ended: false }),
             arrived: Condvar::new(),
             changed: Condvar::new(),
-            keeper: Mutex::new(keeper),
+            keeper,
             epoch: Instant::now(),
             attached: AtomicUsize::new(0),
             viewers: Mutex::new(Viewers {
@@ -297,35 +297,24 @@ impl Session {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn keeper(&self) -> MutexGuard<'_, Option<UnixStream>> {
-        self.keeper
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
     /// Follows the ring for the life of the session.
     fn pump(self: Arc<Self>) {
-        let mut wakes = self.keeper().as_ref().and_then(|s| s.try_clone().ok());
-        if let Some(stream) = &wakes {
-            // The timeout is the checkpoint and housekeeping tick; waking is the keeper's frame.
-            let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
-        }
+        let mut ears = self.keeper.ears();
         let mut buf = vec![0u8; 64 << 10];
         loop {
             self.drain(&mut buf);
-            let Some(stream) = &mut wakes else { break };
+            let Some(ears) = &mut ears else { break };
             self.reader.set_waiting(true);
             if self.reader.head() != self.lock().pos {
                 continue;
             }
-            match next_frame(stream) {
-                Frame::Kind(to_daemon::GONE) | Frame::Closed => break,
-                Frame::Kind(_) | Frame::Timeout => {}
+            if matches!(ears.listen(), Heard::Gone) {
+                break;
             }
         }
         // The keeper is gone or said the program is; whatever reached the ring last is still to be read.
         self.drain(&mut buf);
-        *self.keeper() = None;
+        self.keeper.close();
         self.lock().ended = true;
         self.fed().ended = true;
         self.arrived.notify_all();
@@ -389,7 +378,7 @@ impl Session {
         // (a crash here, a second daemon) nobody answers the same question again.
         if !replies.is_empty() && end > self.reader.answered() {
             self.reader.advance_answered(end);
-            let _ = self.to_keeper(to_keeper::INPUT, &replies);
+            let _ = self.keeper.input(&replies);
         }
         if !was_ready && state.term.modes().bracketed_paste && state.baseline.is_none() {
             // The program just finished starting up: what runs under it now are its helpers.
@@ -435,22 +424,6 @@ impl Session {
             }
         }
         state.last_checkpoint = state.pos;
-    }
-
-    fn to_keeper(&self, kind: u8, payload: &[u8]) -> io::Result<()> {
-        let mut guard = self.keeper();
-        let stream = guard
-            .as_mut()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "the session ended"))?;
-        let mut out = Vec::with_capacity(payload.len() + wire::FRAME_HEADER);
-        // Large input goes as several frames so no single one exceeds what a keeper accepts.
-        for part in payload
-            .chunks(wire::FRAME_MAX / 2)
-            .chain(payload.is_empty().then_some(&[][..]))
-        {
-            wire::frame(kind, part, &mut out);
-        }
-        stream.write_all(&out)
     }
 
     fn descendant_pids(&self) -> HashSet<i32> {
@@ -547,14 +520,24 @@ impl Session {
         }
     }
 
-    /// Types raw bytes at the program.
+    /// Types raw bytes at the program: all of them or, with the error `WouldBlock`, none.
     pub fn input(&self, bytes: &[u8]) -> io::Result<()> {
+        let stuck = self.keeper.is_backed_up();
         self.lock().inputs += 1;
-        self.to_keeper(to_keeper::INPUT, bytes)
+        self.keeper.input(bytes)?;
+        if !stuck {
+            // What the keeper has outlives this daemon. It takes it at once, unless it is an old one whose program
+            // doesn't read.
+            self.keeper.hand_over(Duration::from_millis(500));
+        }
+        Ok(())
     }
 
     /// Types what an attached person's terminal sent, and remembers whether it leaves a draft behind.
-    pub fn typed_by_person(&self, bytes: &[u8]) -> io::Result<()> {
+    ///
+    /// A person's paste comes in pieces and can't be refused halfway, so this waits for room until `left` says that the
+    /// person is gone.
+    pub fn typed_by_person(&self, bytes: &[u8], left: impl Fn() -> bool) -> io::Result<()> {
         {
             let mut state = self.lock();
             // A key pressed at a permission prompt picks an answer; it is not the start of a message.
@@ -562,7 +545,15 @@ impl Session {
                 state.draft.typed(bytes);
             }
         }
-        self.input(bytes)
+        self.lock().inputs += 1;
+        loop {
+            match self.keeper.input(bytes) {
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock && !left() => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                done => return done,
+            }
+        }
     }
 
     pub fn has_draft(&self) -> bool {
@@ -691,24 +682,20 @@ impl Session {
     }
 
     pub fn resize(&self, cols: u16, rows: u16) -> io::Result<()> {
-        if let Some((width, height)) = self.viewers().now.cell {
-            let all = |cell: u16, count: u16| cell.saturating_mul(count);
-            let size = [cols, rows, all(width, cols), all(height, rows)];
-            self.to_keeper(
-                to_keeper::RESIZE_PIXELS,
-                &size.map(u16::to_le_bytes).concat(),
-            )?;
-        }
-        let mut payload = [0u8; 4];
-        payload[..2].copy_from_slice(&cols.to_le_bytes());
-        payload[2..].copy_from_slice(&rows.to_le_bytes());
-        self.to_keeper(to_keeper::RESIZE, &payload)?;
+        let cell = self.viewers().now.cell;
+        let all = |cell: u16, count: u16| cell.saturating_mul(count);
+        let pixels = cell.map(|(width, height)| (all(width, cols), all(height, rows)));
+        self.keeper.resize(cols, rows, pixels)?;
         self.lock().term.resize(cols, rows);
         Ok(())
     }
 
     pub fn signal(&self, signal: i32) -> io::Result<()> {
-        self.to_keeper(to_keeper::SIGNAL, &signal.to_le_bytes())
+        let program = match self.reader.child() {
+            ChildState::Running { pid } => Some(pid as i32),
+            _ => None,
+        };
+        self.keeper.signal(signal, program)
     }
 
     /// Records what the program, or a hook of it, says about itself.
@@ -1076,52 +1063,6 @@ fn decode_checkpoint(payload: &[u8]) -> Option<(u16, u16, &[u8])> {
     let cols = u16::from_le_bytes(payload.get(0..2)?.try_into().ok()?);
     let rows = u16::from_le_bytes(payload.get(2..4)?.try_into().ok()?);
     (cols > 0 && rows > 0).then_some((cols, rows, &payload[4..]))
-}
-
-enum Frame {
-    Kind(u8),
-    Timeout,
-    Closed,
-}
-
-fn next_frame(stream: &mut UnixStream) -> Frame {
-    let mut header = [0u8; wire::FRAME_HEADER];
-    let mut got = 0;
-    while got < header.len() {
-        match stream.read(&mut header[got..]) {
-            Ok(0) => return Frame::Closed,
-            Ok(n) => got += n,
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                ) && got == 0 =>
-            {
-                return Frame::Timeout;
-            }
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::WouldBlock
-                        | io::ErrorKind::TimedOut
-                        | io::ErrorKind::Interrupted
-                ) => {}
-            Err(_) => return Frame::Closed,
-        }
-    }
-    // Keeper frames carry no payload today; one that does is read past, so a newer keeper stays in step.
-    let len = u32::from_le_bytes([header[1], header[2], header[3], header[4]]) as usize;
-    if len > wire::FRAME_MAX {
-        return Frame::Closed;
-    }
-    let mut rest = vec![0u8; len];
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-    let read = stream.read_exact(&mut rest);
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
-    match read {
-        Ok(()) => Frame::Kind(header[0]),
-        Err(_) => Frame::Closed,
-    }
 }
 
 #[cfg(test)]

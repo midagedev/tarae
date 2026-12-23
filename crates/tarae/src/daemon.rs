@@ -50,10 +50,10 @@ fn refuse(code: &'static str, message: impl Into<String>) -> Refusal {
 
 impl From<io::Error> for Refusal {
     fn from(e: io::Error) -> Refusal {
-        let code = if e.kind() == io::ErrorKind::NotConnected {
-            "session_ended"
-        } else {
-            "io"
+        let code = match e.kind() {
+            io::ErrorKind::NotConnected => "session_ended",
+            io::ErrorKind::WouldBlock => "input_full",
+            _ => "io",
         };
         refuse(code, e.to_string())
     }
@@ -679,21 +679,23 @@ fn attach(
     id: &Value,
     p: &Value,
 ) -> io::Result<()> {
-    struct Joined<'a>(&'a Session, Option<u64>);
+    struct Joined<'a>(&'a Session, Option<u64>, Arc<AtomicBool>);
     impl Drop for Joined<'_> {
         fn drop(&mut self) {
             if let Some(client) = self.1 {
                 self.0.leaves(client);
             }
             self.0.attached.fetch_sub(1, Ordering::Relaxed);
+            self.2.store(true, Ordering::Release);
         }
     }
     session.attached.fetch_add(1, Ordering::Relaxed);
+    let left = Arc::new(AtomicBool::new(false));
     let read_only = p.get("read_only").and_then(Value::as_bool) == Some(true);
     let view = view(p);
     // One that only looks does not change what the program is told, but gets the pictures if it draws them.
     let client = (!read_only).then(|| session.joins(view));
-    let _joined = Joined(session, client);
+    let _joined = Joined(session, client, Arc::clone(&left));
     let (cols, rows) = (uint(p, "cols", 0) as u16, uint(p, "rows", 0) as u16);
     if !read_only && cols > 1 && rows > 0 {
         let _ = session.resize(cols, rows);
@@ -703,7 +705,6 @@ fn attach(
     let answer = json!({"id": &session.id, "label": session.label()});
     json::write_line(&mut out, &json!({"id": id, "result": answer}))?;
 
-    let left = Arc::new(AtomicBool::new(false));
     {
         let (session, left) = (Arc::clone(session), Arc::clone(&left));
         std::thread::Builder::new()
@@ -712,7 +713,9 @@ fn attach(
                 while let Ok((kind, payload)) = crate::attach::read_frame(&mut requests) {
                     let done = match (kind, payload.as_slice()) {
                         _ if read_only => Ok(()),
-                        (from_client::INPUT, bytes) => session.typed_by_person(bytes),
+                        (from_client::INPUT, bytes) => {
+                            session.typed_by_person(bytes, || left.load(Ordering::Acquire))
+                        }
                         (from_client::RESIZE, &[a, b, c, d]) => {
                             let (cols, rows) =
                                 (u16::from_le_bytes([a, b]), u16::from_le_bytes([c, d]));

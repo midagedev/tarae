@@ -174,6 +174,14 @@ returns on `quiet` + no children instead of hanging, and says that is what it re
 - A send before the program is ready waits for `ready` (bounded) instead of typing into the void.
 - A person's draft is not overwritten. All input passes through tarae, so it knows when an attached client has
   typed since the last submit; `send` and `paste` then refuse with `draft_present` unless `--force`.
+- A program that doesn't read its input holds up nobody. Input for it waits in the keeper, up to 16 MiB; `send`, `paste`,
+  `type` and `keys` that don't fit are refused with `input_full` before any of it is typed. The last 64 KiB are for keys, so
+  that a paste that was taken can still be submitted. An attached person's input waits for room instead, on its own
+  connection. The keeper says how much the program has taken (`HOLDS` and `TAKEN` in `wire.rs`), and the daemon never
+  sends it more than it has room for, so it always reads on to the next signal or resize.
+- A keeper from before that says nothing, and stops reading at 4 MiB. The daemon keeps up to 16 MiB more for it, in whole
+  frames, and signals the program itself, after checking that it is still that keeper's child. A resize gets
+  there when the program reads. What such a keeper hasn't taken is lost if the daemon ends.
 
 ## API
 
