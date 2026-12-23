@@ -95,18 +95,40 @@ impl Loan {
 
 /// Whether a person did something with these bytes. A terminal also reports by itself that it has the focus, that it has turned
 /// dark, or where the pointer passes over it.
-pub fn is_use(bytes: &[u8]) -> bool {
-    if matches!(bytes, b"" | b"\x1b[I" | b"\x1b[O") || tarae_vt::dark_in_report(bytes).is_some() {
-        return false;
+pub fn is_use(mut bytes: &[u8]) -> bool {
+    while !bytes.is_empty() {
+        match own_report(bytes) {
+            Some(rest) => bytes = rest,
+            None => return true,
+        }
+    }
+    false
+}
+
+/// What comes after the report that `bytes` begin with, if a terminal makes such a one by itself.
+fn own_report(bytes: &[u8]) -> Option<&[u8]> {
+    let fixed = [
+        b"\x1b[I",
+        b"\x1b[O",
+        tarae_vt::dark_report(true),
+        tarae_vt::dark_report(false),
+    ];
+    if let Some(rest) = fixed.iter().find_map(|it| bytes.strip_prefix(*it)) {
+        return Some(rest);
     }
     let motion = |button: u32| button & 32 != 0 && button & 64 == 0;
     if let Some(rest) = bytes.strip_prefix(b"\x1b[<") {
         let digits = rest.iter().take(4).take_while(|b| b.is_ascii_digit());
-        return !motion(digits.fold(0, |sum, b| sum * 10 + u32::from(b - b'0')));
+        let button = digits.fold(0, |sum, b| sum * 10 + u32::from(b - b'0'));
+        // A read may end in the middle of it.
+        let end = rest.iter().position(|b| matches!(b, b'M' | b'm'));
+        return motion(button).then(|| end.map_or(&[][..], |end| &rest[end + 1..]));
     }
     match bytes.strip_prefix(b"\x1b[M") {
-        Some([button, ..]) => !motion(u32::from(button.saturating_sub(32))),
-        _ => true,
+        Some([button, rest @ ..]) if motion(u32::from(button.saturating_sub(32))) => {
+            Some(rest.get(2..).unwrap_or_default())
+        }
+        _ => None,
     }
 }
 
@@ -123,6 +145,10 @@ mod tests {
             b"\x1b[<35;10;4M",
             b"\x1b[<32;10;4M",
             b"\x1b[MC!!",
+            // One read can bring several.
+            b"\x1b[I\x1b[<35;10;4M\x1b[<35;11;4M",
+            b"\x1b[O\x1b[I",
+            b"\x1b[MC!!\x1b[?997;1n\x1b[O",
         ] {
             assert!(!is_use(bytes), "{bytes:?}");
         }
@@ -136,6 +162,9 @@ mod tests {
             b"\x1b[M !!",
             b"\x1b[M`!!",
             b"\x1b[200~x\x1b[201~",
+            b"\x1b[<35;10;4Ma",
+            b"\x1b[<35;10;4M\x1b[<0;10;4M",
+            b"\x1b[I\r",
         ] {
             assert!(is_use(bytes), "{bytes:?}");
         }
