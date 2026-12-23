@@ -1,0 +1,243 @@
+-- Where positions are in the ring, and what a copy into it leaves as it was.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, at_take, has_some, same_elements
+from Rattle.ring.specs use Holds, loaded, put, stored
+from RattleGenerated.Prelude use List, Some, [], drop, length, min, refl, take, inl, inr, ◌++◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from native.List use
+    get_elem?, get_elem?-eq-none, length-append, length-drop, length-take, length-take_of_le, take-append-drop
+from native.Nat use add-mul-mod_self_right, mod-add-div', mod-eq_of_lt, mod-lt
+from std.Path use ap, sym, ◌∙◌
+
+-- `i` positions after `start`, before the ring's end.
+pub before_end : (start ring i : ℕ) → start % ring + i < ring → (start + i) % ring ≡ start % ring + i
+before_end start ring i small =
+    let parts : start + i ≡ (start % ring + i) + start / ring * ring = omega (mod-add-div' start ring) in
+    ap (λ n. n % ring) parts ∙ add-mul-mod_self_right (start % ring + i) (start / ring) ring ∙ mod-eq_of_lt small
+
+-- And after it, once around.
+pub after_end : (start ring i : ℕ) → ring ≤ start % ring + i → start % ring + i < ring + ring
+    → (start + i) % ring ≡ start % ring + i - ring
+after_end start ring i large small =
+    let parts : start + i ≡ (start % ring + i - ring) + suc (start / ring) * ring =
+      omega (mod-add-div' start ring, large) in
+    let less : start % ring + i - ring < ring = omega only (large, small) in
+    ap (λ n. n % ring) parts ∙ add-mul-mod_self_right (start % ring + i - ring) (suc (start / ring)) ring
+      ∙ mod-eq_of_lt less
+
+-- Two positions with one place are the same, unless a whole ring is between them.
+pub same_place : (ring one other : ℕ) → 0 < ring → one ≤ other → other < one + ring → other % ring ≡ one % ring
+    → other ≡ one
+same_place ring one other positive after near same =
+    let i = other - one in
+    let is : other ≡ one + i = omega only after in
+    let there : (one + i) % ring ≡ one % ring = ap (λ n. n % ring) (sym is) ∙ same in
+    let inside = mod-lt one {m = ring} positive in
+    let cases : (one % ring + i < ring) ⊎ (ring ≤ one % ring + i) = omega in
+    elim cases [
+      | inl small ↦ omega only (is, there, before_end one ring i small)
+      | inr large ↦
+          let twice : one % ring + i < ring + ring = omega only (inside, near, is) in
+          absurd (omega only (there, after_end one ring i large twice, near, is, large))
+    ]
+
+-- ---- One copy
+
+at_later : (list : List ℕ) (from i : ℕ) → get_elem? (drop from list) i ≡ get_elem? list (from + i)
+at_later list zero i = ap (get_elem? list) (let is : i ≡ zero + i = omega in is)
+at_later [] (suc from) i = refl
+at_later (x ∷ list) (suc from) i =
+    at_later list from i ∙ ap (get_elem? (x ∷ list)) (let is : suc (from + i) ≡ suc from + i = omega in is)
+
+pub put_length : (at : ℕ) (part memory : List ℕ) → at + length part ≤ length memory
+    → length (put at part memory) ≡ length memory
+put_length at part memory fits =
+    let front = length-take_of_le at memory omega in
+    let back = length-drop (at + length part) memory in
+    let two = length-append (take at memory ++ part) (drop (at + length part) memory) in
+    let one = length-append (take at memory) part in
+    omega only (fits, front, back, two, one)
+
+pub put_inside : (at : ℕ) (part memory : List ℕ) (i : ℕ) → at + length part ≤ length memory → i < length part
+    → get_elem? (put at part memory) (at + i) ≡ get_elem? part i
+put_inside at part memory i fits inside =
+    let front = length-take_of_le at memory omega in
+    let one = length-append (take at memory) part in
+    at_front (take at memory ++ part) (drop (at + length part) memory) (at + i) (omega only (one, front, inside))
+      ∙ at_back (take at memory) part (at + i) i (omega only front)
+
+pub put_outside : (at : ℕ) (part memory : List ℕ) (i : ℕ) → at + length part ≤ length memory
+    → (i < at) ⊎ (at + length part ≤ i) → get_elem? (put at part memory) i ≡ get_elem? memory i
+put_outside at part memory i fits where_it_is =
+    let front = length-take_of_le at memory omega in
+    let one = length-append (take at memory) part in
+    elim where_it_is [
+      | inl before ↦
+          at_front (take at memory ++ part) (drop (at + length part) memory) i (omega only (one, front, before))
+            ∙ at_front (take at memory) part i (omega only (front, before))
+            ∙ at_take memory at i before
+      | inr after ↦
+          let j = i - (at + length part) in
+          at_back (take at memory ++ part) (drop (at + length part) memory) i j (omega only (one, front, after))
+            ∙ at_later memory (at + length part) j
+            ∙ ap (get_elem? memory) (let is : (at + length part) + j ≡ i = omega only after in is)
+    ]
+
+-- ---- A write, which may go around
+
+pub write_holds : (start ring off count : ℕ) (memory before bytes : List ℕ)
+    → 0 < ring → off ≡ start % ring → count ≡ min (length bytes) (ring - off)
+    → length bytes ≤ ring → start ≡ length before
+    → Holds ring (start + length bytes) memory before
+    → Holds ring (start + length bytes) (stored memory off count bytes) (before ++ bytes)
+write_holds start ring off count memory before bytes positive off_is count_is fits start_is (size, held) = (whole, each)
+  where
+    inside : off < ring
+    inside = omega only (off_is, mod-lt start {m = ring} positive)
+
+    one : List ℕ
+    one = take count bytes
+
+    two : List ℕ
+    two = drop count bytes
+
+    long_one : length one ≡ count
+    long_one = length-take_of_le count bytes (omega only count_is)
+
+    long_two : length two ≡ length bytes - count
+    long_two = length-drop count bytes
+
+    first : List ℕ
+    first = put off one memory
+
+    fits_one : off + length one ≤ length memory
+    fits_one = omega only (long_one, count_is, size, inside)
+
+    first_long : length first ≡ length memory
+    first_long = put_length off one memory fits_one
+
+    fits_two : 0 + length two ≤ length first
+    fits_two = omega only (long_two, count_is, first_long, size, fits, inside)
+
+    whole : length (put 0 two first) ≡ ring
+    whole = put_length 0 two first fits_two ∙ first_long ∙ size
+
+    -- What was there and isn't overwritten.
+    old : (position byte : ℕ) → position < length before → get_elem? before position ≡ Some byte
+        → start + length bytes ≤ position + ring → get_elem? (put 0 two first) (position % ring) ≡ Some byte
+    old position byte earlier is near =
+        let place = position % ring in
+        let less : place < ring = mod-lt position {m = ring} positive in
+        let elsewhere : (i : ℕ) → i < length bytes → (start + i) % ring ≡ place → ⊥ = λ i among there.
+          let same = same_place ring position (start + i) positive (omega only (start_is, earlier))
+            (omega only (near, among)) there in
+          absurd (omega only (same, start_is, earlier)) in
+        let not_one : (place < off) ⊎ (off + length one ≤ place) =
+          elim (let cases : (place < off) ⊎ (off ≤ place) = omega in cases) [
+            | inl before_it ↦ inl before_it
+            | inr from_it ↦
+                elim (let cases : (off + length one ≤ place) ⊎ (place < off + length one) = omega in cases) [
+                  | inl after_it ↦ inr after_it
+                  | inr among ↦
+                      let i = place - off in
+                      absurd (elsewhere i (omega only (among, from_it, long_one, count_is))
+                        (before_end start ring i (omega only (off_is, from_it, less)) ∙ omega only (off_is, from_it)))
+                ]
+          ] in
+        let not_two : 0 + length two ≤ place =
+          elim (let cases : (0 + length two ≤ place) ⊎ (place < length two) = omega in cases) [
+            | inl after_it ↦ after_it
+            | inr among ↦
+                let i = count + place in
+                let around : start % ring + i ≡ ring + place = omega only (off_is, among, long_two, count_is, inside) in
+                absurd (elsewhere i (omega only (among, long_two))
+                  (after_end start ring i (omega only around) (omega only (around, less)) ∙ omega only around))
+          ] in
+        put_outside 0 two first place fits_two (inr not_two) ∙ put_outside off one memory place fits_one not_one
+          ∙ held position byte is near
+
+    new : (i byte : ℕ) → get_elem? bytes i ≡ Some byte → get_elem? (put 0 two first) ((start + i) % ring) ≡ Some byte
+    new i byte is =
+        let among : i < length bytes = at_bound bytes i is in
+        elim (let cases : (i < count) ⊎ (count ≤ i) = omega in cases) [
+          | inl early ↦
+              let there : (start + i) % ring ≡ off + i =
+                before_end start ring i (omega only (off_is, early, count_is)) ∙ omega only off_is in
+              ap (get_elem? (put 0 two first)) there
+                ∙ put_outside 0 two first (off + i) fits_two (inr (omega only (long_two, count_is, inside, fits)))
+                ∙ put_inside off one memory i fits_one (omega only (long_one, early))
+                ∙ at_take bytes count i early ∙ is
+          | inr late ↦
+              let j = i - count in
+              let full : count ≡ ring - off = omega only (count_is, among, late) in
+              let there : (start + i) % ring ≡ 0 + j =
+                after_end start ring i (omega only (off_is, late, full, inside))
+                  (omega only (off_is, among, fits, inside)) ∙ omega only (off_is, late, full, inside) in
+              ap (get_elem? (put 0 two first)) there
+                ∙ put_inside 0 two first j fits_two (omega only (long_two, among, late))
+                ∙ at_later bytes count j
+                ∙ ap (get_elem? bytes) (let same : count + j ≡ i = omega only late in same) ∙ is
+        ]
+
+    each : (position byte : ℕ) → get_elem? (before ++ bytes) position ≡ Some byte
+        → start + length bytes ≤ position + ring → get_elem? (put 0 two first) (position % ring) ≡ Some byte
+    each position byte is near =
+        elim (let cases : (position < length before) ⊎ (length before ≤ position) = omega in cases) [
+          | inl earlier ↦ old position byte earlier (sym (at_front before bytes position earlier) ∙ is) near
+          | inr later ↦
+              let i = position - length before in
+              let same : position ≡ start + i = omega only (later, start_is) in
+              ap (λ n. get_elem? (put 0 two first) (n % ring)) same
+                ∙ new i byte (sym (at_back before bytes position i (omega only later)) ∙ is)
+        ]
+
+-- ---- A read, which may go around too
+
+pub read_whole : (start ring off count len claim : ℕ) (memory whole : List ℕ)
+    → 0 < ring → off ≡ start % ring → count ≡ min len (ring - off) → len ≤ ring
+    → Holds ring claim memory whole → claim ≤ start + ring → start + len ≤ length whole
+    → loaded memory off count len ≡ take len (drop start whole)
+read_whole start ring off count len claim memory whole positive off_is count_is fits (size, held) near there =
+    same_elements _ _ λ i. elim (let cases : (i < len) ⊎ (len ≤ i) = omega in cases) [
+      | inl among ↦
+          let (byte, is) = has_some whole (start + i) (omega only (among, there)) in
+          from_memory i byte among (held (start + i) byte is (omega only near))
+            ∙ sym (at_take (drop start whole) len i among ∙ at_later whole start i ∙ is)
+      | inr beyond ↦
+          get_elem?-eq-none (loaded memory off count len) (omega only (long, beyond))
+            ∙ sym (get_elem?-eq-none (take len (drop start whole))
+              (omega only (length-take len (drop start whole), beyond)))
+    ]
+  where
+    inside : off < ring
+    inside = omega only (off_is, mod-lt start {m = ring} positive)
+
+    one : List ℕ
+    one = take count (drop off memory)
+
+    long_one : length one ≡ count
+    long_one = length-take_of_le count (drop off memory) (omega only (length-drop off memory, size, count_is))
+
+    long : length (one ++ take (len - count) memory) ≡ len
+    long = omega only (length-append one (take (len - count) memory), long_one, count_is, size, fits,
+      length-take (len - count) memory)
+
+    from_memory : (i byte : ℕ) → i < len → get_elem? memory ((start + i) % ring) ≡ Some byte
+        → get_elem? (one ++ take (len - count) memory) i ≡ Some byte
+    from_memory i byte among is =
+        elim (let cases : (i < count) ⊎ (count ≤ i) = omega in cases) [
+          | inl early ↦
+              let place : (start + i) % ring ≡ off + i =
+                before_end start ring i (omega only (off_is, early, count_is)) ∙ omega only off_is in
+              at_front one (take (len - count) memory) i (omega only (long_one, early))
+                ∙ at_take (drop off memory) count i early ∙ at_later memory off i
+                ∙ ap (get_elem? memory) (sym place) ∙ is
+          | inr late ↦
+              let j = i - count in
+              let full : count ≡ ring - off = omega only (count_is, among, late) in
+              let place : (start + i) % ring ≡ j =
+                after_end start ring i (omega only (off_is, late, full, inside))
+                  (omega only (off_is, among, fits, inside)) ∙ omega only (off_is, late, full, inside) in
+              at_back one (take (len - count) memory) i j (omega only (long_one, late))
+                ∙ at_take memory (len - count) j (omega only (among, late))
+                ∙ ap (get_elem? memory) (sym place) ∙ is
+        ]

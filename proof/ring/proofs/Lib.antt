@@ -1,0 +1,65 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Numbers
+pub mod Ring
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Numbers.Int use TrueIf
+from Rattle.core.specs.Numbers.Unsigned use IsPowerOfTwo
+from Rattle.ring.crate.needs use
+    impl-Layout-geometry-returns-goal, place-returns-clause-offset-goal, place-returns-clause-reads-goal,
+    place-returns-clause-writes-goal
+from Rattle.ring.crate.proofs.Ring use read_whole, write_holds
+from Rattle.ring.crate.proofs.Numbers use by_eight, lowest, made_odd
+from Rattle.ring.specs use Holds, stored
+from RattleGenerated.Prelude use bit_and, length, min, refl, ◌++◌, ◌≡◌
+from native.Bits use bit_and-two-pow-sub-one, two-pow-pos
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto, lowest, made_odd)
+
+masked : (start ring mask : ℕ) (power : (exponent : ℕ) × (ring ≡ 2 ^ exponent)) → mask + 1 ≡ ring
+    → bit_and start mask ≡ start % ring
+masked start ring mask (exponent, is) next =
+    ap (bit_and start) (let same : mask ≡ 2 ^ exponent - 1 = omega only (is, next) in same)
+      ∙ bit_and-two-pow-sub-one exponent start ∙ ap (λ n. start % n) (sym is)
+
+pub impl-Layout-geometry-returns {𝓁} : impl-Layout-geometry-returns-goal {𝓁}
+impl-Layout-geometry-returns known =
+    let layout = known.args.self.now in
+    let power = subst (λ it. TrueIf it (IsPowerOfTwo layout.ring_bytes)) known.if-not-is_power_of_two.is
+      known.is_power_of_two.ensures.value in
+    let sizes : (64 ≤ layout.ring_bytes) × (layout.ring_bytes ≤ 2 ^ 40) =
+      grind (known.contains.ensures.value, known.new.ensures.value, known.if-not-contains.is) in
+    let eighths : layout.checkpoint_bytes % 8 ≡ 0 = grind (known.is_multiple_of.ensures.value, known.if-not-is_multiple_of.is) in
+    let ring : layout.ring_bytes % 8 ≡ 0 = by_eight layout.ring_bytes power (omega only sizes) in
+    ((power, sizes.0, sizes.1, eighths, omega only known.if-checkpoint-gt4294967296.is), refl, refl, omega only sizes,
+      (512, 512 + known.slot_bytes.result, refl, refl, omega only known.slot_bytes.is,
+        omega only (known.slot_bytes.is, known.ring_off.is)),
+      refl,
+      omega only (known.slot_bytes.is, known.ring_off.is, eighths),
+      omega only (known.slot_bytes.is, known.ring_off.is, eighths, ring))
+
+pub place-returns-clause-offset {𝓁} : place-returns-clause-offset-goal {𝓁}
+place-returns-clause-offset known =
+    known.off.is ∙ masked known.args.start known.args.ring known.args.mask known.requires.power known.requires.mask
+
+pub place-returns-clause-writes {𝓁} : place-returns-clause-writes-goal {𝓁}
+place-returns-clause-writes known memory before bytes long fits start_is held =
+    subst (λ len. Holds known.args.ring (known.args.start + len)
+        (stored memory known.off.result known.min.result bytes) (before ++ bytes)) long
+      (write_holds known.args.start known.args.ring known.off.result known.min.result memory before bytes
+        (omega only known.requires.mask)
+        (known.off.is ∙ masked _ _ _ known.requires.power known.requires.mask)
+        (known.min.ensures.value ∙ ap (λ len. min len (known.args.ring - known.off.result)) (sym long))
+        (omega only (long, fits)) start_is
+        (subst (λ len. Holds known.args.ring (known.args.start + len) memory before) (sym long) held))
+
+pub place-returns-clause-reads {𝓁} : place-returns-clause-reads-goal {𝓁}
+place-returns-clause-reads known claim memory whole held near there fits =
+    read_whole known.args.start known.args.ring known.off.result known.min.result known.args.len claim memory whole
+      (omega only known.requires.mask)
+      (known.off.is ∙ masked _ _ _ known.requires.power known.requires.mask)
+      known.min.ensures.value fits held near there

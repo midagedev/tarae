@@ -34,6 +34,7 @@ use crate::layout::{
     OFF_MODES, OFF_WAITING, SLOT_HEADER_BYTES, SLOT_LEN, SLOT_POS, SLOT_SEQ, SLOT_SUM,
 };
 use crate::modes::Modes;
+use crate::place;
 use crate::sys::{self, Access, Mapping};
 use std::fmt;
 use std::io;
@@ -183,23 +184,19 @@ impl Shared {
     /// The oldest position not touched by any write, finished or in progress.
     fn floor(&self, head: u64) -> u64 {
         let claim = self.map.word(OFF_CLAIM).load(Relaxed);
-        claim.max(head).saturating_sub(self.geo.ring as u64)
+        place::floor(claim, head, self.geo.ring)
     }
 
     fn read_at(&self, pos: u64, buf: &mut [u8]) -> Result<usize, Lapped> {
         let head = self.head();
         let floor = self.floor(head);
-        if pos < floor {
-            return Err(Lapped { oldest: floor });
-        }
-        if pos >= head {
+        // At most a whole ring, whatever a hostile writer put in `head`.
+        let len = place::readable(pos, head, floor, buf.len())?;
+        if len == 0 {
             return Ok(0);
         }
-        // `floor <= pos < head` gives `head - pos <= ring`, whatever a hostile writer put in `head`.
-        let len = usize::try_from(head - pos).map_or(buf.len(), |avail| avail.min(buf.len()));
         let buf = &mut buf[..len];
-        let off = (pos & self.geo.mask) as usize;
-        let first = len.min(self.geo.ring - off);
+        let (off, first) = place::place(pos, len, self.geo.ring, self.geo.mask);
         self.map.load(self.geo.ring_off + off, &mut buf[..first]);
         self.map.load(self.geo.ring_off, &mut buf[first..]);
         // Order the copy before the look at `claim`; pairs with the barrier in `Writer::write`.
@@ -230,7 +227,7 @@ impl Shared {
 
     fn read_slot(&self, index: usize) -> Option<(u64, Vec<u8>)> {
         let seq = self.slot(index, SLOT_SEQ).load(SeqCst);
-        if seq == 0 || seq & 1 == 1 {
+        if !place::is_complete(seq) {
             return None; // never written, or a write is (or died) in progress
         }
         let pos = self.slot(index, SLOT_POS).load(Relaxed);
@@ -251,8 +248,8 @@ impl Shared {
     }
 
     fn read_checkpoint(&self) -> Option<(u64, Vec<u8>)> {
-        let newer =
-            usize::from(self.slot(1, SLOT_SEQ).load(SeqCst) > self.slot(0, SLOT_SEQ).load(SeqCst));
+        let second = self.slot(1, SLOT_SEQ).load(SeqCst);
+        let newer = place::newer_slot(self.slot(0, SLOT_SEQ).load(SeqCst), second);
         self.read_slot(newer).or_else(|| self.read_slot(newer ^ 1))
     }
 
@@ -263,17 +260,8 @@ impl Shared {
                 capacity: self.geo.checkpoint,
             });
         }
-        let seqs = [
-            self.slot(0, SLOT_SEQ).load(SeqCst),
-            self.slot(1, SLOT_SEQ).load(SeqCst),
-        ];
-        // Never the slot a reader would pick: take the one a dead write left odd, else the older one.
-        let target = match (seqs[0] & 1, seqs[1] & 1) {
-            (1, 0) => 0,
-            (0, 1) => 1,
-            _ => usize::from(seqs[1] < seqs[0]),
-        };
-        let writing = (seqs[0].max(seqs[1]) | 1).wrapping_add(2);
+        let first = self.slot(0, SLOT_SEQ).load(SeqCst);
+        let (target, writing) = place::slot_to_write(first, self.slot(1, SLOT_SEQ).load(SeqCst));
         let done = writing.wrapping_add(1);
         self.slot(target, SLOT_SEQ).store(writing, Relaxed);
         fence(SeqCst);
@@ -376,8 +364,7 @@ impl Writer {
         fence(SeqCst);
         let kept = &bytes[bytes.len().saturating_sub(geo.ring)..];
         let start = end.wrapping_sub(kept.len() as u64);
-        let off = (start & geo.mask) as usize;
-        let first = kept.len().min(geo.ring - off);
+        let (off, first) = place::place(start, kept.len(), geo.ring, geo.mask);
         map.store(geo.ring_off + off, &kept[..first]);
         map.store(geo.ring_off, &kept[first..]);
         // SeqCst: one half of the wake-up handshake, see `reader_waiting`.

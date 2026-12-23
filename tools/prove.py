@@ -276,7 +276,8 @@ def check_broken(name, tools):
     """No function's proof sees another's body, so one run can have a broken place in each function."""
     waiting, rounds = list(broken(name)), []
     count = len(waiting)
-    missing = set(proved_functions(name)) - {it[0] for it in waiting}
+    promises = r"fn (\w+)(?:(?!^[ \t]*// body)[\s\S])*?^\s*ensures"
+    missing = set(re.findall(promises, read(os.path.join(PROOF, name, "lib.rt.in")), re.M)) - {it[0] for it in waiting}
     if missing:
         fail(f"{name}/broken has nothing for {', '.join(sorted(missing))}")
     while waiting:

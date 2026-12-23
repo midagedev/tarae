@@ -1,0 +1,80 @@
+//! The ring's arithmetic: which offsets a header can lead to, where bytes go, and which of them are still whole.
+
+#![total]
+#![targets("aarch64-macos", "x86_64-linux")]
+
+use std::io;
+
+// item tarae-ring/src/layout.rs HEADER_BYTES
+// item tarae-ring/src/layout.rs SLOT_HEADER_BYTES
+// item tarae-ring/src/layout.rs MIN_RING_BYTES
+// item tarae-ring/src/layout.rs MAX_RING_BYTES
+// item tarae-ring/src/layout.rs MAX_CHECKPOINT_BYTES
+
+#[derive(Clone, Copy)]
+// item tarae-ring/src/layout.rs Layout
+
+#[derive(Clone, Copy)]
+// item tarae-ring/src/layout.rs Geometry
+
+#[derive(Clone, Copy)]
+// item tarae-ring/src/ring.rs Lapped
+
+fn invalid(what: &'static str) -> io::Error
+// body tarae-ring/src/layout.rs
+
+impl Layout {
+    pub(crate) fn geometry(&self) -> io::Result<Geometry>
+        ensures { elim result [ Ok geo ↦ specs.IsGeometry self.now geo | Err _ ↦ specs.IsLayout self.now → ⊥ ] }
+    // body tarae-ring/src/layout.rs
+}
+
+pub(crate) fn floor(claim: u64, head: u64, ring: usize) -> u64
+    ensures value { result ≡ max claim head - ring }
+    ensures alone {
+        0 < ring → (wanted other : ℕ) → result ≤ wanted → wanted ≤ other → other < max claim head
+        → other % ring ≡ wanted % ring → other ≡ wanted
+    }
+// body tarae-ring/src/place.rs
+
+pub(crate) fn readable(pos: u64, head: u64, floor: u64, want: usize) -> Result<usize, Lapped>
+    ensures {
+        elim result [
+          | Ok count ↦ (floor ≤ pos) × (count ≡ min want (head - pos))
+          | Err lapped ↦ (pos < floor) × (lapped.oldest ≡ floor)
+        ]
+    }
+// body tarae-ring/src/place.rs
+
+pub(crate) fn place(start: u64, len: usize, ring: usize, mask: u64) -> (usize, usize)
+    requires power { specs.IsPower ring }
+    requires mask { mask + 1 ≡ ring }
+    ensures offset { result.0 ≡ start % ring }
+    ensures count { result.1 ≡ min len (ring - result.0) }
+    ensures inside { result.0 + result.1 ≤ ring }
+    ensures writes {
+        (memory before bytes : List ℕ) → length bytes ≡ len → len ≤ ring → start ≡ length before
+        → specs.Holds ring (start + len) memory before
+        → specs.Holds ring (start + len) (specs.stored memory result.0 result.1 bytes) (before ++ bytes)
+    }
+    ensures reads {
+        (claim : ℕ) (memory whole : List ℕ) → specs.Holds ring claim memory whole → claim ≤ start + ring
+        → start + len ≤ length whole → len ≤ ring
+        → specs.loaded memory result.0 result.1 len ≡ take len (drop start whole)
+    }
+// body tarae-ring/src/place.rs
+
+pub(crate) fn is_complete(seq: u64) -> bool
+    ensures { result ≡ specs.is_complete seq }
+// body tarae-ring/src/place.rs
+
+pub(crate) fn newer_slot(first: u64, second: u64) -> usize
+    ensures { result ≡ specs.newer first second }
+// body tarae-ring/src/place.rs
+
+pub(crate) fn slot_to_write(first: u64, second: u64) -> (usize, u64)
+    requires { max first second < 2 ^ 63 }
+    ensures begun { specs.is_complete result.1 ≡ false }
+    ensures newest { max first second < result.1 }
+    ensures keeps { first ≢ second → specs.Keeps first second result.0 result.1 }
+// body tarae-ring/src/place.rs

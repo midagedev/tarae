@@ -1,0 +1,19 @@
+-- The lowest bit, and multiples of 8.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use bit_and, bit_or, ◌≡◌
+from native.Bits use bit_and-two-pow-sub-one, bit_or-add-bit_and
+from native.Nat use pow-suc, pow-zero
+
+pub lowest : (n : ℕ) → bit_and n 1 ≡ n % 2
+lowest = bit_and-two-pow-sub-one 1
+
+pub made_odd : (n : ℕ) → bit_or n 1 ≡ n + 1 - n % 2
+made_odd n = omega (bit_or-add-bit_and n 1, lowest n)
+
+-- A power of two from 8 up is a multiple of 8.
+pub by_eight : (ring : ℕ) (power : (exponent : ℕ) × (ring ≡ 2 ^ exponent)) → 8 ≤ ring → ring % 8 ≡ 0
+by_eight ring (zero, is) large = absurd (omega only (is, large, pow-zero 2))
+by_eight ring (suc zero, is) large = absurd (omega only (is, large, pow-suc 2 0, pow-zero 2))
+by_eight ring (suc (suc zero), is) large = absurd (omega only (is, large, pow-suc 2 1, pow-suc 2 0, pow-zero 2))
+by_eight ring (suc (suc (suc k)), is) large =
+    omega only (is, pow-suc 2 (suc (suc k)), pow-suc 2 (suc k), pow-suc 2 k)

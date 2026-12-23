@@ -82,6 +82,7 @@ mod c;
 mod layout;
 mod mem;
 pub mod modes;
+mod place;
 mod ring;
 mod sys;
 

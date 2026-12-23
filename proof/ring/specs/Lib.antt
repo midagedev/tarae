@@ -1,0 +1,77 @@
+-- What the contracts in lib.rt.in mean. A position counts every byte ever written, and a place is an offset in the ring.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.ring.types use Geometry, Layout
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, length, ltb, not, take, false, true, ◌&&◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌
+from native.List use get_elem?
+
+abbrev pub IsPower : ℕ → Type 0
+IsPower n = (exponent : ℕ) × (n ≡ 2 ^ exponent)
+
+-- ---- Sizes and offsets
+
+abbrev pub IsLayout : Layout → Type 0
+IsLayout layout =
+    IsPower layout.ring_bytes
+    × (64 ≤ layout.ring_bytes) × (layout.ring_bytes ≤ 2 ^ 40)
+    × (layout.checkpoint_bytes % 8 ≡ 0) × (layout.checkpoint_bytes ≤ 2 ^ 32)
+
+-- The layout is a valid one. The header, the two slots and the ring follow each other, each at a multiple of 8, and
+-- nothing is left over: so none overlaps another, and what is inside of one of them is inside of the mapping.
+abbrev pub IsGeometry : Layout → Geometry → Type 0
+IsGeometry layout geo =
+    IsLayout layout
+    × (geo.ring ≡ layout.ring_bytes)
+    × (geo.checkpoint ≡ layout.checkpoint_bytes)
+    × (geo.mask + 1 ≡ geo.ring)
+    × ((first second : ℕ) × (geo.slots ≡ first ∷ second ∷ [])
+      × (first ≡ 512) × (second ≡ first + 32 + geo.checkpoint) × (geo.ring_off ≡ second + 32 + geo.checkpoint))
+    × (geo.total ≡ geo.ring_off + geo.ring)
+    × (geo.ring_off % 8 ≡ 0) × (geo.total % 8 ≡ 0)
+
+-- ---- The ring's bytes
+
+-- The place of each position that is less than a ring before `claim` has the byte that was written at that position.
+-- `whole` is everything ever written.
+abbrev pub Holds : (ring claim : ℕ) (memory whole : List ℕ) → Type 0
+Holds ring claim memory whole =
+    (length memory ≡ ring)
+    × ((position byte : ℕ) → get_elem? whole position ≡ Some byte → claim ≤ position + ring
+      → get_elem? memory (position % ring) ≡ Some byte)
+
+abbrev pub put : (at : ℕ) (part memory : List ℕ) → List ℕ
+put at part memory = take at memory ++ part ++ drop (at + length part) memory
+
+-- The memory after `count` of the bytes are copied to `off` and the others to the beginning.
+abbrev pub stored : (memory : List ℕ) (off count : ℕ) (bytes : List ℕ) → List ℕ
+stored memory off count bytes = put 0 (drop count bytes) (put off (take count bytes) memory)
+
+abbrev pub loaded : (memory : List ℕ) (off count len : ℕ) → List ℕ
+loaded memory off count len = take count (drop off memory) ++ take (len - count) memory
+
+-- ---- Checkpoints: the sequence numbers of the two slots
+
+abbrev pub is_complete : ℕ → Bool
+is_complete seq = not (eqb seq 0) && eqb (seq % 2) 0
+
+abbrev pub newer : (first second : ℕ) → ℕ
+newer first second = cond (ltb first second) 1 0
+
+-- The slot that a reader takes: the newer one if that was written to its end, or else the other one if that was.
+abbrev pub taken : (first second : ℕ) → Option ℕ
+taken first second =
+    cond (ltb first second)
+      (cond (is_complete second) (Some 1) (cond (is_complete first) (Some 0) None))
+      (cond (is_complete first) (Some 0) (cond (is_complete second) (Some 1) None))
+
+abbrev pub taken_with : (first second target seq : ℕ) → Option ℕ
+taken_with first second target seq = cond (eqb target 0) (taken seq second) (taken first seq)
+
+-- The slot to write isn't the one that a reader takes. While it is written, or if that never ends, a reader takes the
+-- same one as before, and once it is complete that one.
+abbrev pub Keeps : (first second target writing : ℕ) → Type 0
+Keeps first second target writing =
+    (target < 2)
+    × (taken first second ≢ Some target)
+    × (taken_with first second target writing ≡ taken first second)
+    × (taken_with first second target (writing + 1) ≡ Some target)
