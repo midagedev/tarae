@@ -30,7 +30,7 @@ pub const PROC_PIDTBSDINFO: c_int = 3;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct sigaction {
-    pub sa_sigaction: usize,
+    pub sa_sigaction: Option<extern "C" fn(c_int)>,
     pub sa_mask: sigset_t,
     pub sa_flags: c_int,
 }
@@ -91,8 +91,40 @@ unsafe extern "C" {
     #[link_name = "__error"]
     pub fn errno() -> *mut c_int;
     pub fn accept(socket: c_int, address: *mut c_void, len: *mut u32) -> c_int;
-    fn fcntl(fd: c_int, command: c_int, ...) -> c_int;
-    fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;
+    // Variadic, without `...`, which Rattle refuses even where a `cfg` is false. On arm64 a variadic argument is always
+    // on the stack, in 8 bytes of its own, so these fill the registers before it.
+    #[cfg(target_arch = "aarch64")]
+    #[link_name = "fcntl"]
+    fn fcntl_filled(
+        fd: c_int,
+        command: c_int,
+        x2: usize,
+        x3: usize,
+        x4: usize,
+        x5: usize,
+        x6: usize,
+        x7: usize,
+        value: i64,
+    ) -> c_int;
+    #[cfg(target_arch = "aarch64")]
+    #[link_name = "ioctl"]
+    fn ioctl_filled(
+        fd: c_int,
+        request: c_ulong,
+        x2: usize,
+        x3: usize,
+        x4: usize,
+        x5: usize,
+        x6: usize,
+        x7: usize,
+        value: i64,
+    ) -> c_int;
+    #[cfg(not(target_arch = "aarch64"))]
+    #[link_name = "fcntl"]
+    fn fcntl_plain(fd: c_int, command: c_int, value: i64) -> c_int;
+    #[cfg(not(target_arch = "aarch64"))]
+    #[link_name = "ioctl"]
+    fn ioctl_plain(fd: c_int, request: c_ulong, value: i64) -> c_int;
     #[link_name = "sigaction"]
     pub fn set_sigaction(signal: c_int, new: *const sigaction, old: *mut sigaction) -> c_int;
     pub fn sigaddset(set: *mut sigset_t, signal: c_int) -> c_int;
@@ -114,26 +146,44 @@ unsafe extern "C" {
     ) -> c_int;
 }
 
+unsafe fn fcntl(fd: c_int, command: c_int, value: i64) -> c_int {
+    #[cfg(target_arch = "aarch64")]
+    // SAFETY: the caller's. The filling isn't looked at.
+    return unsafe { fcntl_filled(fd, command, 0, 0, 0, 0, 0, 0, value) };
+    #[cfg(not(target_arch = "aarch64"))]
+    // SAFETY: the caller's.
+    return unsafe { fcntl_plain(fd, command, value) };
+}
+
+unsafe fn ioctl(fd: c_int, request: c_ulong, value: i64) -> c_int {
+    #[cfg(target_arch = "aarch64")]
+    // SAFETY: the caller's. The filling isn't looked at.
+    return unsafe { ioctl_filled(fd, request, 0, 0, 0, 0, 0, 0, value) };
+    #[cfg(not(target_arch = "aarch64"))]
+    // SAFETY: the caller's.
+    return unsafe { ioctl_plain(fd, request, value) };
+}
+
 /// # Safety
 /// As `fcntl`, with a command that takes no argument.
 pub unsafe fn fcntl_get(fd: c_int, command: c_int) -> c_int {
-    unsafe { fcntl(fd, command) }
+    unsafe { fcntl(fd, command, 0) }
 }
 
 /// # Safety
 /// As `fcntl`, with a command that takes an `int`.
 pub unsafe fn fcntl_set(fd: c_int, command: c_int, value: c_int) -> c_int {
-    unsafe { fcntl(fd, command, value) }
+    unsafe { fcntl(fd, command, value.into()) }
 }
 
 /// # Safety
 /// As `ioctl`, with a request that takes an `int`.
 pub unsafe fn ioctl_int(fd: c_int, request: c_ulong, value: c_int) -> c_int {
-    unsafe { ioctl(fd, request, value) }
+    unsafe { ioctl(fd, request, value.into()) }
 }
 
 /// # Safety
 /// As `ioctl`, with a request that reads or writes one `winsize`.
 pub unsafe fn ioctl_winsize(fd: c_int, request: c_ulong, size: *mut winsize) -> c_int {
-    unsafe { ioctl(fd, request, size) }
+    unsafe { ioctl(fd, request, size as i64) }
 }

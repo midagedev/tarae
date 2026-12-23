@@ -140,7 +140,7 @@ fn reserve_shm(file: &File, len: usize) -> io::Result<()> {
         match unsafe { c::posix_fallocate(file.as_raw_fd(), 0, len) } {
             0 => return Ok(()),
             c::EINTR => {}
-            errno => return Err(io::Error::from_raw_os_error(errno)),
+            errno => return Err(c::error_of(errno)),
         }
     }
 }

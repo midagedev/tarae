@@ -538,7 +538,7 @@ fn signal_pipe() -> io::Result<OwnedFd> {
     // SAFETY: the handler only calls write(2); zeroed sigaction is a valid starting value.
     unsafe {
         let mut action: c::sigaction = std::mem::zeroed();
-        action.sa_sigaction = on_signal as extern "C" fn(std::ffi::c_int) as usize;
+        action.sa_sigaction = Some(on_signal);
         action.sa_flags = c::SA_RESTART | c::SA_NOCLDSTOP;
         c::sigemptyset(&mut action.sa_mask);
         c::set_sigaction(c::SIGCHLD, &action, std::ptr::null_mut());

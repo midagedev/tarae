@@ -160,12 +160,12 @@ fn spawn(
 
         let mut failed = c::posix_spawn_file_actions_init(&mut actions);
         if failed != 0 {
-            return Err(io::Error::from_raw_os_error(failed));
+            return Err(c::error_of(failed));
         }
         failed = c::posix_spawnattr_init(&mut attributes);
         if failed != 0 {
             c::posix_spawn_file_actions_destroy(&mut actions);
-            return Err(io::Error::from_raw_os_error(failed));
+            return Err(c::error_of(failed));
         }
         // A `dup2` onto itself also clears the mark that would close it.
         for (to, from) in (0..).zip(streams) {
@@ -197,7 +197,7 @@ fn spawn(
         failed
     };
     if failed != 0 {
-        return Err(io::Error::from_raw_os_error(failed));
+        return Err(c::error_of(failed));
     }
     Ok(pid)
 }

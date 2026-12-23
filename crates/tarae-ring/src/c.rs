@@ -54,11 +54,41 @@ unsafe extern "C" {
     pub(crate) fn posix_fallocate(fd: c_int, offset: i64, len: i64) -> c_int;
 }
 
+/// The error for a number of this system. On macOS, Rattle's library reads the number as Linux's, where 35, which is
+/// `EAGAIN` here, is a deadlock. The two agree up to 34 but for 11.
+pub(crate) fn error_of(number: c_int) -> std::io::Error {
+    use std::io::{Error, ErrorKind};
+    let own = Error::from_raw_os_error(number);
+    if cfg!(not(target_os = "macos"))
+        || Error::from_raw_os_error(35).kind() == ErrorKind::WouldBlock
+    {
+        return own;
+    }
+    Error::from_raw_os_error(match number {
+        ..=34 if number != 11 => return own,
+        11 => 35,
+        35 => 11,
+        // Not supported, address in use, no buffer space, reset, not connected, timed out, refused.
+        45 => 95,
+        48 => 98,
+        55 => 105,
+        54 => 104,
+        57 => 107,
+        60 => 110,
+        61 => 111,
+        // Too many links, a name too long, a directory that isn't empty.
+        62 => 40,
+        63 => 36,
+        66 => 39,
+        _ => 5,
+    })
+}
+
 /// What the last failed call of these functions left in `errno`. `std::io::Error::last_os_error` isn't in Rattle's
 /// library. Ask at once: the next call may change it.
 pub(crate) fn last_error() -> std::io::Error {
     // SAFETY: the C library's pointer to this thread's `errno`.
-    std::io::Error::from_raw_os_error(unsafe { *errno() })
+    error_of(unsafe { *errno() })
 }
 
 #[cfg(test)]

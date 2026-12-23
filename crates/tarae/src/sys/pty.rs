@@ -180,7 +180,7 @@ pub fn spawn(cmd: &Command<'_>) -> Result<Child, SpawnError> {
         let step = STEPS.get(buf[0] as usize).copied().unwrap_or("start");
         return Err(SpawnError {
             step,
-            source: io::Error::from_raw_os_error(errno),
+            source: c::error_of(errno),
         });
     }
     Ok(Child { pid, master })

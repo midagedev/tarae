@@ -9,7 +9,9 @@ what works, what it took, and how the two compare.
   prebuilt Rattle; `.github/workflows/rattle.yml` pins one (commit 3237c1496) by its hash.
 - The build is `--unproved`. Nothing about tarae is proved, and Rattle's proofs about its own library say nothing
   about how tarae uses it.
-- No program for macOS or for arm64 Linux has been made with Rattle. Those are rustc's.
+- On an Apple silicon Mac the same source compiles with [punnerud/rattle-macos](https://github.com/punnerud/rattle-macos)
+  (release 2026-12-22b), whose compiler is a port and not Anthropic's. It keeps sessions, and 3 MB typed at once arrives
+  whole. The test suites haven't run against that build. Nothing for arm64 Linux has been made with Rattle.
 - The unit tests inside the crates have only run as rustc's builds. Rattle's programs are tested from outside, as below.
 
 ## What is tested
@@ -43,10 +45,11 @@ Rattle has a standard library of its own, which cannot start a process, and it r
   `nothing_that_the_caller_had_open_is_kept` failed on the old build.
 - `sys::listener` is the listening socket.
 - On Linux the keeper learns of its child's end from a `signalfd`, since C cannot call a Rattle function as a signal
-  handler. macOS keeps the handler and its pipe.
-- A variadic C function is declared once for each list of arguments. That is right for the ABI of x86-64 and arm64 Linux
-  and wrong for Apple's arm64, so macOS has its own files (`c/macos.rs`) with `...`, which Rattle's parser refuses even
-  under a false `cfg`.
+  handler there. macOS keeps the handler and its pipe, and the port's Rattle can be called by C.
+- A variadic C function is declared once for each list of arguments. Apple's arm64 has the variadic ones on the stack, so
+  the declarations in `c/macos.rs` fill the registers first.
+- Rattle's library reads every error number as Linux's, also on a Mac, where `EAGAIN` is 35. `error_of` translates. Before
+  it, a keeper on a Mac took "try again" for a failure and dropped the rest of what was typed, from about 20 KB on.
 - `Value` in `json.rs` no longer compares with a `str`.
 
 ## Speed and size
