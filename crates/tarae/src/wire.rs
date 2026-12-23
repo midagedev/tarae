@@ -134,10 +134,7 @@ impl Spec {
     /// Drops the environment, but for what `KEPT` names. Whether there was something to drop.
     pub fn forget_environment(&mut self) -> bool {
         let before = self.env.len();
-        self.env.retain(|pair| {
-            let name = pair.as_bytes().split(|b| *b == b'=').next();
-            KEPT.iter().any(|kept| name == Some(kept.as_bytes()))
-        });
+        self.env.retain(|pair| is_kept(pair.as_os_str().as_bytes()));
         self.env.len() < before
     }
 
@@ -183,6 +180,20 @@ impl Spec {
             env,
         })
     }
+}
+
+/// Whether `KEPT` names the variable of `pair`, which is `NAME=value`.
+fn is_kept(pair: &[u8]) -> bool {
+    let mut end = 0;
+    while end < pair.len() && pair[end] != b'=' {
+        end += 1;
+    }
+    for kept in &KEPT {
+        if pair[..end] == *kept.as_bytes() {
+            return true;
+        }
+    }
+    false
 }
 
 /// Bytes with their length before them.
@@ -256,6 +267,40 @@ mod tests {
             ],
             env: vec!["PATH=/bin".into(), "EMPTY=".into()],
         }
+    }
+
+    #[test]
+    fn only_the_two_names_stay_of_an_environment() {
+        let pairs = [
+            "HOME=/home/x",
+            "CLAUDE_CONFIG_DIR=/c=d",
+            "HOME",
+            "HOME=",
+            "HOM=x",
+            "HOMER=x",
+            "home=x",
+            " HOME=x",
+            "=HOME",
+            "",
+            "=",
+            "TOKEN=HOME",
+            "TOKEN=HOME=x",
+            "CLAUDE_CONFIG_DI=x",
+            "CLAUDE_CONFIG_DIR2=x",
+        ];
+        let mut spec = Spec {
+            env: pairs.iter().map(Into::into).collect(),
+            ..spec()
+        };
+        spec.env.push(OsString::from_vec(b"HOME\xff=x".to_vec()));
+        spec.env.push(OsString::from_vec(b"HOME=\xff".to_vec()));
+        assert!(spec.forget_environment());
+        let mut stay: Vec<OsString> = ["HOME=/home/x", "CLAUDE_CONFIG_DIR=/c=d", "HOME", "HOME="]
+            .map(Into::into)
+            .into();
+        stay.push(OsString::from_vec(b"HOME=\xff".to_vec()));
+        assert_eq!(spec.env, stay);
+        assert!(!spec.forget_environment());
     }
 
     #[test]

@@ -2,7 +2,7 @@ from Prim.Native.Nat use ℕ, ◌+◌, ◌^◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
 from Rattle.wire.types use Frame, NeedMore, Parsed, SPEC_VERSION, Spec, TooLarge
 from RattleOwnership.References use RefValue
-from RattleGenerated.Prelude use List, None, Option, Some, [], cond, drop, length, take, ⊤, ◌++◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, drop, eqb, false, true, ◌&&◌, ◌||◌, length, take, ⊤, ◌++◌, ◌∷◌, ◌≡◌, ◌⊎◌
 
 -- A frame's bytes: its kind, the length in four bytes, the lowest first, and the payload.
 abbrev pub framed : ℕ → List ℕ → List ℕ
@@ -65,3 +65,33 @@ encoded it =
       ++ (little_endian 2 it.cols ++ (little_endian 2 it.rows
       ++ (block it.socket.bytes ++ (block it.ring ++ (block it.cwd.bytes
       ++ (listed it.argv ++ listed it.env))))))))
+
+-- ---- What the record of a session keeps of the environment: HOME and CLAUDE_CONFIG_DIR, written out here so that
+-- a third name in the code is refused until somebody writes it here as well.
+
+abbrev pub name_of : List ℕ → List ℕ
+name_of [] = []
+name_of (byte ∷ rest) = cond (eqb byte 0x3d) [] (byte ∷ name_of rest)
+
+abbrev pub same : List ℕ → List ℕ → Bool
+same [] [] = true
+same (one ∷ list) (other ∷ others) = eqb one other && same list others
+same _ _ = false
+
+abbrev pub kept_names : List (List ℕ)
+kept_names =
+    (0x48 ∷ 0x4f ∷ 0x4d ∷ 0x45 ∷ [])
+      ∷ (0x43 ∷ 0x4c ∷ 0x41 ∷ 0x55 ∷ 0x44 ∷ 0x45 ∷ 0x5f ∷ 0x43 ∷ 0x4f ∷ 0x4e ∷ 0x46 ∷ 0x49 ∷ 0x47 ∷ 0x5f
+          ∷ 0x44 ∷ 0x49 ∷ 0x52 ∷ [])
+      ∷ []
+
+abbrev pub is_among : List ℕ → List (List ℕ) → Bool
+is_among _ [] = false
+is_among name (one ∷ rest) = same name one || is_among name rest
+
+abbrev pub is_kept : List ℕ → Bool
+is_kept pair = is_among (name_of pair) kept_names
+
+abbrev pub only_kept : List (List ℕ) → List (List ℕ)
+only_kept [] = []
+only_kept (pair ∷ rest) = cond (is_kept pair) (pair ∷ only_kept rest) (only_kept rest)

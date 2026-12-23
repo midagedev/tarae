@@ -2,11 +2,17 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Frames
+pub mod Kept
 pub mod Specs
 
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends, equal_clones
-from Rattle.wire.crate.needs use frame-returns-goal, impl-Rest-a-array-returns-goal, impl-Rest-a-block-returns-goal,
+from Rattle.core.contracts use cmp-scalars-impl-PartialEq-for-u8-members
+from Rattle.wire.crate.closures use impl-Spec-forget_environment-closure-1-FnMut-call_mut-post
+from Rattle.wire.crate.proofs.Kept use at_end, at_equals, compared, is_first, longer, not_first, retained_by, same_byte
+from Rattle.wire.crate.needs use frame-returns-goal, impl-Spec-forget_environment-returns-clause-forgets-goal,
+    is_kept-loop-end-preserved-goal, is_kept-loop-kept-init-goal, is_kept-loop-kept-preserved-goal,
+    is_kept-returns-then-eq-goal, is_kept-returns-goal, impl-Rest-a-array-returns-goal, impl-Rest-a-block-returns-goal,
     impl-Spec-decode-returns-in_err-block-2-goal, impl-Spec-decode-returns-in_err-block-3-goal,
     impl-Spec-decode-returns-in_err-argv-goal, impl-Spec-decode-returns-in_err-env-goal, impl-Spec-decode-returns-goal,
     parse-returns-clause-sound-goal, parse-returns-clause-whole-goal, put-returns-goal, put_list-returns-goal,
@@ -14,13 +20,14 @@ from Rattle.wire.crate.needs use frame-returns-goal, impl-Rest-a-array-returns-g
     impl-Rest-a-list-returns-then-count-len-goal, impl-Rest-a-list-loop-self-init-goal,
     impl-Rest-a-list-returns-in_err-block-2-goal, impl-Rest-a-list-loop-self-preserved-goal, impl-Rest-a-list-returns-goal
 from Rattle.wire.crate.proofs.Frames use first_five, got, got_none, only_frame, above, read_back, whole_frame
-from std.List use append-nil, append_assoc
-from RattleGenerated.Prelude use List, None, Some, length, ◌++◌, ◌∷◌, ◌≡◌, cond, eqb, inl, inr, not, refl, [], ◌≤◌, ℕ
+from std.List use append-nil, append_assoc, map
+from RattleGenerated.Prelude use List, None, Some, drop, length, take, ◌++◌, ◌∷◌, ◌≡◌, cond, eqb, inl, inr, not, refl, [], ◌≤◌, ℕ
 from Prim.Native.Nat use suc, ◌+◌, ◌^◌, ◌<◌
+from Rattle.core.specs.Traits.Iterator use YieldsFirstRef
 from Rattle.core.specs.Lemmas.Unsafe.Elements use has_some, is_nil
 from native.List use length-append
 from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
-from Rattle.wire.specs use IsFront, announced, block, blocks, listed, seen
+from Rattle.wire.specs use IsFront, announced, block, blocks, is_among, kept_names, listed, name_of, same, seen
 from RattleLanguage.Target use address_space
 from native.Nat use mod-eq_of_lt
 from std.Path use subst, ap, sym, ◌∙◌
@@ -279,3 +286,67 @@ impl-Rest-a-list-returns known items rest fits small is =
     (ap Some (sym (whole ∙ ap (λ it. known.loop-self.items ++ it) empty ∙ append-nil known.loop-self.items)),
       ap (λ it. it.bytes.now) known.end-self ∙ after ∙ ap (λ it. blocks it ++ rest) empty)
 
+
+-- ---- What is kept of an environment
+
+pub impl-Spec-forget_environment-returns-clause-forgets {𝓁} : impl-Spec-forget_environment-returns-clause-forgets-goal {𝓁}
+impl-Spec-forget_environment-returns-clause-forgets known =
+    let retained_so = known.retain.ensures.value in
+    let kept = retained_by (impl-Spec-forget_environment-closure-1-FnMut-call_mut-post (record {})) _ _ _ retained_so (λ state next pair answer gave. grind_qf only gave) in
+    known.end-self ∙ ap (λ env. record known.args.self.old { env = env }) kept
+
+pub is_kept-loop-end-preserved {𝓁} : is_kept-loop-end-preserved-goal {𝓁}
+is_kept-loop-end-preserved known =
+    let pair = known.args.pair.now in
+    let fits : known.end.result ≤ length pair = grind_qf only (known.end.is, known.if-end-len.is, known.len.ensures.value) in
+    (fits, longer pair known.loop-end.end known.element-pair.value known.element-pair.is known.if-pair-ne61.is
+        known.loop-end.invariant.1
+      ∙ ap (λ n. take n pair ++ name_of (drop n pair)) (sym known.end.is))
+
+pub is_kept-loop-kept-init {𝓁} : is_kept-loop-kept-init-goal {𝓁}
+is_kept-loop-kept-init known =
+    let pair = known.args.pair.now in
+    let name : name_of pair ≡ take known.loop-end.end pair =
+      elim known.not-then-end-len.branch [
+        | inl way ↦ at_end pair _ (omega only (way.if-end-len.is, known.len.ensures.value)) known.loop-end.invariant.1
+        | inr way ↦ at_equals pair _ _ way.element-pair.is way.if-pair-ne61.is known.loop-end.invariant.1
+      ] in
+    (known.loop-end.invariant.0, name, ap (λ names. is_among (name_of pair) (map (λ it. it.now) names)) known.into_iter.ensures.value)
+
+pub is_kept-loop-kept-preserved {𝓁} : is_kept-loop-kept-preserved-goal {𝓁}
+is_kept-loop-kept-preserved known =
+    let name = name_of known.args.pair.now in
+    let took = subst (λ it. YieldsFirstRef known.loop-kept.kept-iterator it known.borrow-next.new) known.in-Some.is
+      known.next.ensures.value.lower in
+    let first = known.in-Some.field-0.now.now in
+    let rest = map (λ it. it.now) known.borrow-next.new in
+    let says : known.eq.result ≡ same name first =
+      known.eq.ensures.value ∙ compared (cmp-scalars-impl-PartialEq-for-u8-members {𝓁}).eq same_byte known.index.result.now known.as_bytes.result.now
+        ∙ ap (λ it. same it known.as_bytes.result.now) (known.index.ensures.value ∙ sym known.loop-kept.invariant.1)
+        ∙ ap (same name) known.as_bytes.ensures.same in
+    let left : is_among name (first ∷ rest) ≡ is_among name kept_names =
+      ap (λ it. is_among name (map (λ it. it.now) it)) (sym took) ∙ known.loop-kept.invariant.2 in
+    (known.loop-kept.invariant.0, known.loop-kept.invariant.1,
+      sym (not_first name first rest known.eq.result says known.if-eq.is) ∙ left)
+
+pub is_kept-returns-then-eq {𝓁} : is_kept-returns-then-eq-goal {𝓁}
+is_kept-returns-then-eq known =
+    let name = name_of known.args.pair.now in
+    let took = subst (λ it. YieldsFirstRef known.loop-kept.kept-iterator it known.borrow-next.new) known.in-Some.is
+      known.next.ensures.value.lower in
+    let first = known.in-Some.field-0.now.now in
+    let rest = map (λ it. it.now) known.borrow-next.new in
+    let says : known.eq.result ≡ same name first =
+      known.eq.ensures.value ∙ compared (cmp-scalars-impl-PartialEq-for-u8-members {𝓁}).eq same_byte known.index.result.now known.as_bytes.result.now
+        ∙ ap (λ it. same it known.as_bytes.result.now) (known.index.ensures.value ∙ sym known.loop-kept.invariant.1)
+        ∙ ap (same name) known.as_bytes.ensures.same in
+    let left : is_among name (first ∷ rest) ≡ is_among name kept_names =
+      ap (λ it. is_among name (map (λ it. it.now) it)) (sym took) ∙ known.loop-kept.invariant.2 in
+    sym (is_first name first rest known.eq.result says known.if-eq.is) ∙ left
+
+pub is_kept-returns {𝓁} : is_kept-returns-goal {𝓁}
+is_kept-returns known =
+    let name = name_of known.args.pair.now in
+    let ended = subst (λ it. YieldsFirstRef known.loop-kept.kept-iterator it known.borrow-next.new) known.in-None.is
+      known.next.ensures.value.lower in
+    ap (λ it. is_among name (map (λ it. it.now) it)) (sym ended.0) ∙ known.loop-kept.invariant.2

@@ -1,10 +1,11 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Rattle.wire.crate.given use impl-Rest-a-list-given, put_list-given
-from Rattle.wire.specs use AllFit, blocks, listed
-from Prim.Native.Nat use ℕ, ◌+◌, ◌^◌, ◌<◌
-from RattleGenerated.Prelude use List, length, ◌++◌, ◌≡◌
+from Rattle.wire.crate.given use impl-Rest-a-list-given, is_kept-given, put_list-given
+from Rattle.wire.specs use AllFit, blocks, is_among, kept_names, listed, name_of
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌, ◌^◌, ◌<◌
+from std.List use map
+from RattleGenerated.Prelude use List, drop, length, take, ◌++◌, ◌≡◌
 
 abbrev pub put_list {𝓁} : put_list-given {𝓁, _}
 put_list = record {
@@ -18,4 +19,14 @@ impl-Rest-a-list = record {
       → now.args.self.old.bytes.now ≡ listed items ++ rest
       → (left : List (List ℕ)) × (items ≡ now.items ++ left) × (now.self.old.bytes.now ≡ blocks left ++ rest)
         × AllFit left × (now.for-counter + length left ≡ length items);
+}
+
+abbrev pub is_kept {𝓁} : is_kept-given {𝓁, _}
+is_kept = record {
+  loop-end = λ now. (now.end ≤ length now.pair.now)
+      × (name_of now.pair.now ≡ take now.end now.pair.now ++ name_of (drop now.end now.pair.now));
+  loop-end-measure = λ now. length now.pair - now.end;
+  loop-kept = λ now. (now.end ≤ length now.pair.now) × (name_of now.pair.now ≡ take now.end now.pair.now)
+      × (is_among (name_of now.pair.now) (map (λ it. it.now) now.kept-iterator)
+        ≡ is_among (name_of now.pair.now) kept_names);
 }

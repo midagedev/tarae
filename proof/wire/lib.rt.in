@@ -32,7 +32,14 @@ pub fn parse(buf: &[u8]) -> Parsed<'_>
 #[derive(Drop)]
 // item tarae/src/wire.rs Spec
 
+// item tarae/src/wire.rs KEPT
+
 impl Spec {
+    pub fn forget_environment(&mut self) -> bool
+        ensures forgets { self.new ≡ record self.old { env = specs.only_kept self.old.env } }
+        ensures says { result ≡ ltb (length self.new.env) (length self.old.env) }
+    // body tarae/src/wire.rs
+
     pub fn encode(&self) -> Vec<u8>
         requires { specs.Fits self.now }
         ensures { result ≡ specs.encoded self.now }
@@ -42,6 +49,10 @@ impl Spec {
         ensures { (spec : _) → specs.Fits spec → specs.IsSized spec → buf.now ≡ specs.encoded spec → result ≡ Some spec }
     // body tarae/src/wire.rs
 }
+
+fn is_kept(pair: &[u8]) -> bool
+    ensures { result ≡ specs.is_kept pair.now }
+// body tarae/src/wire.rs
 
 fn put(bytes: &[u8], out: &mut Vec<u8>)
     requires { length bytes.now < 2 ^ 32 }

@@ -17,6 +17,7 @@ A proof of a function also means that it doesn't panic: no index out of range, n
 | `wire::frame` | appends the kind, the length in four bytes and the payload, and leaves what was in the buffer |
 | `wire::parse` | a buffer that starts with a whole frame gives that frame and its length; one that doesn't is "not yet" or, only for an announced length above 1 MiB, an error; what it returns is always really there |
 | `Spec::encode`, `Spec::decode` | the keeper is started with exactly what the daemon wrote: decoding an encoded `Spec` gives it back, all its fields, arguments and variables. No bytes make `decode` panic. That it refuses every damaged one is tested, not proved |
+| `Spec::forget_environment` | of the environment only the variables `HOME` and `CLAUDE_CONFIG_DIR` stay, by the names written out in `proof/wire/specs/Lib.antt`; nothing else of the `Spec` changes. That the daemon calls it before it writes a record is tested, not proved |
 | `Layout::geometry` | what it accepts is a valid layout, in which the header, both checkpoint slots and the ring don't overlap and lie inside the mapping; it refuses only invalid ones |
 | `place::floor` | from that position on, no other position up to the claim has the same place in the ring |
 | `place::readable` | how much may be read at a position, and `Lapped` exactly when it was overwritten |
@@ -26,7 +27,7 @@ A proof of a function also means that it doesn't panic: no index out of range, n
 | `Tokenizer::next` and what it calls, in tarae-vt | no output of a program makes it panic, and it keeps at most 16 KiB of an OSC. It gives the first token of the table in `proof/token/specs/Lib.antt`, applied byte by byte, and says how many bytes that took: so it makes no difference where the output is cut into pieces |
 | `json::parse` and what it calls | no text makes it panic: it never cuts a character in two, reads past the end or nests deeper than `MAX_DEPTH`. Its scanners also always end. That the value is the right one, and that the parser itself ends, is not proved |
 
-Each of them was also broken on purpose, in 114 places altogether that `proof/*/broken` lists, and the proof of the
+Each of them was also broken on purpose, in 120 places altogether that `proof/*/broken` lists, and the proof of the
 broken code was refused each time: a contract that says nothing would have let it pass.
 
 ## Assumed
@@ -62,6 +63,6 @@ python3 tools/prove.py --broken     # breaks the code and expects a refusal
 ```
 
 It needs an Apple silicon Mac and a compiler of [punnerud/rattle-macos](https://github.com/punnerud/rattle-macos)
-(release 2026-12-22b); the head of `tools/prove.py` says where it looks for it. On an M4 Pro one crate takes 6 to 35
-seconds and under 1 GB of memory once the library has been checked. The first run checks the library's contracts too, and
+(release 2026-12-22b); the head of `tools/prove.py` says where it looks for it. On an M4 Pro one crate takes 6 to 54
+seconds and at most 1.5 GB of memory once the library has been checked. The first run checks the library's contracts too, and
 took six minutes and 3.7 GB.

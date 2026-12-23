@@ -23,3 +23,9 @@ block: self.bytes = rest; @@
 block: split_at_checked(len)? @@ split_at_checked(len + 1)?
 list: count > self.bytes.len() / 4 @@ count > self.bytes.len() / 5
 list: 0..count @@ 1..count
+forget_environment: self.env.retain( @@ self.argv.retain(
+forget_environment: is_kept(pair @@ !is_kept(pair
+forget_environment: self.env.len() < before @@ self.env.len() <= before
+is_kept: != b'=' @@ != b':'
+is_kept: let mut end = 0; @@ let mut end = 1;
+is_kept: pair[..end] == *kept.as_bytes() @@ pair[..end] != *kept.as_bytes()

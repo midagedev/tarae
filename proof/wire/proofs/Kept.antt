@@ -1,0 +1,84 @@
+-- What is kept of an environment.
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌≤◌
+from Rattle.alloc.specs.Vec use Retains
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_at, take_at
+from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
+from Rattle.core.specs.Derive.Paths use nat-differ, nat-same
+from Rattle.wire.specs use is_among, is_kept, name_of, only_kept, same
+from RattleGenerated.Prelude use
+    Bool, List, Some, [], cond, drop, eqb, false, length, refl, take, true, ◌&&◌, ◌||◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌
+from RattleOwnership.References use RefValue
+from native.List use drop_of_length-le, get_elem?
+from std.List use append-nil, append_assoc
+from std.Path use ap, sym, ◌∙◌
+
+-- A closure that answers `is_kept` for each leaves `only_kept` of them.
+retained {𝓁} : {State : Type 0} (gives : State → RefValue (List ℕ) → Bool → State → Type 𝓁)
+    → ((state next : State) (pair : RefValue (List ℕ)) (answer : Bool) → gives state pair answer next
+      → answer ≡ is_kept pair.now)
+    → (state : State) (pairs kept : List (List ℕ)) → Retains gives state pairs kept → kept ≡ only_kept pairs
+retained gives answers state [] kept is = is.lower
+retained gives answers state (pair ∷ pairs) kept (answer, next, later, gave, others, is) =
+    is ∙ ap (λ yes. cond yes (pair ∷ later) later) (answers state next (record { now = pair }) answer gave)
+      ∙ ap (λ later. cond (is_kept pair) (pair ∷ later) later) (retained gives answers next pairs later others)
+
+pub retained_by {𝓁} : {State : Type 0} (gives : State → RefValue (List ℕ) → Bool → State → Type 𝓁)
+    (state : State) (pairs kept : List (List ℕ)) → Retains gives state pairs kept
+    → ((state next : State) (pair : RefValue (List ℕ)) (answer : Bool) → gives state pair answer next
+      → answer ≡ is_kept pair.now)
+    → kept ≡ only_kept pairs
+retained_by gives state pairs kept is answers = retained gives answers state pairs kept is
+
+-- One byte more of a name, and its end.
+pub longer : (pair : List ℕ) (end byte : ℕ) → get_elem? pair end ≡ Some byte → byte ≢ 0x3d
+    → name_of pair ≡ take end pair ++ name_of (drop end pair)
+    → name_of pair ≡ take (end + 1) pair ++ name_of (drop (end + 1) pair)
+longer pair end byte is other so_far =
+    let next : suc end ≡ end + 1 = omega in
+    let rest : name_of (drop end pair) ≡ byte ∷ name_of (drop (suc end) pair) =
+      ap name_of (drop_at pair end is) ∙ grind_qf only other in
+    so_far ∙ ap (λ it. take end pair ++ it) rest
+      ∙ sym (append_assoc (take end pair) (byte ∷ []) (name_of (drop (suc end) pair)))
+      ∙ ap (λ it. it ++ name_of (drop (suc end) pair)) (sym (take_at pair end is))
+      ∙ ap (λ n. take n pair ++ name_of (drop n pair)) next
+
+pub at_equals : (pair : List ℕ) (end byte : ℕ) → get_elem? pair end ≡ Some byte → byte ≡ 0x3d
+    → name_of pair ≡ take end pair ++ name_of (drop end pair) → name_of pair ≡ take end pair
+at_equals pair end byte is equals so_far =
+    let rest : name_of (drop end pair) ≡ [] = ap name_of (drop_at pair end is) ∙ grind_qf only equals in
+    so_far ∙ ap (λ it. take end pair ++ it) rest ∙ append-nil _
+
+pub at_end : (pair : List ℕ) (end : ℕ) → length pair ≤ end
+    → name_of pair ≡ take end pair ++ name_of (drop end pair) → name_of pair ≡ take end pair
+at_end pair end past so_far =
+    so_far ∙ ap (λ it. take end pair ++ name_of it) (drop_of_length-le pair past) ∙ append-nil _
+
+-- What `==` says of two slices.
+pub compared : (eq : ℕ → ℕ → Bool) → ((x y : ℕ) → eq x y ≡ eqb x y) → (one other : List ℕ)
+    → list_eq eq one other ≡ same one other
+compared eq is [] [] = refl
+compared eq is [] (_ ∷ _) = refl
+compared eq is (_ ∷ _) [] = refl
+compared eq is (x ∷ xs) (y ∷ ys) = ap (λ it. it && list_eq eq xs ys) (is x y) ∙ ap (λ it. eqb x y && it) (compared eq is xs ys)
+
+-- One name more that it isn't.
+pub not_first : (name first : List ℕ) (rest : List (List ℕ)) (answer : Bool) → answer ≡ same name first
+    → answer ≡ false → is_among name (first ∷ rest) ≡ is_among name rest
+not_first name first rest answer is other = ap (λ it. it || is_among name rest) (sym is ∙ other)
+
+pub is_first : (name first : List ℕ) (rest : List (List ℕ)) (answer : Bool) → answer ≡ same name first
+    → answer ≡ true → is_among name (first ∷ rest) ≡ true
+is_first name first rest answer is so = ap (λ it. it || is_among name rest) (sym is ∙ so)
+
+pub same_byte : (x y : ℕ) → is_eq (nat_cmp x y) ≡ eqb x y
+same_byte x y = by_order (eqb x y) refl
+  where
+    equal : eqb x y ≡ true → x ≡ y
+    equal is = grind_qf only is
+
+    apart : eqb x y ≡ false → x ≢ y
+    apart is = grind_qf only is
+
+    by_order : (answer : Bool) → eqb x y ≡ answer → is_eq (nat_cmp x y) ≡ answer
+    by_order true is = nat-same {0} (equal is)
+    by_order false is = nat-differ {0} (apart is)
