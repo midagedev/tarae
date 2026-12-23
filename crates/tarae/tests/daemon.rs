@@ -2020,7 +2020,8 @@ fn a_guest_has_the_size_until_it_leaves_or_somebody_uses_the_window() {
     assert_eq!(phone.size(), [50, 33, 2]);
     assert_eq!(window.size(), [50, 33, 1]);
     ends("33 50");
-    window.types(b"x");
+    // Not a letter: its echo may come after the size, and then the screen doesn't end with that.
+    window.types(b"\r");
     assert_eq!(window.size(), [95, 29, 0]);
     assert_eq!(phone.size(), [95, 29, 0]);
     ends("29 95");
