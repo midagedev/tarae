@@ -249,8 +249,13 @@ in `ps`. Records from before this had everything; a daemon that finds one writes
 matter: see the ring's file above.
 
 Methods: `session.run`, `list`, `get`, `read`, `paste`, `send`, `keys`, `signal`, `resize`, `wait`, `kill`,
-`remove`, `label`, `colors`, `wheel`, `events`, `attach`. The CLI is a thin client of the same socket; there is no second
+`remove`, `label`, `colors`, `wheel`, `click`, `events`, `attach`. The CLI is a thin client of the same socket; there is no second
 way in.
+
+`wheel` and `click` are for a client without a mouse, such as a phone, and say in `as` how the program got it. `click` presses the
+first button on a cell and lets it go, as `mouse`, in the way the program asked for. If it didn't ask for the mouse, nothing is
+written and `as` is null; likewise for a cell that is not there or that the program's way can't say, as a press on another cell
+would be another decision. Whoever sends one has to know that the screen is still the one that was pressed: the daemon doesn't.
 
 `attach` answers with a snapshot — the escape sequences that paint the current screen and modes — and then streams from
 the ring position it corresponds to. If it comes with a size, the session is resized before the picture is made.

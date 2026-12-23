@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tarae_ring::{Backing, ChildState, Lapped, Modes as LatchedModes, Reader};
 use tarae_vt::{
-    BlockedKind, Effect, MouseMode, SessionState, SnapshotOpts, StatusSource, TaskState,
+    BlockedKind, Effect, Modes, MouseMode, SessionState, SnapshotOpts, StatusSource, TaskState,
     TaskStatus, Terminal, TextOpts,
 };
 
@@ -1053,35 +1053,17 @@ impl Session {
             let blocked = state.term.status().state == SessionState::Blocked;
             (state.term.modes(), blocked, state.term.size())
         };
-        let (button, col, row) = (
-            if up { 64u8 } else { 65 },
-            at.0.min(cols - 1),
-            at.1.min(high - 1),
-        );
         let (how, one) = if modes.mouse != MouseMode::Off {
-            let one = if modes.mouse_sgr {
-                format!("\x1b[<{button};{};{}M", col + 1, row + 1).into_bytes()
+            // Which cell it is over matters little, so it is the nearest that can be said.
+            let far = if modes.mouse_sgr || modes.mouse_utf8 {
+                2014
             } else {
-                // Without SGR a place is one byte, or one character of UTF-8.
-                let place = |at: u16| {
-                    if modes.mouse_utf8 {
-                        at + 33
-                    } else {
-                        at.min(222) + 33
-                    }
-                };
-                let mut out = vec![0x1b, b'[', b'M', button + 32];
-                for at in [col, row] {
-                    let at = place(at);
-                    if modes.mouse_utf8 {
-                        let mut some = [0; 4];
-                        let c = char::from_u32(u32::from(at)).unwrap_or('!');
-                        out.extend_from_slice(c.encode_utf8(&mut some).as_bytes());
-                    } else {
-                        out.push(at as u8);
-                    }
-                }
-                out
+                222
+            };
+            let at = [(at.0, cols), (at.1, high)].map(|(at, all)| at.min(all - 1).min(far));
+            let button = if up { 64 } else { 65 };
+            let Some(one) = mouse_report(&modes, button, (at[0], at[1]), false) else {
+                return Ok(None);
             };
             ("mouse", one)
         } else if modes.alt_screen && modes.alternate_scroll {
@@ -1098,6 +1080,27 @@ impl Session {
         };
         self.input(&one.repeat(count))?;
         Ok(Some(how))
+    }
+
+    /// Presses the first button on a cell counted from 0, and lets it go, for whoever has no mouse. Whether the program got
+    /// that: one that didn't ask for the mouse gets nothing. A press can decide something, so it is never moved to another
+    /// cell: nothing is sent for one that isn't there, or that the program's way of being told can't say.
+    pub fn click(&self, at: (u16, u16)) -> io::Result<bool> {
+        let (modes, (cols, rows)) = {
+            let state = self.lock();
+            (state.term.modes(), state.term.size())
+        };
+        if modes.mouse == MouseMode::Off || at.0 >= cols || at.1 >= rows {
+            return Ok(false);
+        }
+        let report = |released| mouse_report(&modes, 0, at, released);
+        let (Some(mut both), Some(release)) = (report(false), report(true)) else {
+            return Ok(false);
+        };
+        // In one piece, so that a program never sees a button that stays down.
+        both.extend(release);
+        self.input(&both)?;
+        Ok(true)
     }
 
     pub fn signal(&self, signal: i32) -> io::Result<()> {
@@ -1446,6 +1449,31 @@ pub fn bracketed(text: &str) -> Vec<u8> {
 
 const VIEW_FILE: &str = "view";
 
+/// What a terminal says of a mouse button, in the way the program asked for. `None` if that can't say this cell.
+fn mouse_report(
+    modes: &Modes,
+    button: u8,
+    (col, row): (u16, u16),
+    released: bool,
+) -> Option<Vec<u8>> {
+    if modes.mouse_sgr {
+        let end = if released { 'm' } else { 'M' };
+        let (col, row) = (u32::from(col) + 1, u32::from(row) + 1);
+        return Some(format!("\x1b[<{button};{col};{row}{end}").into_bytes());
+    }
+    // Without SGR a place is one byte, or one character of UTF-8 with at most two, and a release doesn't say of which button.
+    let mut out = vec![0x1b, b'[', b'M', if released { 3 } else { button } + 32];
+    for at in [col, row] {
+        if modes.mouse_utf8 {
+            let c = char::from_u32(u32::from(at) + 33).filter(|c| c.len_utf8() <= 2)?;
+            out.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
+        } else {
+            out.push(u8::try_from(at.checked_add(33)?).ok()?);
+        }
+    }
+    Some(out)
+}
+
 impl View {
     /// Keeps it for whoever opens the session next.
     pub fn save(self, dir: &std::path::Path) {
@@ -1508,6 +1536,38 @@ fn decode_checkpoint(payload: &[u8]) -> Option<(u16, u16, &[u8])> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mouse_report_says_the_very_cell_or_nothing() {
+        let old = Modes::default();
+        let (mut sgr, mut utf8) = (old, old);
+        (sgr.mouse_sgr, utf8.mouse_utf8) = (true, true);
+        let far = (300, 2014);
+        assert_eq!(
+            mouse_report(&sgr, 0, far, true).unwrap(),
+            b"\x1b[<0;301;2015m"
+        );
+        assert_eq!(
+            mouse_report(&sgr, 65, (4, 2), false).unwrap(),
+            b"\x1b[<65;5;3M"
+        );
+        assert_eq!(
+            mouse_report(&utf8, 0, far, false).unwrap(),
+            "\x1b[M \u{14d}\u{7ff}".as_bytes()
+        );
+        assert_eq!(mouse_report(&utf8, 0, (4, 2015), false), None);
+        assert_eq!(
+            mouse_report(&old, 0, (222, 2), true).unwrap(),
+            b"\x1b[M#\xff#"
+        );
+        assert_eq!(mouse_report(&old, 0, (223, 2), false), None);
+        for modes in [old, sgr, utf8] {
+            for released in [false, true] {
+                let bytes = mouse_report(&modes, 0, (4, 2), released).unwrap();
+                assert!(loan::is_use(&bytes), "{bytes:?}");
+            }
+        }
+    }
 
     #[test]
     fn a_paste_cannot_close_its_own_bracket_or_smuggle_a_line_feed() {

@@ -2117,3 +2117,70 @@ fn the_wheel_goes_to_a_program_the_way_it_asked_for() {
     assert_eq!(how.as_deref(), Some("held"));
     assert!(!home.screen(&id).contains('^'));
 }
+
+#[test]
+fn a_press_goes_only_to_a_program_that_asked_for_the_mouse() {
+    let home = Home::new();
+    let start = |script: &str| {
+        let id = home.run(&format!("stty raw -echo; printf '{script}ok'; exec cat -v"));
+        home.until(&id, "its start", |s| s.contains("ok"));
+        id
+    };
+    let press = |id: &str, col: u32, row: u32| {
+        let params = format!(r#"{{"session":"{id}","col":{col},"row":{row}}}"#);
+        request(&home, "click", parsed(&params))["result"]["as"]
+            .as_str()
+            .map(str::to_owned)
+    };
+    for (script, what) in [
+        (r"\033[?1000h\033[?1006h", "ok^[[<0;5;3M^[[<0;5;3m"),
+        (r"\033[?1002h\033[?1006h", "ok^[[<0;5;3M^[[<0;5;3m"),
+        (r"\033[?1003h\033[?1006h", "ok^[[<0;5;3M^[[<0;5;3m"),
+        (r"\033[?1000h", "ok^[[M %#^[[M#%#"),
+        (r"\033[?1003h\033[?1005h", "ok^[[M %#^[[M#%#"),
+    ] {
+        let id = start(script);
+        assert_eq!(press(&id, 4, 2).as_deref(), Some("mouse"));
+        // What comes after it shows that it came once.
+        request(
+            &home,
+            "type",
+            parsed(&format!(r#"{{"session":"{id}","text":"."}}"#)),
+        );
+        home.until(&id, "one press", |s| {
+            s.trim_end().ends_with(&format!("{what}."))
+        });
+    }
+    // Not asked for, no longer asked for, and off the screen: not a byte.
+    for (script, col, row) in [
+        ("", 4, 2),
+        (r"\033[?1049h", 4, 2),
+        (r"\033[?1003h\033[?1006h\033[?1003l", 4, 2),
+        (r"\033[?1003h\033[?1006h", 100, 2),
+        (r"\033[?1003h\033[?1006h", 4, 30),
+    ] {
+        let id = start(script);
+        assert_eq!(press(&id, col, row), None);
+        request(
+            &home,
+            "type",
+            parsed(&format!(r#"{{"session":"{id}","text":"."}}"#)),
+        );
+        home.until(&id, "nothing", |s| s.trim_end().ends_with("ok."));
+    }
+    // A cell that one byte can't say is not another cell.
+    let id = start(r"\033[?1000h");
+    request(
+        &home,
+        "resize",
+        parsed(&format!(r#"{{"session":"{id}","cols":300,"rows":30}}"#)),
+    );
+    assert_eq!(press(&id, 223, 2), None);
+    assert_eq!(press(&id, 222, 2).as_deref(), Some("mouse"));
+    let refused = request(
+        &home,
+        "click",
+        parsed(&format!(r#"{{"session":"{id}","row":2}}"#)),
+    );
+    assert_eq!(refused["error"]["code"].as_str(), Some("bad_request"));
+}

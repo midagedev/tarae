@@ -350,6 +350,16 @@ impl Daemon {
                 let how = session.wheel(up, rows, (place("col"), place("row")))?;
                 Ok(json!({"as": how}))
             }
+            "click" => {
+                let session = self.find(p)?;
+                let place = |key| {
+                    let at = p.get(key).and_then(Value::as_u64);
+                    at.and_then(|at| u16::try_from(at).ok())
+                        .ok_or_else(|| refuse("bad_request", "col and row are needed"))
+                };
+                let is_sent = session.click((place("col")?, place("row")?))?;
+                Ok(json!({"as": is_sent.then_some("mouse")}))
+            }
             "kill" => {
                 let session = self.find(p)?;
                 self.end(&session);
