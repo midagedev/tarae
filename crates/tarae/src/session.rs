@@ -24,6 +24,10 @@ use crate::wire::{self, Spec, to_daemon, to_keeper};
 const SCROLLBACK_LINES: usize = 10_000;
 /// How much scrollback a checkpoint tries to carry; it falls back to the screen alone when that does not fit.
 const CHECKPOINT_HISTORY: usize = 2_000;
+/// How many bytes of pictures an attaching client gets, the newest first. As base64 they are a third more.
+const CLIENT_IMAGES: usize = 16 << 20;
+/// The same for a checkpoint, which has half a megabyte for everything.
+const CHECKPOINT_IMAGES: usize = 192 << 10;
 
 pub struct Session {
     pub id: String,
@@ -40,6 +44,36 @@ pub struct Session {
     epoch: Instant,
     /// People attached right now.
     pub attached: AtomicUsize,
+    viewers: Mutex<Viewers>,
+}
+
+/// What a client says about how it draws. Programs are told that pictures work only by its word.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct View {
+    /// It draws pictures: kitty's, sixel and iTerm2's.
+    pub images: bool,
+    /// The size of a cell in pixels.
+    pub cell: Option<(u16, u16)>,
+}
+
+/// The clients that type and give the session its size.
+#[derive(Default)]
+struct Viewers {
+    here: Vec<(u64, View)>,
+    next: u64,
+    /// What holds for the program. Once all have left it stays, as the program was told so.
+    now: View,
+}
+
+impl Viewers {
+    fn settle(&mut self) {
+        if let Some((_, last)) = self.here.last() {
+            self.now = View {
+                images: self.here.iter().all(|(_, view)| view.images),
+                cell: last.cell,
+            };
+        }
+    }
 }
 
 struct State {
@@ -143,7 +177,14 @@ impl Session {
         let reader = Reader::open(&backing)?;
         let keeper = UnixStream::connect(&spec.socket).ok();
 
-        let mut term = Terminal::new(spec.cols, spec.rows, SCROLLBACK_LINES);
+        let view = read_view(&dir).unwrap_or_default();
+        let new_term = |cols, rows| {
+            let mut term = Terminal::new(cols, rows, SCROLLBACK_LINES);
+            term.set_images(view.images);
+            term.set_cell_size(view.cell);
+            term
+        };
+        let mut term = new_term(spec.cols, spec.rows);
         let head = reader.head();
         let oldest = reader.oldest();
         let (mut pos, mut partial, mut history_cut) = (0, false, false);
@@ -154,7 +195,7 @@ impl Session {
                 .and_then(|(at, payload)| Some((*at, decode_checkpoint(payload)?)));
             match restored {
                 Some((at, (cols, rows, snapshot))) if at >= oldest && at <= head => {
-                    term = Terminal::new(cols, rows, SCROLLBACK_LINES);
+                    term = new_term(cols, rows);
                     term.feed(snapshot, false, 0);
                     pos = at;
                     // A checkpoint has at most this many lines above the screen, or none if they did not fit.
@@ -200,6 +241,10 @@ impl Session {
             keeper: Mutex::new(keeper),
             epoch: Instant::now(),
             attached: AtomicUsize::new(0),
+            viewers: Mutex::new(Viewers {
+                now: view,
+                ..Viewers::default()
+            }),
         });
         let pump = Arc::clone(&session);
         std::thread::Builder::new()
@@ -315,11 +360,16 @@ impl Session {
             return;
         }
         let (cols, rows) = state.term.size();
-        for history_lines in [CHECKPOINT_HISTORY, 0] {
+        for (history_lines, images) in [
+            (CHECKPOINT_HISTORY, CHECKPOINT_IMAGES),
+            (CHECKPOINT_HISTORY, 0),
+            (0, 0),
+        ] {
             let mut payload = Vec::new();
             payload.extend_from_slice(&cols.to_le_bytes());
             payload.extend_from_slice(&rows.to_le_bytes());
-            payload.extend_from_slice(&state.term.snapshot(SnapshotOpts { history_lines }));
+            let opts = SnapshotOpts { history_lines };
+            payload.extend_from_slice(&state.term.snapshot_with_images(opts, images));
             // A daemon that comes back must still know the program is at a question.
             payload.extend_from_slice(&state.term.status().replay());
             if self.reader.write_checkpoint(state.pos, &payload).is_ok() {
@@ -455,14 +505,16 @@ impl Session {
         self.lock().draft.present()
     }
 
-    /// The escape sequences that paint the current screen, and the ring position they stand for.
-    pub fn picture(&self) -> (Vec<u8>, u64) {
+    /// The escape sequences that paint the current screen, and the ring position they stand for. With the pictures on it
+    /// for a client that draws those.
+    pub fn picture(&self, images: bool) -> (Vec<u8>, u64) {
+        let images = if images { CLIENT_IMAGES } else { 0 };
         // Taken inside an escape sequence, the picture would be followed by the rest of it as text. Programs
         // write sequences whole, so the next few bytes end it.
         let whole = |state: &State| {
             (state.ended || !state.term.mid_sequence()).then(|| {
                 let opts = SnapshotOpts { history_lines: 0 };
-                (state.term.snapshot(opts), state.pos)
+                (state.term.snapshot_with_images(opts, images), state.pos)
             })
         };
         let deadline = Instant::now() + Duration::from_millis(200);
@@ -470,7 +522,7 @@ impl Session {
             .unwrap_or_else(|| {
                 let state = self.lock();
                 let opts = SnapshotOpts { history_lines: 0 };
-                (state.term.snapshot(opts), state.pos)
+                (state.term.snapshot_with_images(opts, images), state.pos)
             })
     }
 
@@ -518,7 +570,67 @@ impl Session {
         self.changed.notify_all();
     }
 
+    fn viewers(&self) -> MutexGuard<'_, Viewers> {
+        self.viewers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// A client that types has joined. Returns its number for [`Session::looks`] and [`Session::leaves`].
+    pub fn joins(&self, view: View) -> u64 {
+        self.change_view(|viewers| {
+            viewers.next += 1;
+            viewers.here.push((viewers.next, view));
+            viewers.next
+        })
+    }
+
+    /// The size of a cell in a client's window is now this one.
+    pub fn looks(&self, client: u64, cell: Option<(u16, u16)>) {
+        self.change_view(|viewers| {
+            // What was said last counts, as with the size of the session.
+            if let Some(at) = viewers.here.iter().position(|(it, _)| *it == client) {
+                let (_, view) = viewers.here.remove(at);
+                viewers.here.push((client, View { cell, ..view }));
+            }
+        });
+    }
+
+    pub fn leaves(&self, client: u64) {
+        self.change_view(|viewers| viewers.here.retain(|(it, _)| *it != client));
+    }
+
+    /// What holds for the program until a client says something else.
+    pub fn expects(&self, view: View) {
+        self.change_view(|viewers| viewers.now = view);
+    }
+
+    fn change_view<T>(&self, change: impl FnOnce(&mut Viewers) -> T) -> T {
+        let mut viewers = self.viewers();
+        let before = viewers.now;
+        let out = change(&mut viewers);
+        viewers.settle();
+        let now = viewers.now;
+        if now != before {
+            let mut state = self.lock();
+            state.term.set_images(now.images);
+            state.term.set_cell_size(now.cell);
+            drop(state);
+            // The next daemon must not tell the program something else.
+            let _ = std::fs::write(self.dir.join(VIEW_FILE), write_view(now));
+        }
+        out
+    }
+
     pub fn resize(&self, cols: u16, rows: u16) -> io::Result<()> {
+        if let Some((width, height)) = self.viewers().now.cell {
+            let all = |cell: u16, count: u16| cell.saturating_mul(count);
+            let size = [cols, rows, all(width, cols), all(height, rows)];
+            self.to_keeper(
+                to_keeper::RESIZE_PIXELS,
+                &size.map(u16::to_le_bytes).concat(),
+            )?;
+        }
         let mut payload = [0u8; 4];
         payload[..2].copy_from_slice(&cols.to_le_bytes());
         payload[2..].copy_from_slice(&rows.to_le_bytes());
@@ -791,6 +903,24 @@ pub fn bracketed(text: &str) -> Vec<u8> {
     }
     out.extend_from_slice(CLOSE);
     out
+}
+
+const VIEW_FILE: &str = "view";
+
+fn write_view(view: View) -> String {
+    let (width, height) = view.cell.unwrap_or((0, 0));
+    format!("{} {width} {height}", u8::from(view.images))
+}
+
+fn read_view(dir: &std::path::Path) -> Option<View> {
+    let text = std::fs::read_to_string(dir.join(VIEW_FILE)).ok()?;
+    let mut fields = text.split(' ').map(|field| field.trim().parse::<u16>());
+    let images = fields.next()?.ok()? != 0;
+    let cell = (fields.next()?.ok()?, fields.next()?.ok()?);
+    Some(View {
+        images,
+        cell: (cell.0 > 0 && cell.1 > 0).then_some(cell),
+    })
 }
 
 const REPORT_FILE: &str = "report";

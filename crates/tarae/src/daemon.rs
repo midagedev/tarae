@@ -17,7 +17,7 @@ use tarae_vt::TaskStatus;
 
 use crate::home;
 use crate::json::{self, Value, json};
-use crate::session::{Follow, Session, blocked_kind, task_state};
+use crate::session::{Follow, Session, View, blocked_kind, task_state};
 use crate::sys::listener::Listener;
 use crate::sys::{c, pty, start};
 use crate::wire::{self, Spec, from_client, to_client};
@@ -555,7 +555,14 @@ impl Daemon {
         }
         let started = keeper.and_then(|pid| {
             write_meta(&dir, &spec, label.as_deref())?;
+            let (cols, rows) = (spec.cols, spec.rows);
             let session = Session::adopt_new(id.clone(), label, dir.clone(), spec)?;
+            // A caller that attaches next can say now what the program may ask before that.
+            let view = view(p);
+            if view != View::default() {
+                session.expects(view);
+                let _ = session.resize(cols, rows);
+            }
             Ok((pid, session))
         });
         match started {
@@ -665,16 +672,21 @@ fn attach(
     id: &Value,
     p: &Value,
 ) -> io::Result<()> {
-    struct Joined<'a>(&'a Session);
+    struct Joined<'a>(&'a Session, Option<u64>);
     impl Drop for Joined<'_> {
         fn drop(&mut self) {
+            if let Some(client) = self.1 {
+                self.0.leaves(client);
+            }
             self.0.attached.fetch_sub(1, Ordering::Relaxed);
         }
     }
     session.attached.fetch_add(1, Ordering::Relaxed);
-    let _joined = Joined(session);
-
     let read_only = p.get("read_only").and_then(Value::as_bool) == Some(true);
+    let view = view(p);
+    // One that only looks does not change what the program is told, but gets the pictures if it draws them.
+    let client = (!read_only).then(|| session.joins(view));
+    let _joined = Joined(session, client);
     let (cols, rows) = (uint(p, "cols", 0) as u16, uint(p, "rows", 0) as u16);
     if !read_only && cols > 1 && rows > 0 {
         let _ = session.resize(cols, rows);
@@ -693,6 +705,19 @@ fn attach(
                         _ if read_only => Ok(()),
                         (from_client::INPUT, bytes) => session.typed_by_person(bytes),
                         (from_client::RESIZE, &[a, b, c, d]) => {
+                            let (cols, rows) =
+                                (u16::from_le_bytes([a, b]), u16::from_le_bytes([c, d]));
+                            if cols > 1 && rows > 0 {
+                                session.resize(cols, rows)
+                            } else {
+                                Ok(())
+                            }
+                        }
+                        (from_client::RESIZE_PIXELS, &[a, b, c, d, w0, w1, h0, h1]) => {
+                            let cell = (u16::from_le_bytes([w0, w1]), u16::from_le_bytes([h0, h1]));
+                            if let Some(client) = client {
+                                session.looks(client, known(cell));
+                            }
                             let (cols, rows) =
                                 (u16::from_le_bytes([a, b]), u16::from_le_bytes([c, d]));
                             if cols > 1 && rows > 0 {
@@ -725,7 +750,7 @@ fn attach(
         }
         out.write_all(&framed)
     };
-    let (picture, mut pos) = session.picture();
+    let (picture, mut pos) = session.picture(view.images);
     send(to_client::REPAINT, &picture)?;
     let mut buf = vec![0u8; 64 << 10];
     while !left.load(Ordering::Acquire) {
@@ -736,7 +761,7 @@ fn attach(
             }
             Follow::Nothing => {}
             Follow::Behind => {
-                let (picture, at) = session.picture();
+                let (picture, at) = session.picture(view.images);
                 send(to_client::REPAINT, &picture)?;
                 pos = at;
             }
@@ -747,6 +772,20 @@ fn attach(
         }
     }
     Ok(())
+}
+
+/// A size with nothing in it is not one.
+fn known(cell: (u16, u16)) -> Option<(u16, u16)> {
+    (cell.0 > 0 && cell.1 > 0).then_some(cell)
+}
+
+/// How a caller says that it draws: `images`, `cell_width` and `cell_height`. Without them it does not draw pictures.
+fn view(p: &Value) -> View {
+    let side = |key| u16::try_from(uint(p, key, 0)).unwrap_or(0);
+    View {
+        images: p.get("images").and_then(Value::as_bool) == Some(true),
+        cell: known((side("cell_width"), side("cell_height"))),
+    }
 }
 
 fn p_session(p: &Value) -> bool {

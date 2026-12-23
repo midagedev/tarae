@@ -10,6 +10,7 @@ use yeoul::{Charset, char_width};
 
 use crate::cell::{Attrs, Cell, CellWidth, Color, Pen};
 use crate::core::{CursorDump, GridDump, RowDump, ScreenDump};
+use crate::picture::PicturesDump;
 use crate::{Modes, MouseMode};
 
 struct Writer {
@@ -115,10 +116,11 @@ impl Writer {
     /// soft-wraps, where the next character wraps by itself and the terminal marks the row as wrapped again.
     /// With more rows than the screen has, the first ones scroll off into the receiver's scrollback, which is
     /// how history is restored.
-    fn rows(&mut self, rows: &[RowDump]) {
+    fn rows(&mut self, rows: &[RowDump], pictures: &PicturesDump) {
         // Erase with the default background: a screen just switched to is filled with the pen's.
         self.pen(Pen::default());
         self.out.push_str("\x1b[H\x1b[J");
+        self.out.push_str(pictures.send());
         // The row above, when it runs on into this one.
         let mut above: Option<&RowDump> = None;
         for (index, row) in rows.iter().enumerate() {
@@ -152,6 +154,10 @@ impl Writer {
                 end = cells.len() - usize::from(row.pushed_wide);
             }
             self.cells(&cells[..end]);
+            // After all of the rows they are in, as what is printed takes the place of some.
+            if let Some(put) = pictures.after_row(index) {
+                self.out.push_str(put);
+            }
             if above.is_none() && !last {
                 // A line feed that scrolls does the same.
                 if self.pen.bg != Color::Default {
@@ -261,7 +267,7 @@ pub(crate) fn build(dump: &ScreenDump, modes: &Modes, title: &str) -> Vec<u8> {
         // 2. While the alternate screen is up, the main screen under it: content, saved cursor, keyboard flags.
         //    Entering the alternate screen saves the cursor, as it did when the program entered it.
         Some(main) => {
-            writer.rows(&main.rows);
+            writer.rows(&main.rows, &main.pictures);
             writer.kitty_keyboard(&dump.kitty_stack_hidden);
             writer.saved_cursor(main);
             writer.out.push_str("\x1b[?1049h");
@@ -277,7 +283,7 @@ pub(crate) fn build(dump: &ScreenDump, modes: &Modes, title: &str) -> Vec<u8> {
     }
 
     // 3. The active grid.
-    writer.rows(&grid.rows);
+    writer.rows(&grid.rows, &grid.pictures);
 
     // 4. The saved cursor, by putting the cursor there and saving it.
     writer.saved_cursor(grid);

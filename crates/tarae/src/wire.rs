@@ -18,6 +18,9 @@ pub mod to_keeper {
     pub const RESIZE: u8 = 2;
     /// `signal: i32`, delivered to the program's process group.
     pub const SIGNAL: u8 = 3;
+    /// `cols: u16, rows: u16, width: u16, height: u16`, the last two in pixels for the whole terminal. A `RESIZE` with
+    /// the same `cols` and `rows` follows, for a keeper that does not know this frame.
+    pub const RESIZE_PIXELS: u8 = 4;
 }
 
 /// Frame kinds, keeper to daemon.
@@ -45,6 +48,9 @@ pub mod from_client {
     pub const INPUT: u8 = 1;
     /// `cols: u16, rows: u16`, little-endian.
     pub const RESIZE: u8 = 2;
+    /// `cols: u16, rows: u16, width: u16, height: u16`, the last two of one cell in pixels, 0 if not known. A client sends
+    /// a `RESIZE` with the same `cols` and `rows` after it, for a daemon that does not know this frame.
+    pub const RESIZE_PIXELS: u8 = 3;
 }
 
 pub const FRAME_HEADER: usize = 5;

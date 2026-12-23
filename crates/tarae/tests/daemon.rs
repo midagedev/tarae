@@ -584,6 +584,133 @@ fn a_question_the_program_asks_does_not_reach_the_persons_terminal() {
     );
 }
 
+/// A client that speaks the socket's protocol itself, as a window does.
+struct Window {
+    stream: std::io::BufReader<std::os::unix::net::UnixStream>,
+    seen: Vec<u8>,
+}
+
+impl Window {
+    fn attach(home: &Home, id: &str, how: Value) -> Window {
+        use std::io::{BufRead, Write};
+        let stream = std::os::unix::net::UnixStream::connect(home.0.join("daemon.sock")).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let mut stream = std::io::BufReader::new(stream);
+        let mut params = how;
+        params["session"] = id.into();
+        let request = serde_json::json!({"id": 1, "method": "attach", "params": params});
+        writeln!(stream.get_mut(), "{request}").unwrap();
+        let mut answer = String::new();
+        stream.read_line(&mut answer).unwrap();
+        assert!(answer.contains("result"), "{answer}");
+        Window {
+            stream,
+            seen: Vec::new(),
+        }
+    }
+
+    fn frame(&mut self, kind: u8, numbers: &[u16]) {
+        use std::io::Write;
+        let mut frame = vec![kind];
+        frame.extend_from_slice(&(numbers.len() as u32 * 2).to_le_bytes());
+        frame.extend(numbers.iter().flat_map(|it| it.to_le_bytes()));
+        self.stream.get_mut().write_all(&frame).unwrap();
+    }
+
+    fn sees(&mut self, what: &str) -> String {
+        use std::io::Read;
+        while !text(&self.seen).contains(what) {
+            let mut header = [0u8; 5];
+            let got = self.stream.read_exact(&mut header);
+            assert!(got.is_ok(), "never saw {what:?} in {:?}", text(&self.seen));
+            let length = u32::from_le_bytes([header[1], header[2], header[3], header[4]]);
+            let mut payload = vec![0; length as usize];
+            self.stream.read_exact(&mut payload).unwrap();
+            self.seen.extend_from_slice(&payload);
+        }
+        text(&self.seen)
+    }
+}
+
+#[test]
+fn a_program_is_told_that_pictures_work_only_while_whoever_is_attached_draws_them() {
+    let home = Home::new();
+    // At each line it gets, asks for a picture, for the attributes and for a cell's size, and shows the answers.
+    let id = home.run(
+        "stty raw -echo; printf 'up\\r\\n'; while :; do head -c 1 > /dev/null; \
+         printf '\\033_Ga=q,i=31,s=1,v=1,f=24;AAAA\\033\\\\\\033[c\\033[16t'; \
+         stty min 0 time 2; cat -v; stty min 1 time 0; printf ' end\\r\\n'; done",
+    );
+    home.until(&id, "the start", |s| s.contains("up"));
+    let ends = |count: usize| {
+        home.ok(&["type", &id, "x"]);
+        let screen = home.until(&id, "the answers", |s| s.matches(" end").count() == count);
+        let line = screen
+            .lines()
+            .filter(|line| line.contains(" end"))
+            .nth(count - 1);
+        line.unwrap().to_owned()
+    };
+    assert_eq!(ends(1), "^[[?62;22c end", "nobody is there");
+    let draws = serde_json::json!({"cols": 90, "rows": 28, "images": true, "cell_width": 8, "cell_height": 17});
+    let window = Window::attach(&home, &id, draws);
+    let all = "^[_Gi=31;OK^[\\^[[?62;4;22c^[[6;17;8t end";
+    assert_eq!(ends(2), all);
+    // The next daemon says the same, also with nobody there.
+    drop(window);
+    std::thread::sleep(Duration::from_millis(700));
+    // SAFETY: kills the daemon this test started.
+    unsafe { libc::kill(home.daemon_pid(), libc::SIGKILL) };
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(ends(3), all);
+    // One in a terminal that may have none.
+    let person = Person::attach(&home, &[&id], 90, 28);
+    person.sees("end");
+    assert_eq!(ends(4), "^[[?62;22c end");
+}
+
+#[test]
+fn the_terminal_has_a_size_in_pixels_and_changes_once() {
+    let home = Home::new();
+    let python = "import fcntl,termios,struct,signal,time\n\
+        def show(*_): print(struct.unpack('4H', fcntl.ioctl(0, termios.TIOCGWINSZ, bytes(8))), flush=True)\n\
+        signal.signal(signal.SIGWINCH, show); show()\n\
+        while True: time.sleep(9)";
+    let id = home.run(&format!(
+        "exec python3 -c \"$(printf '{}')\"",
+        python.replace('\'', "'\\''").replace('\n', "\\n")
+    ));
+    home.until(&id, "the first size", |s| s.contains("(30, 100, 0, 0)"));
+    let mut window = Window::attach(&home, &id, serde_json::json!({"images": true}));
+    window.frame(3, &[80, 25, 9, 18]);
+    window.frame(2, &[80, 25]);
+    let screen = home.until(&id, "the size", |s| s.contains("(25, 80, 720, 450)"));
+    assert_eq!(screen.matches('(').count(), 2, "{screen}");
+    // An older client has only the one.
+    window.frame(2, &[70, 20]);
+    home.until(&id, "the third", |s| s.contains("(20, 70, "));
+}
+
+#[test]
+fn a_picture_is_there_for_the_next_window() {
+    let home = Home::new();
+    let id = home.run("printf 'one\\033_Ga=T,i=5,f=24,s=1,v=1;/wAA\\033\\\\two\\r\\n'; exec cat");
+    home.until(&id, "the text", |s| s.contains("two"));
+    let mut window = Window::attach(&home, &id, serde_json::json!({"images": true}));
+    let seen = window.sees("two");
+    assert!(seen.contains("m=0;/wAA\x1b\\"), "{seen:?}");
+    let mut without = Window::attach(&home, &id, serde_json::json!({}));
+    assert!(!without.sees("two").contains("/wAA"));
+    // SAFETY: kills the daemon this test started.
+    unsafe { libc::kill(home.daemon_pid(), libc::SIGKILL) };
+    std::thread::sleep(Duration::from_millis(100));
+    home.screen(&id);
+    let mut next = Window::attach(&home, &id, serde_json::json!({"images": true}));
+    assert!(next.sees("two").contains("m=0;/wAA\x1b\\"));
+}
+
 #[test]
 fn an_attached_person_stays_attached_when_the_daemon_is_killed() {
     let home = Home::new();

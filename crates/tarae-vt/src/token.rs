@@ -32,6 +32,8 @@ pub(crate) enum Token<'a> {
         /// Ended by BEL, not by an ESC.
         bell: bool,
     },
+    /// The end of an APC that starts with `G`, a command of kitty's graphics protocol. The core reads those.
+    Graphics,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,7 +56,10 @@ enum State {
     CsiIntermediate,
     CsiIgnore,
     Osc,
-    /// DCS, SOS, PM or APC.
+    /// An APC, before its first byte.
+    Apc,
+    Graphics,
+    /// DCS, SOS, PM or another APC.
     OtherString,
 }
 
@@ -78,6 +83,7 @@ enum End {
     Escape(u8),
     Csi(u8),
     Osc { bell: bool },
+    Graphics,
 }
 
 impl Tokenizer {
@@ -142,20 +148,25 @@ impl Tokenizer {
                 text: &self.osc,
                 bell,
             },
+            End::Graphics => Token::Graphics,
         }
     }
 
     fn byte(&mut self, byte: u8) -> Option<End> {
         match byte {
             0x1b => {
-                let ended = self.state == State::Osc && !self.osc_too_long;
+                let ended = match self.state {
+                    State::Osc if !self.osc_too_long => Some(End::Osc { bell: false }),
+                    State::Graphics => Some(End::Graphics),
+                    _ => None,
+                };
                 self.state = State::Escape;
                 self.private = 0;
                 self.params_len = 0;
                 self.params_full = false;
                 self.intermediates_len = 0;
                 self.intermediates_overflow = false;
-                ended.then_some(End::Osc { bell: false })
+                ended
             }
             0x18 | 0x1a => {
                 self.state = State::Ground;
@@ -180,7 +191,15 @@ impl Tokenizer {
                 }
                 return None;
             }
-            State::OtherString => return None,
+            State::OtherString | State::Graphics => return None,
+            State::Apc => {
+                match byte {
+                    0x00..=0x1f => {}
+                    b'G' => self.state = State::Graphics,
+                    _ => self.state = State::OtherString,
+                }
+                return None;
+            }
             _ if byte == 0x07 => return Some(End::Bell),
             // Other controls inside a sequence are the core's; DEL and what is not ASCII mean nothing there.
             _ if !(0x20..0x7f).contains(&byte) => return None,
@@ -196,7 +215,8 @@ impl Tokenizer {
                     self.osc_too_long = false;
                     self.state = State::Osc;
                 }
-                b'P' | b'X' | b'^' | b'_' => self.state = State::OtherString,
+                b'_' => self.state = State::Apc,
+                b'P' | b'X' | b'^' => self.state = State::OtherString,
                 _ => return self.end(End::Escape(byte)),
             },
             State::EscapeIntermediate => match byte {
@@ -319,6 +339,7 @@ mod tests {
                         let end = if bell { "bel" } else { "st" };
                         format!("osc {} {end}", String::from_utf8_lossy(text))
                     }
+                    Token::Graphics => "graphics".to_owned(),
                 }));
             }
         }
@@ -360,6 +381,10 @@ mod tests {
             "another sequence ends it, CAN drops it"
         );
         assert_eq!(tokens(b"\x1bP$qm\x07\x1b\\\x1b_Gi=1\x18"), ["esc \\"]);
+        assert_eq!(
+            tokens(b"\x1b_\nGi=1;\x07AA\x1b\\\x1b_xG\x1b\\"),
+            ["graphics", "esc \\", "esc \\"]
+        );
         for (len, count) in [(MAX_OSC, 2), (MAX_OSC + 1, 1)] {
             let long = format!("\x1b]{}\x07\x1b]e\x07", "a".repeat(len));
             assert_eq!(read(&[long.as_bytes()]).len(), count, "{len} bytes");
