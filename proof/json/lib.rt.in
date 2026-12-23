@@ -1,0 +1,118 @@
+//! The JSON parser, which reads what any program sends to the daemon.
+
+#![targets("aarch64-macos", "x86_64-linux")]
+
+use std::collections::BTreeMap;
+
+// item tarae/src/json.rs MAX_DEPTH
+
+#[derive(Clone, Copy)]
+// item tarae/src/json.rs Number
+
+#[derive(Default, Drop)]
+#[partial]
+#[never_panics]
+// item tarae/src/json.rs Value
+
+#[partial]
+#[never_panics]
+pub fn parse(text: &str) -> Result<Value, String>
+// body tarae/src/json.rs
+
+#[derive(Drop)]
+// item tarae/src/json.rs Parser
+
+type Parsed<T> = Result<T, &'static str>;
+
+impl Parser<'_> {
+    #[total]
+    fn peek(&self) -> Option<u8>
+        ensures { result ≡ specs.next self.now }
+        ensures between { (byte : ℕ) → specs.next self.now ≡ Some byte → byte < 128 → specs.AtAscii self.now }
+        ensures inside { (byte : ℕ) → specs.next self.now ≡ Some byte → self.now.at < length self.now.text.now }
+        ensures ends { specs.next self.now ≡ None → self.now.at ≤ length self.now.text.now → specs.Good self.now }
+    // body tarae/src/json.rs
+
+    #[total]
+    fn eat(&mut self, byte: u8) -> bool
+        requires { specs.Good self.old }
+        ensures good { byte < 128 → specs.Steps self.old self.new }
+        ensures eaten { result ≡ true → (specs.next self.old ≡ Some byte) × (self.new.at ≡ self.old.at + 1) }
+        ensures stays { result ≡ false → self.new ≡ self.old }
+    // body tarae/src/json.rs
+
+    #[total]
+    fn space(&mut self)
+        requires { specs.Good self.old }
+        ensures { specs.Steps self.old self.new }
+    // body tarae/src/json.rs
+
+    #[partial]
+    #[never_panics]
+    fn word(&mut self, word: &str, value: Value) -> Parsed<Value>
+        requires { specs.Good self.old }
+        requires ascii { specs.is_ascii word.now ≡ true }
+        ensures { specs.Steps self.old self.new }
+    // body tarae/src/json.rs
+
+    #[partial]
+    #[never_panics]
+    fn value(&mut self, depth: usize) -> Parsed<Value>
+        requires { specs.Good self.old }
+        requires depth { depth ≤ types.MAX_DEPTH }
+        ensures { specs.Steps self.old self.new }
+    // body tarae/src/json.rs
+
+    #[partial]
+    #[never_panics]
+    fn array(&mut self, depth: usize) -> Parsed<Value>
+        requires { specs.AtAscii self.old }
+        requires depth { depth ≤ types.MAX_DEPTH }
+        ensures { specs.Steps self.old self.new }
+    // body tarae/src/json.rs
+
+    #[partial]
+    #[never_panics]
+    fn object(&mut self, depth: usize) -> Parsed<Value>
+        requires { specs.AtAscii self.old }
+        requires depth { depth ≤ types.MAX_DEPTH }
+        ensures { specs.Steps self.old self.new }
+    // body tarae/src/json.rs
+
+    #[total]
+    fn digits(&mut self) -> Parsed<()>
+        requires { specs.Good self.old }
+        ensures { specs.Steps self.old self.new }
+    // body tarae/src/json.rs
+
+    #[total]
+    fn number(&mut self) -> Parsed<Number>
+        requires { specs.Good self.old }
+        ensures { specs.Steps self.old self.new }
+    // body tarae/src/json.rs
+
+    #[total]
+    fn string(&mut self) -> Parsed<String>
+        requires { specs.AtAscii self.old }
+        ensures { specs.Steps self.old self.new }
+    // body tarae/src/json.rs
+
+    #[total]
+    fn escape(&mut self) -> Parsed<char>
+        requires { specs.Good self.old }
+        ensures { specs.Steps self.old self.new }
+    // body tarae/src/json.rs
+
+    #[total]
+    fn unicode(&mut self) -> Parsed<char>
+        requires { specs.Good self.old }
+        ensures { specs.Steps self.old self.new }
+    // body tarae/src/json.rs
+
+    #[total]
+    fn hex4(&mut self) -> Parsed<u32>
+        requires { specs.Good self.old }
+        ensures { specs.Steps self.old self.new }
+        ensures small { (code : ℕ) → result ≡ Ok code → code < 2 ^ 16 }
+    // body tarae/src/json.rs
+}

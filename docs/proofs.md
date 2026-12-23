@@ -6,7 +6,7 @@ functions, what the contracts promise, and what is taken for granted.
 
 The proofs are of the code in `crates/`, not of a copy: `tools/prove.py` takes each function's body from there and puts
 the contract from `proof/` in front of it. If the code
-changes so that a contract no longer holds, the next run refuses it. CI doesn't run it.
+changes so that a contract no longer holds, the next run refuses it. `.github/workflows/proofs.yml` runs all of it.
 
 ## Proved
 
@@ -22,8 +22,9 @@ A proof of a function also means that it doesn't panic: no index out of range, n
 | `place::place` | the one or two pieces of a write or a read lie inside the ring; after the write the ring holds the last bytes of the history; a read gives that slice of the history, in order |
 | `place::newer_slot`, `slot_to_write` | a checkpoint is never written over the slot that a reader takes; a write that dies half way leaves the older one in force, and a complete one is the newest |
 | `ModeLatch::feed` and what it calls | the modes after any bytes are those of the table in `proof/modes/specs/Lib.antt`, applied byte by byte: so it makes no difference where the output is cut into pieces |
+| `json::parse` and what it calls | no text makes it panic: it never cuts a character in two, reads past the end or nests deeper than `MAX_DEPTH`. Its scanners also always end. That the value is the right one, and that the parser itself ends, is not proved |
 
-Each of them was also broken on purpose, in 52 places altogether that `proof/*/broken` lists, and the proof of the
+Each of them was also broken on purpose, in 75 places altogether that `proof/*/broken` lists, and the proof of the
 broken code was refused each time: a contract that says nothing would have let it pass.
 
 ## Assumed
@@ -31,6 +32,7 @@ broken code was refused each time: a contract that says nothing would have let i
 - **The standard library's contracts.** The proofs use what Rattle's `core`, `alloc` and `std` promise. Whether their
   code keeps that is proved in Rattle's repository, and not checked again here.
 - **The prover**, and the port of it to Apple silicon, which isn't Anthropic's.
+- **The machine**: that there is enough memory and stack. A proof doesn't count either.
 - **The compiler.** What `cargo install` makes comes from rustc, and the builds with Rattle are `--unproved`. The proof is about the
   source.
 - **What a caller has to keep to**, where a contract says `requires`. The callers have no proof yet and were read
@@ -46,17 +48,18 @@ broken code was refused each time: a contract that says nothing would have let i
 
 ## Tested, not proved
 
-The JSON parser and writer (against `serde_json`, with random and broken input), `Spec`, the emulator's scanners, the
+What the JSON parser and writer give (against `serde_json`, with random and broken input), `Spec`, the emulator's scanners, the
 status rules, the snapshots, and the decisions of the keeper, the daemon and the link between them.
 
 ## Running it
 
 ```sh
 python3 tools/prove.py              # everything in proof/
-python3 tools/prove.py ring         # one of wire, ring, modes
+python3 tools/prove.py ring         # one of wire, ring, modes, json
 python3 tools/prove.py --broken     # breaks the code and expects a refusal
 ```
 
 It needs an Apple silicon Mac and a compiler of [punnerud/rattle-macos](https://github.com/punnerud/rattle-macos)
-(release 2026-12-22b); the head of `tools/prove.py` says where it looks for it. On an M4 Pro one crate takes 20 to 23
-seconds and 0.8 GB of memory once the library has been checked.
+(release 2026-12-22b); the head of `tools/prove.py` says where it looks for it. On an M4 Pro one crate takes 6 to 35
+seconds and under 1 GB of memory once the library has been checked. The first run checks the library's contracts too, and
+took six minutes and 3.7 GB.

@@ -1,0 +1,37 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.json.crate.given use
+    impl-Parser-array-given, impl-Parser-digits-given, impl-Parser-hex4-given, impl-Parser-object-given, impl-Parser-space-given,
+    impl-Parser-string-given
+from Rattle.json.specs use Good, Steps
+from RattleGenerated.Prelude use length, ◌-◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌
+
+abbrev pub impl-Parser-space {𝓁} : impl-Parser-space-given {𝓁, _}
+impl-Parser-space = record {
+  loop-self = λ now. Steps now.args.self.old now.self.old;
+  loop-self-measure = λ now. length now.self.text.now - now.self.at;
+}
+
+abbrev pub impl-Parser-digits {𝓁} : impl-Parser-digits-given {𝓁, _}
+impl-Parser-digits = record {
+  loop-self = λ now. Steps now.args.self.old now.self.old;
+  loop-self-measure = λ now. length now.self.text.now - now.self.at;
+}
+
+abbrev pub impl-Parser-string {𝓁} : impl-Parser-string-given {𝓁, _}
+impl-Parser-string = record {
+  loop-self = λ now. Steps now.args.self.old now.self.old;
+  loop-self-measure = λ now. length now.self.text.now - now.self.at;
+  loop-self-2 = λ now. (now.from ≤ now.self.old.at) × (now.self.old.at ≤ length now.self.old.text.now);
+  loop-self-2-measure = λ now. length now.self.text.now - now.self.at;
+}
+
+abbrev pub impl-Parser-array {𝓁} : impl-Parser-array-given {𝓁, _}
+impl-Parser-array = record { loop-self = λ now. Steps now.args.self.old now.self.old }
+
+abbrev pub impl-Parser-object {𝓁} : impl-Parser-object-given {𝓁, _}
+impl-Parser-object = record { loop-self = λ now. Steps now.args.self.old now.self.old }
+
+abbrev pub impl-Parser-hex4 {𝓁} : impl-Parser-hex4-given {𝓁, _}
+impl-Parser-hex4 = record { loop-self = λ now. Steps now.args.self.old now.self.old × (now.code < 16 ^ now.for-counter) }

@@ -1,0 +1,56 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Between
+
+from Prim.Native.Nat use ◌+◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Traits.Cmp use list_eq
+from Rattle.json.crate.needs use
+    impl-Parser-peek-returns-clause-between-goal, impl-Parser-peek-returns-clause-ends-goal,
+    impl-Parser-peek-returns-clause-inside-goal, impl-Parser-peek-returns-goal, impl-Parser-word-returns-goal
+from Rattle.json.crate.proofs.Between use after_word, ascii_between, at_end, inside, peeked
+from RattleGenerated.Prelude use drop, eqb, length, inl, inr, take, true, ◌≡◌
+from native.List use length-drop
+from std.Path use ap, ◌∙◌
+
+pub ruleset default_tactic = (auto)
+
+pub impl-Parser-peek-returns-clause-between {𝓁} : impl-Parser-peek-returns-clause-between-goal {𝓁}
+impl-Parser-peek-returns-clause-between known byte is small =
+    let it = known.args.self.now in
+    let cuts = ascii_between it.text.now it.at byte known.as_bytes.ensures.is_utf8 is small in
+    (inside it.text.now it.at byte is, cuts.0, cuts.1)
+
+pub impl-Parser-peek-returns-clause-inside {𝓁} : impl-Parser-peek-returns-clause-inside-goal {𝓁}
+impl-Parser-peek-returns-clause-inside known byte is =
+    inside known.args.self.now.text.now known.args.self.now.at byte is
+
+pub impl-Parser-peek-returns-clause-ends {𝓁} : impl-Parser-peek-returns-clause-ends-goal {𝓁}
+impl-Parser-peek-returns-clause-ends known is fits =
+    at_end known.args.self.now.text.now known.args.self.now.at is fits
+
+pub impl-Parser-peek-returns {𝓁} : impl-Parser-peek-returns-goal {𝓁}
+impl-Parser-peek-returns known =
+    let it = known.args.self.now in
+    peeked it.text.now it.at known.as_bytes.result.now known.get.result known.copied.result known.as_bytes.ensures.same
+      known.get.ensures.value known.copied.ensures.value
+
+pub impl-Parser-word-returns {𝓁} : impl-Parser-word-returns-goal {𝓁}
+impl-Parser-word-returns known = elim known.if-starts_with.branch [
+  | inl way ↦
+      let it = known.args.self.old in
+      let word = known.args.word.now in
+      let same = known.index.ensures.value ∙ ap (drop it.at) known.as_bytes.ensures.same in
+      let starts : list_eq eqb word (take (length word) (drop it.at it.text.now)) ≡ true =
+        grind only (known.starts_with.ensures.value, way.if-starts_with.is, same, known.as_bytes-2.ensures.same) in
+      let fits : it.at + length word ≤ length it.text.now =
+        omega only (known.starts_with.ensures.fits way.if-starts_with.is, ap length same,
+          ap length known.as_bytes-2.ensures.same, length-drop it.at it.text.now, known.requires.unnamed-1.0) in
+      let good = after_word word it.text.now it.at known.as_bytes.ensures.is_utf8 known.requires.unnamed-1
+        known.requires.ascii starts fits in
+      let at : known.args.self.new.at ≡ it.at + length word =
+        ap (λ it. it.at) known.end-self ∙ way.self-at-is ∙ ap (λ n. it.at + n) way.len.ensures.value in
+      grind (at, good, known.end-self)
+  | inr way ↦ grind (known.end-self, way.self-at-is, known.requires.unnamed-1)
+]

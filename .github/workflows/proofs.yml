@@ -1,0 +1,42 @@
+# The proofs of docs/proofs.md, and that broken code has none.
+name: proofs
+on:
+  push:
+    branches: [main, proofs]
+    paths: ["crates/**", "proof/**", "tools/prove.py", ".github/workflows/proofs.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: proofs-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  prove:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      RELEASE: https://github.com/punnerud/rattle-macos/releases/download/rattle-native-aarch64-macos-2026-12-22b
+      SHA256: 05f614ad5bede6a1458276c4a89bca8214e7f8834dce2878b129820a6de05654
+      THREADS: 3
+      JOBS: 2
+      LIMIT: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # What was checked of the library, which takes most of the first run.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/prove
+          key: proofs-${{ hashFiles('tools/prove.py') }}-${{ hashFiles('proof/**', 'crates/**/*.rs') }}
+          restore-keys: proofs-${{ hashFiles('tools/prove.py') }}-
+      - name: The compiler
+        run: |
+          mkdir -p compiler
+          curl -sSfL -o compiler/rattle "$RELEASE/rattle-aarch64-macos"
+          echo "$SHA256  compiler/rattle" | shasum -a 256 -c
+          chmod +x compiler/rattle
+          echo "RATTLE=$PWD/compiler/rattle" >> "$GITHUB_ENV"
+      - name: Prove
+        run: python3 tools/prove.py
+      - name: Refuse what is broken
+        run: python3 tools/prove.py --broken

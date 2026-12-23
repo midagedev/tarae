@@ -548,7 +548,7 @@ impl Parser<'_> {
 
     fn hex4(&mut self) -> Parsed<u32> {
         let mut code = 0;
-        for _ in 0..4 {
+        for _ in 0..4u32 {
             let digit = self.peek().and_then(|byte| char::from(byte).to_digit(16));
             let Some(digit) = digit else {
                 return Err("no hexadecimal digit");

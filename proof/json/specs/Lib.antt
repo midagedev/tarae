@@ -1,0 +1,23 @@
+-- Where the parser stands: always between two characters of the text, and never further back than before.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Text.Str use IsBoundary
+from Rattle.json.types use Parser
+from RattleGenerated.Prelude use Bool, List, Option, Some, [], length, ltb, true, ◌&&◌, ◌∷◌, ◌≡◌
+from native.List use get_elem?
+
+abbrev pub next : Parser → Option ℕ
+next it = get_elem? it.text.now it.at
+
+abbrev pub Good : Parser → Type 0
+Good it = IsBoundary it.text.now it.at
+
+abbrev pub Steps : (before after : Parser) → Type 0
+Steps before after = (after.text ≡ before.text) × (before.at ≤ after.at) × Good after
+
+abbrev pub is_ascii : List ℕ → Bool
+is_ascii [] = true
+is_ascii (byte ∷ rest) = ltb byte 128 && is_ascii rest
+
+-- Before a byte of ASCII, which may be stepped over.
+abbrev pub AtAscii : Parser → Type 0
+AtAscii it = (it.at < length it.text.now) × Good it × IsBoundary it.text.now (it.at + 1)

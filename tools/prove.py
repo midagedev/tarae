@@ -265,7 +265,7 @@ def check_round(name, number, now, tools):
             print(f"not refused: {it[0]} with {it[2]!r} for {it[1]!r}")
         for it in extra:
             print(f"refused, though not broken: {it}")
-        print(f"{name}: its output is in {os.path.join(AT, 'broken.log')}")
+        print(f"{name}: its output is in {folder}.log")
         return False
     for it in now:
         print(f"refused: {it[0]} with {it[2]!r} for {it[1]!r}", flush=True)

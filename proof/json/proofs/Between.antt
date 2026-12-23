@@ -1,0 +1,49 @@
+-- Between which bytes a text may be cut.
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Str use after_ascii, before_ascii, before_suffix, test_ascii, test_cut, test_in
+from Rattle.core.specs.Sequences.Slice use Gets, HasAt
+from Rattle.core.specs.Text.Str use IsBoundary, is_utf8
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.core.specs.Traits.Cmp use list_eq
+from Rattle.json.specs use is_ascii
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], drop, eqb, length, take, true, ◌∷◌, ◌≡◌
+from RattleOwnership.References use RefValue
+from native.List use drop-drop, get_elem?, get_elem?-eq-none
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub ascii_between : (text : List ℕ) (at byte : ℕ) → IsUtf8 text → get_elem? text at ≡ Some byte → byte < 128
+    → IsBoundary text at × IsBoundary text (at + 1)
+ascii_between text at byte valid is small =
+    let next : suc at ≡ at + 1 = omega in
+    (before_ascii text at byte is small, subst (IsBoundary text) next (after_ascii text at byte (test_in valid) is small))
+
+pub inside : (text : List ℕ) (at byte : ℕ) → get_elem? text at ≡ Some byte → at < length text
+inside text at byte is = grind only (is, get_elem?-eq-none)
+
+pub at_end : (text : List ℕ) (at : ℕ) → get_elem? text at ≡ None → at ≤ length text → IsBoundary text at
+at_end text at is fits = (fits, λ byte _ found. grind only (is, found))
+
+-- A word of ASCII is stepped over whole.
+stripped : (word rest : List ℕ) → is_ascii word ≡ true → list_eq eqb word (take (length word) rest) ≡ true
+    → is_utf8 rest ≡ true → is_utf8 (drop (length word) rest) ≡ true
+stripped [] rest _ _ valid = valid
+stripped (_ ∷ _) [] _ same _ = absurd (cc only same)
+stripped (byte ∷ word) (other ∷ rest) ascii same valid =
+    let small : other < 128 = grind only (ascii, same) in
+    stripped word rest (grind only ascii) (grind only same) (sym (test_ascii other rest small) ∙ valid)
+
+pub after_word : (word text : List ℕ) (at : ℕ) → IsUtf8 text → IsBoundary text at → is_ascii word ≡ true
+    → list_eq eqb word (take (length word) (drop at text)) ≡ true → at + length word ≤ length text
+    → IsBoundary text (at + length word)
+after_word word text at valid good ascii same fits =
+    before_suffix text (at + length word) fits
+      (ap is_utf8 (sym (drop-drop (length word) at text))
+        ∙ stripped word (drop at text) ascii same (test_cut at text (test_in valid) good).1)
+
+-- What `bytes().get(at).copied()` gives.
+pub peeked : (text : List ℕ) (at : ℕ) (bytes : List ℕ) (got : Option (RefValue ℕ)) (out : Option ℕ) → bytes ≡ text
+    → Gets (at < length bytes) (λ it. HasAt bytes at it.now) got
+    → out ≡ elim got [ Some it ↦ Some it.now | None ↦ None ] → out ≡ get_elem? text at
+peeked text at bytes (Some it) out same found is = is ∙ sym found.1 ∙ ap (λ list. get_elem? list at) same
+peeked text at bytes None out same found is =
+    is ∙ sym (get_elem?-eq-none bytes (omega found)) ∙ ap (λ list. get_elem? list at) same
