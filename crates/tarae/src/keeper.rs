@@ -24,6 +24,8 @@ const INPUT_QUEUE_MAX: usize = wire::INPUT_ROOM;
 /// An emptied queue larger than this is given back.
 const INPUT_QUEUE_KEPT: usize = 64 << 10;
 const READ_CHUNK: usize = 64 << 10;
+/// How often a daemon is read from, at most, when the next one is there.
+const LAST_READS: usize = 64;
 
 /// Entry point of `tarae __keeper`: the spec arrives on stdin, one line of verdict leaves on stdout.
 ///
@@ -124,6 +126,32 @@ struct Daemon {
     inbox: Vec<u8>,
     /// Frames for the daemon that its socket would not take yet.
     outbox: Vec<u8>,
+    /// It takes nothing any more: it is gone, or as good as. What it had sent before is still to be read.
+    deaf: bool,
+}
+
+impl Daemon {
+    fn write(&mut self) {
+        if self.deaf {
+            self.outbox.clear();
+            return;
+        }
+        match self.stream.write(&self.outbox) {
+            Ok(n) => drop(self.outbox.drain(..n)),
+            Err(e) if is_for_later(&e) => {}
+            Err(_) => {
+                self.deaf = true;
+                self.outbox.clear();
+            }
+        }
+    }
+}
+
+fn is_for_later(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+    )
 }
 
 impl Keeper {
@@ -215,7 +243,10 @@ impl Keeper {
                 if !daemon.outbox.is_empty() {
                     want |= c::POLLOUT;
                 }
-                fds[3] = pollfd(daemon.stream.as_raw_fd(), want);
+                // Without a wish not even its end is of interest, which would be reported again and again.
+                if want != 0 {
+                    fds[3] = pollfd(daemon.stream.as_raw_fd(), want);
+                }
             }
             // SAFETY: the array is valid for its length.
             if unsafe { c::poll(fds.as_mut_ptr(), fds.len() as c::nfds_t, -1) } < 0 {
@@ -357,10 +388,18 @@ impl Keeper {
         // The newest connection is the daemon: an older one belongs to a daemon that restarted or died.
         while let Ok(stream) = self.listener.accept() {
             if stream.set_nonblocking(true).is_ok() {
+                // It told somebody that what it sent here was typed. More than a socket holds comes only from one that
+                // still runs, and that one has to end some time.
+                for _ in 0..LAST_READS {
+                    if !self.hear_daemon() {
+                        break;
+                    }
+                }
                 self.daemon = Some(Daemon {
                     stream,
                     inbox: Vec::new(),
                     outbox: Vec::new(),
+                    deaf: false,
                 });
                 self.taken = 0;
                 let held = self.input.len() as u32;
@@ -374,32 +413,26 @@ impl Keeper {
             return;
         };
         if !daemon.outbox.is_empty() {
-            match daemon.stream.write(&daemon.outbox) {
-                Ok(n) => drop(daemon.outbox.drain(..n)),
-                Err(e)
-                    if matches!(
-                        e.kind(),
-                        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-                    ) => {}
-                Err(_) => return self.daemon = None,
-            }
+            daemon.write();
         }
-        if self.input.len() >= INPUT_QUEUE_MAX {
-            return;
+        if self.input.len() < INPUT_QUEUE_MAX {
+            self.hear_daemon();
         }
+    }
+
+    /// Reads once from the daemon and does what it says. False if there was nothing.
+    fn hear_daemon(&mut self) -> bool {
+        let Some(daemon) = &mut self.daemon else {
+            return false;
+        };
         let mut buf = [0u8; 16 << 10];
         match daemon.stream.read(&mut buf) {
-            Ok(0) => return self.daemon = None,
-            Ok(n) => daemon.inbox.extend_from_slice(&buf[..n]),
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-                ) =>
-            {
-                return;
+            Ok(n) if n > 0 => daemon.inbox.extend_from_slice(&buf[..n]),
+            Err(e) if is_for_later(&e) => return false,
+            _ => {
+                self.daemon = None;
+                return false;
             }
-            Err(_) => return self.daemon = None,
         }
         let mut inbox = std::mem::take(&mut daemon.inbox);
         let mut at = 0;
@@ -414,7 +447,10 @@ impl Keeper {
                     at += used;
                 }
                 Parsed::NeedMore => break,
-                Parsed::TooLarge => return self.daemon = None,
+                Parsed::TooLarge => {
+                    self.daemon = None;
+                    return false;
+                }
             }
         }
         inbox.drain(..at);
@@ -424,6 +460,7 @@ impl Keeper {
         if !self.input.is_empty() {
             self.type_input();
         }
+        true
     }
 
     fn obey(&mut self, kind: u8, payload: &[u8]) {
@@ -468,15 +505,7 @@ impl Keeper {
             return;
         };
         wire::frame(kind, payload, &mut daemon.outbox);
-        match daemon.stream.write(&daemon.outbox) {
-            Ok(n) => drop(daemon.outbox.drain(..n)),
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-                ) => {}
-            Err(_) => self.daemon = None,
-        }
+        daemon.write();
     }
 }
 
