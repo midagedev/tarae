@@ -1,0 +1,14 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.status.crate.given use impl-StatusTable-decider-given
+from Rattle.status.crate.proofs.Ranks use found
+from Rattle.status.specs use decides, seen
+from Rattle.std.specs.Collections.BTree use entries
+from RattleGenerated.Prelude use length, ◌≡◌
+
+abbrev pub impl-StatusTable-decider {𝓁} : impl-StatusTable-decider-given {𝓁, _}
+impl-StatusTable-decider = record {
+  loop-id = λ now. (now.id-iterator.len ≡ length now.id-iterator.left)
+      × (found now.lowest now.id-iterator.left (seen now.best) ≡ decides (entries now.args.self.now.records));
+}

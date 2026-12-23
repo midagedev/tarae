@@ -1,0 +1,47 @@
+//! What the session's state is, of all that was said about it.
+
+#![total]
+#![targets("aarch64-macos", "x86_64-linux")]
+
+use std::collections::BTreeMap;
+
+ghost { from Rattle.std.specs.Collections.BTree use entries };
+
+#[derive(Clone, Copy)]
+// item tarae-vt/src/status.rs TaskState
+
+#[derive(Clone, Copy)]
+// item tarae-vt/src/status.rs BlockedKind
+
+#[derive(Drop)]
+// item tarae-vt/src/status.rs TaskStatus
+
+#[derive(Clone, Copy, Default)]
+// item tarae-vt/src/status.rs SessionState
+
+#[derive(Clone, Copy, Default)]
+// item tarae-vt/src/status.rs StatusSource
+
+#[derive(Drop)]
+// item tarae-vt/src/status.rs Record
+
+#[derive(Drop)]
+// item tarae-vt/src/status.rs StatusTable
+
+fn session_state(state: TaskState) -> SessionState
+    ensures { result ≡ specs.session_state state }
+// body tarae-vt/src/status.rs
+
+fn rank(state: TaskState, is_root: bool) -> u8
+    ensures { result ≡ specs.rank state is_root }
+// body tarae-vt/src/status.rs
+
+impl StatusTable {
+    fn stated(&self, decider: Option<TaskState>) -> (SessionState, StatusSource)
+        ensures { result ≡ specs.stated self.now decider }
+    // body tarae-vt/src/status.rs
+
+    fn decider(&self) -> Option<(&String, &Record)>
+        ensures { specs.seen result ≡ specs.decides (entries self.now.records) }
+    // body tarae-vt/src/status.rs
+}

@@ -1,0 +1,12 @@
+# FUNCTION: FROM @@ TO, one place of the code and what comes instead. tools/prove.py --broken expects a refusal.
+session_state: TaskState::Error => SessionState::Error @@ TaskState::Error => SessionState::Idle
+rank: TaskState::Blocked => 0 @@ TaskState::Blocked => 2
+rank: if is_root => 3 @@ if !is_root => 3
+rank: TaskState::Idle => 5 @@ TaskState::Idle => 4
+stated: (session_state(reported.state), StatusSource::Reported) @@ (session_state(reported.state), StatusSource::Osc7501)
+stated: if self.seen_7501 { @@ if self.seen_133 {
+stated: if self.command_running { @@ if !self.command_running {
+decider: let mut lowest = 6; @@ let mut lowest = 5;
+decider: rank < lowest @@ rank <= lowest
+decider: lowest = rank; @@ lowest = 0;
+decider: id.is_empty() @@ !id.is_empty()

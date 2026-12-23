@@ -1,0 +1,57 @@
+-- One walk finds what the searches, one for each rank, find.
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Rattle.status.specs use Entry, decides, first_of, or_else, rank_of
+from RattleGenerated.Prelude use Bool, List, Option, Some, [], cond, eqb, false, refl, true, ◌∷◌, ◌≡◌, ◌≢◌
+from std.Option use none
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- What searching for each rank below this one finds, and `best` if nothing.
+abbrev pub found : ℕ → List Entry → Option Entry → Option Entry
+found zero list best = best
+found (suc n) list best = found n list (or_else (first_of n list) best)
+
+differs_so : (x y : ℕ) → x ≢ y → eqb x y ≡ false
+differs_so x y differs = grind_qf only differs
+
+other_rank : (n : ℕ) (entry : Entry) (rest : List Entry) → rank_of entry ≢ n
+    → first_of n (entry ∷ rest) ≡ first_of n rest
+other_rank n entry rest differs =
+    ap (λ is. cond is (Some entry) (first_of n rest)) (differs_so (rank_of entry) n differs)
+
+pub skipped : (n : ℕ) (entry : Entry) (rest : List Entry) (best : Option Entry) → n ≤ rank_of entry
+    → found n (entry ∷ rest) best ≡ found n rest best
+skipped zero entry rest best _ = refl
+skipped (suc n) entry rest best above =
+    skipped n entry rest _ (omega only above)
+      ∙ ap (λ first. found n rest (or_else first best)) (other_rank n entry rest (λ same. omega only (above, same)))
+
+smaller : (x n : ℕ) → x < suc n → eqb x n ≡ false → x < n
+smaller x n below is = grind_qf only (below, is)
+
+pub better : (n : ℕ) (entry : Entry) (rest : List Entry) (best : Option Entry) → rank_of entry < n
+    → found n (entry ∷ rest) best ≡ found (rank_of entry) rest (Some entry)
+better zero entry rest best below = absurd (omega only below)
+better (suc n) entry rest best below = split (eqb (rank_of entry) n) refl (better n entry rest)
+  where
+    split : (is : Bool) → eqb (rank_of entry) n ≡ is
+        → ((best : Option Entry) → rank_of entry < n → found n (entry ∷ rest) best ≡ found (rank_of entry) rest (Some entry))
+        → found n (entry ∷ rest) (or_else (first_of n (entry ∷ rest)) best) ≡ found (rank_of entry) rest (Some entry)
+    split true is _ =
+        let same : rank_of entry ≡ n = grind_qf only is in
+        ap (λ it. found n (entry ∷ rest) (or_else (cond it (Some entry) (first_of n rest)) best)) is
+          ∙ skipped n entry rest (Some entry) (omega only same)
+          ∙ ap (λ n. found n rest (Some entry)) (sym same)
+    split false is lower = lower _ (smaller (rank_of entry) n below is)
+
+pub nothing_left : (n : ℕ) (best : Option Entry) → found n [] best ≡ best
+nothing_left zero best = refl
+nothing_left (suc n) best = nothing_left n best
+
+or_none : (it : Option Entry) → or_else it none ≡ it
+or_none (Some _) = refl
+or_none none = refl
+
+pub all_ranks : (list : List Entry) → found 6 list none ≡ decides list
+all_ranks list =
+    ap (λ last. or_else (first_of 0 list) (or_else (first_of 1 list) (or_else (first_of 2 list)
+      (or_else (first_of 3 list) (or_else (first_of 4 list) last))))) (or_none (first_of 5 list))

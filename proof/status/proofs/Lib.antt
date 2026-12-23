@@ -1,0 +1,56 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Ranks
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.status.crate.needs use impl-StatusTable-decider-loop-id-preserved-goal, impl-StatusTable-decider-returns-goal
+from Rattle.core.specs.Lemmas.Unsafe.Elements use is_nil
+from Rattle.core.specs.Traits.Iterator use YieldsFirstBy
+from Rattle.status.crate.proofs.Ranks use better, found, nothing_left, skipped
+from Rattle.status.specs use Entry, decides, rank, rank_of, seen
+from Rattle.std.specs.Collections.BTree use both_now, entries
+from Rattle.std.specs.Collections.Walking use Reads
+from RattleGenerated.Prelude use [], inl, inr, length, ◌∷◌, ◌≡◌
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto)
+
+pub impl-StatusTable-decider-loop-id-preserved {𝓁} : impl-StatusTable-decider-loop-id-preserved-goal {𝓁}
+impl-StatusTable-decider-loop-id-preserved known =
+    let before = known.loop-id.id-iterator in
+    let rest = known.borrow-next.new.left in
+    let entry : Entry = (known.in-Some.field-0.0.now, known.in-Some.field-0.1.now) in
+    let (parts, fewer) = subst (λ it. Reads (YieldsFirstBy both_now) before it known.borrow-next.new) known.in-Some.is
+      known.next.ensures.value.lower in
+    let long : known.borrow-next.new.len ≡ length rest =
+      omega only (fewer, ap length parts, known.loop-id.invariant.0) in
+    let ranks : known.rank-rank.result ≡ rank_of entry =
+      known.rank-rank.ensures.value ∙ ap (rank known.in-Some.field-0.1.now.status.state) known.is_empty.ensures.value in
+    let so_far : found known.loop-id.lowest (entry ∷ rest) (seen known.loop-id.best) ≡ decides (entries known.args.self.now.records) =
+      ap (λ list. found known.loop-id.lowest list (seen known.loop-id.best)) (sym parts) ∙ known.loop-id.invariant.1 in
+    (long, elim known.if-rank-lowest.branch [
+      | inl way ↦
+          ap (λ n. found n rest (seen known.if-rank-lowest.best)) (way.lowest-is ∙ ranks)
+            ∙ ap (λ best. found (rank_of entry) rest (seen best)) way.best-is
+            ∙ sym (better known.loop-id.lowest entry rest (seen known.loop-id.best) (omega only (way.if-rank-lowest.is, ranks)))
+            ∙ so_far
+      | inr way ↦
+          ap (λ n. found n rest (seen known.if-rank-lowest.best)) way.lowest-is
+            ∙ ap (λ best. found known.loop-id.lowest rest (seen best)) way.best-is
+            ∙ sym (skipped known.loop-id.lowest entry rest (seen known.loop-id.best) (omega only (way.if-rank-lowest.is, ranks)))
+            ∙ so_far
+    ])
+
+pub impl-StatusTable-decider-returns {𝓁} : impl-StatusTable-decider-returns-goal {𝓁}
+impl-StatusTable-decider-returns known =
+    let before = known.loop-id.id-iterator in
+    let (ends, _) = subst (λ it. Reads (YieldsFirstBy both_now) before it known.borrow-next.new) known.in-None.is
+      known.next.ensures.value.lower in
+    let nothing : before.left ≡ [] = elim ends [
+      | inl none_left ↦ is_nil before.left (omega only (none_left, known.loop-id.invariant.0))
+      | inr empty ↦ empty
+    ] in
+    sym (nothing_left known.loop-id.lowest (seen known.loop-id.best))
+      ∙ ap (λ list. found known.loop-id.lowest list (seen known.loop-id.best)) (sym nothing)
+      ∙ known.loop-id.invariant.1

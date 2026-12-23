@@ -1,0 +1,56 @@
+-- Which of the things that were said about a session counts.
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.status.types use
+    Blocked, Done, Error, Idle, None, Osc133, Osc7501, Record, Reported, SessionState, StatusSource, StatusTable,
+    TaskState, Unknown, Working
+from RattleGenerated.Prelude use Bool, List, Option, Some, [], cond, eqb, false, length, true, ◌∷◌
+from std.Option use none
+from RattleOwnership.References use RefValue
+
+abbrev pub session_state : TaskState → SessionState
+session_state Idle = Idle
+session_state Working = Working
+session_state Done = Done
+session_state Blocked = Blocked
+session_state Error = Error
+
+-- A task that waits for a person comes first, then one that works, then one that failed, then the root, whose id is
+-- empty, then one that is done.
+abbrev pub rank : TaskState → Bool → ℕ
+rank Blocked _ = 0
+rank Working _ = 1
+rank Error _ = 2
+rank Done is_root = cond is_root 3 4
+rank Idle is_root = cond is_root 3 5
+
+-- What the daemon was told by a hook, then what the program says itself, then the shell's marks.
+abbrev pub stated : StatusTable → Option TaskState → SessionState × StatusSource
+stated table decider = elim table.reported [
+  | Some status ↦ (session_state status.state, Reported)
+  | none ↦ cond table.seen_7501 (elim decider [ Some state ↦ session_state state | none ↦ Unknown ], Osc7501)
+      (cond table.seen_133 (cond table.command_running Working Idle, Osc133) (Unknown, None))
+]
+
+-- The record that decides: the first in the order of the ids whose rank is the lowest that there is.
+abbrev pub Entry : Type 0
+Entry = List ℕ × Record
+
+abbrev pub rank_of : Entry → ℕ
+rank_of (id, said) = rank said.status.state (eqb (length id) 0)
+
+abbrev pub first_of : ℕ → List Entry → Option Entry
+first_of _ [] = none
+first_of wanted (entry ∷ rest) = cond (eqb (rank_of entry) wanted) (Some entry) (first_of wanted rest)
+
+abbrev pub or_else : Option Entry → Option Entry → Option Entry
+or_else (Some entry) _ = Some entry
+or_else none other = other
+
+abbrev pub decides : List Entry → Option Entry
+decides list =
+    or_else (first_of 0 list) (or_else (first_of 1 list) (or_else (first_of 2 list) (or_else (first_of 3 list)
+      (or_else (first_of 4 list) (first_of 5 list)))))
+
+abbrev pub seen : Option (RefValue (List ℕ) × RefValue Record) → Option Entry
+seen (Some (id, said)) = Some (id.now, said.now)
+seen none = none

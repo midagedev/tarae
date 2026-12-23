@@ -106,13 +106,17 @@ pub enum SessionState {
 
 impl From<TaskState> for SessionState {
     fn from(state: TaskState) -> SessionState {
-        match state {
-            TaskState::Idle => SessionState::Idle,
-            TaskState::Working => SessionState::Working,
-            TaskState::Done => SessionState::Done,
-            TaskState::Blocked => SessionState::Blocked,
-            TaskState::Error => SessionState::Error,
-        }
+        session_state(state)
+    }
+}
+
+fn session_state(state: TaskState) -> SessionState {
+    match state {
+        TaskState::Idle => SessionState::Idle,
+        TaskState::Working => SessionState::Working,
+        TaskState::Done => SessionState::Done,
+        TaskState::Blocked => SessionState::Blocked,
+        TaskState::Error => SessionState::Error,
     }
 }
 
@@ -506,65 +510,125 @@ impl StatusTable {
             .iter()
             .map(|(id, record)| (id.clone(), record.status.clone()))
             .collect();
+        let decider = if self.reported.is_none() && self.seen_7501 {
+            self.decider()
+        } else {
+            None
+        };
+        let (state, source) = self.stated(decider.map(|(_, record)| record.status.state));
+        let (status, app) = match (&self.reported, decider) {
+            (Some(reported), _) => (Some(reported), reported.app.clone()),
+            (None, Some((id, record))) => (Some(&record.status), self.inherited_app(id)),
+            (None, None) => (None, None),
+        };
+        ProgramStatus {
+            state,
+            source,
+            tasks,
+            blocked_kind: status.and_then(|status| status.kind),
+            progress: status.and_then(|status| status.progress),
+            app,
+            message: status.and_then(|status| status.message.clone()),
+        }
+    }
+
+    /// The state of the session, if this is the state of the record that decides, and how it is known.
+    fn stated(&self, decider: Option<TaskState>) -> (SessionState, StatusSource) {
         if let Some(reported) = &self.reported {
-            return ProgramStatus {
-                state: reported.state.into(),
-                source: StatusSource::Reported,
-                tasks,
-                blocked_kind: reported.kind,
-                progress: reported.progress,
-                app: reported.app.clone(),
-                message: reported.message.clone(),
-            };
+            return (session_state(reported.state), StatusSource::Reported);
         }
-        if !self.seen_7501 {
-            let (state, source) = if !self.seen_133 {
-                (SessionState::Unknown, StatusSource::None)
-            } else if self.command_running {
-                (SessionState::Working, StatusSource::Osc133)
-            } else {
-                (SessionState::Idle, StatusSource::Osc133)
+        if self.seen_7501 {
+            let state = match decider {
+                Some(state) => session_state(state),
+                None => SessionState::Unknown,
             };
-            return ProgramStatus {
-                state,
-                source,
-                tasks,
-                ..ProgramStatus::default()
-            };
+            return (state, StatusSource::Osc7501);
         }
-        // A task that waits for a person makes the session blocked, whatever else runs beside it: nothing but an
-        // answer ends that. Then any task working makes it working, whatever the root says; then error. The map
-        // is ordered, so the root (`""`) is the first candidate and ties are decided the same way every time.
-        let decider = [TaskState::Blocked, TaskState::Working, TaskState::Error]
-            .iter()
-            .find_map(|state| {
-                self.records
-                    .iter()
-                    .find(|(_, record)| record.status.state == *state)
-            })
-            .or_else(|| self.records.get_key_value(""))
-            .or_else(|| {
-                self.records
-                    .iter()
-                    .find(|(_, record)| record.status.state == TaskState::Done)
-            })
-            .or_else(|| self.records.iter().next());
-        match decider {
-            Some((id, record)) => ProgramStatus {
-                state: record.status.state.into(),
-                source: StatusSource::Osc7501,
-                blocked_kind: record.status.kind,
-                progress: record.status.progress,
-                app: self.inherited_app(id),
-                message: record.status.message.clone(),
-                tasks,
-            },
-            None => ProgramStatus {
-                state: SessionState::Unknown,
-                source: StatusSource::Osc7501,
-                tasks,
-                ..ProgramStatus::default()
-            },
+        if !self.seen_133 {
+            return (SessionState::Unknown, StatusSource::None);
+        }
+        if self.command_running {
+            (SessionState::Working, StatusSource::Osc133)
+        } else {
+            (SessionState::Idle, StatusSource::Osc133)
+        }
+    }
+
+    /// The record that decides: the first of those with the lowest `rank`.
+    fn decider(&self) -> Option<(&String, &Record)> {
+        let mut best = None;
+        let mut lowest = 6; // more than any rank
+        for (id, record) in &self.records {
+            let rank = rank(record.status.state, id.is_empty());
+            if rank < lowest {
+                lowest = rank;
+                best = Some((id, record));
+            }
+        }
+        best
+    }
+}
+
+/// A task that waits for a person makes the session blocked, whatever else runs beside it: nothing but an answer ends
+/// that. Then any task working makes it working, whatever the root says; then error; then what the root says. The map
+/// is ordered, so ties are decided the same way every time.
+fn rank(state: TaskState, is_root: bool) -> u8 {
+    match state {
+        TaskState::Blocked => 0,
+        TaskState::Working => 1,
+        TaskState::Error => 2,
+        TaskState::Done | TaskState::Idle if is_root => 3,
+        TaskState::Done => 4,
+        TaskState::Idle => 5,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const STATES: [TaskState; 5] = [
+        TaskState::Idle,
+        TaskState::Working,
+        TaskState::Done,
+        TaskState::Blocked,
+        TaskState::Error,
+    ];
+
+    /// The rule said in another way: one search after the other.
+    fn by_searching(records: &BTreeMap<String, Record>) -> Option<&String> {
+        let first = |state| {
+            records
+                .iter()
+                .find(|(_, record)| record.status.state == state)
+        };
+        first(TaskState::Blocked)
+            .or_else(|| first(TaskState::Working))
+            .or_else(|| first(TaskState::Error))
+            .or_else(|| records.get_key_value(""))
+            .or_else(|| first(TaskState::Done))
+            .or_else(|| records.iter().next())
+            .map(|(id, _)| id)
+    }
+
+    #[test]
+    fn the_decider_is_the_one_that_the_searches_find_in_every_small_table() {
+        // Each of the root and four tasks is absent or in one of five states.
+        for table in 0..6_usize.pow(5) {
+            let mut records = BTreeMap::new();
+            for (place, id) in ["", "a", "a/b", "b", "c"].iter().enumerate() {
+                if let Some(state) = (table / 6_usize.pow(place as u32) % 6).checked_sub(1) {
+                    let status = TaskStatus::new(STATES[state]);
+                    records.insert((*id).to_owned(), Record { status, updated: 0 });
+                }
+            }
+            let table = StatusTable {
+                records,
+                seen_7501: true,
+                ..StatusTable::default()
+            };
+            let decider = table.decider().map(|(id, _)| id);
+            assert_eq!(decider, by_searching(&table.records), "{table:?}");
         }
     }
 }
