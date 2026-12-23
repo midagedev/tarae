@@ -15,6 +15,7 @@ pub mod home;
 pub mod json;
 pub mod keeper;
 pub mod link;
+mod resume;
 pub mod session;
 pub mod sys;
 pub mod wire;

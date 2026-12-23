@@ -110,6 +110,44 @@ pub fn parent(pid: i32) -> Option<i32> {
     parse_stat(&stat).map(|(ppid, _)| ppid)
 }
 
+/// Tells a live process of this user from a later one with its number. Only good for comparing.
+#[cfg(target_os = "macos")]
+pub fn stamp(pid: i32) -> Option<u64> {
+    info(pid).map(|p| p.started_us)
+}
+
+/// Tells a live process of this user from a later one with its number. Only good for comparing.
+#[cfg(target_os = "linux")]
+pub fn stamp(pid: i32) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    let path = format!("/proc/{pid}");
+    // SAFETY: getuid has no preconditions.
+    if std::fs::metadata(&path).ok()?.uid() != unsafe { c::getuid() } {
+        return None;
+    }
+    let stat = std::fs::read_to_string(format!("{path}/stat")).ok()?;
+    // One that has ended stays in the table until its parent asks about it.
+    let state = stat[stat.rfind(')')? + 1..].trim_start().bytes().next();
+    if matches!(state, Some(b'Z' | b'X')) {
+        return None;
+    }
+    parse_stat(&stat).map(|(_, started)| started)
+}
+
+/// Whether `pid` was started by `root`, or by something that `root` started.
+pub fn is_below(pid: i32, root: i32) -> bool {
+    let mut at = pid;
+    // Numbers can be given again between two looks, so this could go round in a circle.
+    for _ in 0..256 {
+        match parent(at) {
+            Some(parent) if parent == root => return true,
+            Some(parent) if parent > 1 => at = parent,
+            _ => return false,
+        }
+    }
+    false
+}
+
 #[cfg(target_os = "macos")]
 fn info(pid: i32) -> Option<Proc> {
     // SAFETY: zeroed is a valid proc_bsdinfo, and the kernel writes at most its size.

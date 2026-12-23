@@ -46,6 +46,8 @@ pub enum Heard {
     /// Time to look at the ring.
     Something,
     Nothing,
+    /// See `to_daemon::RESUME_TOKEN`.
+    ResumeToken(Vec<u8>),
     /// The program is gone, or the keeper is.
     Gone,
 }
@@ -289,7 +291,11 @@ impl Ears {
                     let count = payload
                         .get(..4)
                         .map(|n| u32::from_le_bytes([n[0], n[1], n[2], n[3]]) as usize);
+                    let token = (kind == to_daemon::RESUME_TOKEN).then(|| payload.to_vec());
                     self.inbox.drain(..used);
+                    if let Some(token) = token {
+                        return Heard::ResumeToken(token);
+                    }
                     match (kind, count) {
                         (to_daemon::GONE, _) => return Heard::Gone,
                         (to_daemon::HOLDS, Some(held)) => {

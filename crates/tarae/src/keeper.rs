@@ -7,12 +7,14 @@
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
 #[cfg(not(target_os = "linux"))]
 use std::sync::atomic::{AtomicI32, Ordering};
 
 use tarae_ring::{Backing, ChildState, Layout, ModeLatch, Writer};
 
+use crate::resume;
 use crate::sys::listener::Listener;
 use crate::sys::{c, pty};
 use crate::wire::{self, Parsed, Spec, to_daemon, to_keeper};
@@ -118,6 +120,8 @@ struct Keeper {
     input: VecDeque<u8>,
     /// How much of what this daemon sent has left `input` without the daemon having been told.
     taken: usize,
+    /// What the program signs its reports of OSC 7577 with. Empty if it was given nothing.
+    resume_token: Vec<u8>,
 }
 
 struct Daemon {
@@ -214,6 +218,12 @@ impl Keeper {
             signals,
             input: VecDeque::new(),
             taken: 0,
+            resume_token: spec
+                .env
+                .iter()
+                .find_map(|pair| pair.as_bytes().strip_prefix(resume::VARIABLE.as_bytes()))
+                .unwrap_or_default()
+                .to_vec(),
         })
     }
 
@@ -404,6 +414,10 @@ impl Keeper {
                 self.taken = 0;
                 let held = self.input.len() as u32;
                 self.say(to_daemon::HOLDS, &held.to_le_bytes());
+                if !self.resume_token.is_empty() {
+                    let token = self.resume_token.clone();
+                    self.say(to_daemon::RESUME_TOKEN, &token);
+                }
             }
         }
     }

@@ -98,6 +98,8 @@ position, the 7501 `?` query, colours, keyboard protocol). Nobody answers in a d
 wait or degrade. tarae answers as a terminal: the daemon writes the replies back through the keeper, and replies to
 the 7501 query with the vocabulary of spec rev 0.4 before the DA1 reply, as the spec asks.
 
+OSC 7577 (what brings the program back) is read here too, and judged elsewhere: see below.
+
 A reply is typed into the program, so a query must be answered exactly once and only while it is fresh. The daemon
 advances `answered` in the shared mapping before it writes a reply, never answers a query below it, and never
 answers one it meets while replaying history: a query the program asked while the daemon was away stays
@@ -162,6 +164,34 @@ Sources, strongest first:
 `tarae wait` takes the states and sources a caller will accept, so "wait until done" on an agent without 7501
 returns on `quiet` + no children instead of hanging, and says that is what it returned on.
 
+## What brings a program back
+
+A program can say which command resumes it: OSC 7577, the
+[Program Resume Protocol](https://superlogical.com/rex/docs/build/program-resume), rev 0.6. tarae keeps the command and tells it
+as `resume` in `get` and `ls`: `{"argv":["codex","resume","ID"],"cwd":"/work","time":1795543200}`, or `null`. It never
+runs it. Whoever does should ask a person first, as this is a command that a program chose.
+
+**Who can say it.** Whatever is shown on a terminal can contain such a report: a file, a log, what another machine sends over
+ssh. So each session's program gets a token of its own in `OSC7577_TOKEN`, and a report ends with a SHA-256 over itself and
+the token. One with a wrong hash, or a time more than 60 seconds from the clock's, or older than the last one of the same process
+is as if it weren't there. So are those in a ring's history after a daemon's start. A program that has the token can say anything: that is every
+program in the session that wasn't denied it by the one that started it. Other programs of the same user can read it from the
+environment, and could write to the session's directory anyway.
+
+**Where the token is.** In the program's environment, in the daemon, and in the keeper, which tells it to each daemon that
+connects (`RESUME_TOKEN` in `wire.rs`). In no file, so that a backup of tarae's directory can't sign anything, and in no
+answer. A session whose keeper is from before this has no token, and its `resume` stays `null`. A daemon from before it skips
+the frame. The token of a terminal around the caller isn't passed on, and root's programs get none.
+
+**What is kept.** One command for a session, in the file `resume` beside its record (0600), written when it is said, so that it
+outlives the daemon. `clear` removes it, and so does a report with a right hash that breaks a rule: whatever the program
+wanted to say, the command before it no longer holds. The process it is about has to be the session's program or below it. If
+both report, the upper one counts, as it brings back what it started. When the process ends and the session goes on, as in a
+shell, the command goes two seconds later. When it is the session that ends, it stays until `rm`.
+
+A report may have 8 KiB and 256 arguments. Not done: what was said while no daemon ran is lost until the program says it
+again, and without `cwd` in the report there is none in the answer, though the protocol would have tarae look up the process's.
+
 ## Putting text in a program
 
 - `paste` — text into the input box, no submit. Refused unless bracketed paste is on (so a shell prompt never
@@ -196,7 +226,8 @@ frames for terminal bytes (`wire.rs` has the kinds), and `events` turns it into 
 `session.run` carries the caller's working directory and environment: the keeper is forked by a daemon that may
 have been started hours ago from somewhere else.
 
-The environment can have tokens in it, so it goes to the keeper through a pipe and to no file. The session's record
+The environment can have tokens in it, so it goes to the keeper through a pipe and to no file (the keeper remembers one of
+them, see above). The session's record
 (`sessions/ID/spec`, mode 0600) keeps two variables, `HOME` and `CLAUDE_CONFIG_DIR`: a caller that looks for what an agent
 wrote about itself needs the folder, also when the agent is gone. The arguments are in the record, as everybody can see them
 in `ps`. Records from before this had everything; a daemon that finds one writes it anew. What programs print is another

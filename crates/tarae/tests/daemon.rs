@@ -1539,3 +1539,207 @@ fn a_record_from_before_loses_the_environment_and_the_session_goes_on() {
     spec.env = vec!["CLAUDE_CONFIG_DIR=/its/folder".into()];
     assert_eq!(record(&home, &id).1, spec);
 }
+
+/// A program that runs the lines it is given. `say PID TIME PAIRS` writes a report of OSC 7577 (the Program Resume Protocol),
+/// as the script in its specification does; `$K` is the token.
+const SAYS_HOW_TO_RESUME: &str = "stty -echo; K=$OSC7577_TOKEN; \
+     say() { front=\"pid=$1:time=$2:$3\"; \
+       mac=$(printf '%s:%s' \"$front\" \"$K\" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64); \
+       printf '\\033]7577;%s:mac=%s\\033\\\\' \"$front\" \"$mac\"; }; \
+     now() { date +%s; }; \
+     n=0; echo up; while read -r line; do eval \"$line\"; n=$((n+1)); echo \"did $n.\"; done";
+
+struct Talker<'a> {
+    home: &'a Home,
+    id: String,
+    lines: u32,
+}
+
+impl Talker<'_> {
+    fn new(home: &Home) -> Talker<'_> {
+        let id = home.run(SAYS_HOW_TO_RESUME);
+        home.until(&id, "the program", |s| s.contains("up"));
+        Talker { home, id, lines: 0 }
+    }
+
+    /// Has the program run a line, and returns what tarae then says about resuming it.
+    fn does(&mut self, line: &str) -> Value {
+        self.home.ok(&["type", &self.id, &format!("{line}\n")]);
+        self.lines += 1;
+        let did = format!("did {}.", self.lines);
+        self.home.until(&self.id, line, |s| s.contains(&did));
+        self.resume()
+    }
+
+    fn resume(&self) -> Value {
+        self.home.json(&["get", &self.id])["resume"].clone()
+    }
+
+    fn file(&self) -> PathBuf {
+        self.home.0.join("sessions").join(&self.id).join("resume")
+    }
+
+    fn becomes_null(&self) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while self.resume() != Value::Null {
+            assert!(Instant::now() < deadline, "it stayed: {}", self.resume());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+/// `codex`, `resume`, `one` and `two`, and `/work`.
+const ONE: &str = "argv=Y29kZXg=,cmVzdW1l,b25l:cwd=L3dvcms=";
+const TWO: &str = "argv=Y29kZXg=,cmVzdW1l,dHdv";
+
+#[test]
+fn a_program_says_what_brings_it_back_and_nothing_that_is_only_shown_does() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = Home::new();
+    let mut it = Talker::new(&home);
+    assert_eq!(it.resume(), Value::Null);
+
+    let first = it.does(&format!("say $$ $(now) {ONE}"));
+    assert_eq!(first["argv"], serde_json::json!(["codex", "resume", "one"]));
+    assert_eq!(first["cwd"], "/work");
+    assert!(first["time"].as_u64().is_some());
+    let mode = it.file().metadata().unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+
+    // What a file, a log or another machine shows: without the token, with somebody else's, and from long ago.
+    let shown = home.0.join("shown");
+    let shown = shown.display();
+    for line in [
+        format!(
+            "printf '\\033]7577;pid=%s:time=%s:{TWO}\\033\\\\' $$ $(now) > {shown}; cat {shown}"
+        ),
+        format!(
+            "K=another-token-of-22-chars; say $$ $(now) {TWO} > {shown}; K=$OSC7577_TOKEN; cat {shown}"
+        ),
+        "K=another-token-of-22-chars; say $$ $(now) clear=1; K=$OSC7577_TOKEN".to_owned(),
+        format!("say $$ $(($(now) - 61)) {TWO}"),
+        format!("say $$ $(($(now) + 90)) {TWO}"),
+        "printf '\\033c\\033[!p\\033]133;A\\033\\\\'".to_owned(),
+    ] {
+        assert_eq!(it.does(&line), first, "after {line}");
+    }
+
+    // A recording of the program itself.
+    it.does(&format!(
+        "say $$ $(now) {ONE} > {shown}; sleep 1.1; cat {shown}"
+    ));
+    let second = it.does(&format!("say $$ $(now) {TWO}"));
+    assert_eq!(second["argv"][2], "two");
+    assert_eq!(second["cwd"], Value::Null);
+    assert_eq!(it.does(&format!("cat {shown}")), second);
+
+    // Too long to be looked at, and with a rule broken: then the one before doesn't hold either.
+    let long = "x=$(head -c 20000 /dev/zero | tr '\\0' y)";
+    assert_eq!(
+        it.does(&format!("say $$ $(now) \"clear=1:{long}\"")),
+        second
+    );
+    assert_eq!(it.does("say $$ $(now) argv=Li9ydW4uc2g="), Value::Null);
+    assert!(!it.file().exists());
+
+    it.does("sleep 1.1");
+    assert_ne!(it.does(&format!("say $$ $(now) {ONE}")), Value::Null);
+    assert_eq!(it.does("sleep 1.1; say $$ $(now) clear=1"), Value::Null);
+    assert_eq!(it.does(&format!("cat {shown}")), Value::Null);
+    assert!(!it.file().exists());
+}
+
+#[test]
+fn what_brings_a_program_back_outlives_the_daemon_and_its_token_is_nowhere() {
+    let home = Home::new();
+    let mut it = Talker::new(&home);
+    let elsewhere = PathBuf::from(format!("{}-token", home.0.display()));
+    let first = it.does(&format!(
+        "printf %s \"$K\" > {}; say $$ $(now) {ONE}",
+        elsewhere.display()
+    ));
+    let token = std::fs::read_to_string(&elsewhere).unwrap();
+    let _ = std::fs::remove_file(&elsewhere);
+    assert!(
+        token.len() >= 22 && token.bytes().all(|b| b.is_ascii_alphanumeric()),
+        "{}",
+        token.len()
+    );
+
+    // SAFETY: kills the daemon this test started.
+    unsafe { libc::kill(home.daemon_pid(), libc::SIGKILL) };
+    assert_eq!(it.resume(), first);
+    // The next one can tell the program's word from others', and history is not said again.
+    assert_eq!(
+        it.does(&format!("K=x; say $$ $(now) {TWO}; K=$OSC7577_TOKEN")),
+        first
+    );
+    assert_eq!(it.does(&format!("say $$ $(now) {TWO}"))["argv"][2], "two");
+    // SAFETY: as before.
+    unsafe { libc::kill(home.daemon_pid(), libc::SIGKILL) };
+    std::fs::remove_file(it.file()).unwrap();
+    let again = it.resume();
+    assert_eq!(again, Value::Null, "the ring's history said it again");
+    it.does(&format!("say $$ $(now) {ONE}"));
+    assert_eq!(it.does("say $$ $(now) clear=1"), Value::Null);
+
+    let holds = |bytes: &[u8]| bytes.windows(token.len()).any(|w| w == token.as_bytes());
+    let mut folders = vec![home.0.clone()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap().flatten() {
+            if entry.file_type().unwrap().is_dir() {
+                folders.push(entry.path());
+            } else if let Ok(bytes) = std::fs::read(entry.path()) {
+                assert!(!holds(&bytes), "in {}", entry.path().display());
+            }
+        }
+    }
+    let id = it.id.as_str();
+    for told in [
+        &["ls"][..],
+        &["get", id],
+        &["read", id, "--history", "1000"],
+        &["daemon", "info"],
+    ] {
+        assert!(!holds(home.ok(told).as_bytes()), "{told:?}");
+    }
+}
+
+#[test]
+fn each_session_has_a_token_of_its_own_and_not_the_callers() {
+    let home = Home::new();
+    let shows = "case $OSC7577_TOKEN in callers*) echo bad ;; '') echo none ;; *) echo \"[$OSC7577_TOKEN]\" ;; esac; sleep 30";
+    let tokens: Vec<String> = (0..2)
+        .map(|_| {
+            let out = Command::new(tarae())
+                .args(["run", "--", "/bin/sh", "-c", shows])
+                .env("TARAE_HOME", &home.0)
+                .env("OSC7577_TOKEN", "callers-token-0123456789")
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            home.until(text(&out.stdout).trim(), "the token", |s| s.contains(']'))
+        })
+        .collect();
+    assert_ne!(tokens[0], tokens[1]);
+}
+
+#[test]
+fn a_program_that_ended_in_a_shell_is_not_brought_back_but_one_that_ended_with_it_is() {
+    let home = Home::new();
+    let mut it = Talker::new(&home);
+    let told = it.does(&format!("sleep 30 & P=$!; say $P $(now) {ONE}"));
+    assert_eq!(told["argv"][2], "one");
+    it.does("kill $P; wait $P 2>/dev/null");
+    it.becomes_null();
+
+    // The session itself is killed: then its program would have gone on.
+    let told = it.does(&format!("sleep 30 & P=$!; say $P $(now) {ONE}"));
+    let pid = home.json(&["get", &it.id])["pid"].as_i64().unwrap() as i32;
+    // SAFETY: the process group of the program that this test started.
+    unsafe { libc::kill(-pid, libc::SIGKILL) };
+    home.cmd(&["wait", &it.id]);
+    std::thread::sleep(Duration::from_millis(2_500));
+    assert_ne!(home.json(&["get", &it.id])["exit"], Value::Null);
+    assert_eq!(it.resume(), told);
+}

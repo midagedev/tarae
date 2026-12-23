@@ -53,6 +53,10 @@ it started is still running and the screen has been quiet; the answer names whic
 {"event":"status","session":"1","label":"fix-login","state":"blocked","blocked_kind":"permission","message":"approve Bash: make","tasks":0,"settled":true,"source":"osc7501"}
 ```
 
+**It knows how to bring a program back, if the program says so.** Codex and others tell their terminal the command that
+continues a conversation (OSC 7577), and `get` has it as `resume`, signed for this session: a file that is shown can't put a
+command there. tarae never runs it by itself.
+
 **Sessions outlive the daemon.** Each program's terminal is held by a small process of its own. Kill the daemon
 with `-9` and the next command starts another that finds every session where it was; an attached person is
 reconnected.
