@@ -819,6 +819,207 @@ fn the_terminal_has_a_size_in_pixels_and_changes_once() {
     home.until(&id, "the third", |s| s.contains("(20, 70, "));
 }
 
+/// A program that shows no byte it gets but keeps each one in a file. `S` has it want to hear of the colours, `U` not any
+/// more, and `A` has it ask for them. No answer has a capital letter.
+struct Colours<'a> {
+    home: &'a Home,
+    id: String,
+    file: PathBuf,
+    want: String,
+}
+
+const DARK: &str = "\x1b[?997;1n";
+const LIGHT: &str = "\x1b[?997;2n";
+const PAPER: [&str; 3] = ["#1d1e1f", "#fbfaf8", "#203040"];
+const INK: [&str; 3] = ["#e8e9ea", "#101214", "#e8e9ea"];
+
+impl Colours<'_> {
+    fn new(home: &Home) -> Colours<'_> {
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        home.ok(&["ls"]);
+        let count = COUNT.fetch_add(1, Ordering::Relaxed);
+        let file = home.0.join(format!("got{count}"));
+        let python = "import os,sys,tty\n\
+            tty.setraw(0); out = open(sys.argv[1], 'wb', 0)\n\
+            say = {b'S': b'\\x1b[?2031h', b'U': b'\\x1b[?2031l',\n\
+                b'A': b'\\x1b]10;?\\x07\\x1b]11;?\\x07\\x1b]12;?\\x07\\x1b[?996n\\x1b[?2031$p'}\n\
+            os.write(1, b'up')\n\
+            while True:\n    c = os.read(0, 1); out.write(c); os.write(1, say.get(c, b''))\n";
+        let id = home.ok(&["run", "--", "python3", "-c", python, file.to_str().unwrap()]);
+        let id = id.trim().to_owned();
+        home.until(&id, "the start", |s| s.contains("up"));
+        Colours {
+            home,
+            id,
+            file,
+            want: String::new(),
+        }
+    }
+
+    /// Types a letter, after which `more` is to come and nothing else.
+    fn types(&mut self, letter: &str, more: &str) {
+        self.home.ok(&["type", &self.id, letter]);
+        self.gets(&format!("{letter}{more}"));
+        // What the program wrote has to be taken in before the next step.
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    fn asks(&mut self, colors: [&str; 3], dark: Option<bool>, wants: bool) {
+        let mut more = String::new();
+        for (number, color) in (10..).zip(colors) {
+            let [r, g, b] = [1, 3, 5].map(|at| color[at..at + 2].repeat(2));
+            more += &format!("\x1b]{number};rgb:{r}/{g}/{b}\x07");
+        }
+        more += dark.map_or("", |dark| if dark { DARK } else { LIGHT });
+        more += if wants {
+            "\x1b[?2031;1$y"
+        } else {
+            "\x1b[?2031;2$y"
+        };
+        self.types("A", &more);
+    }
+
+    /// `more` has come since the last time, once and to the byte.
+    fn gets(&mut self, more: &str) {
+        self.want += more;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let got = || text(&std::fs::read(&self.file).unwrap_or_default());
+        while got().len() < self.want.len() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        if more.is_empty() || more.ends_with('n') {
+            // Time for what must not come.
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!(got(), self.want);
+    }
+}
+
+/// One request to the daemon that runs.
+fn request(home: &Home, method: &str, params: Value) -> Value {
+    use std::io::{BufRead, Write};
+    let mut stream = std::os::unix::net::UnixStream::connect(home.0.join("daemon.sock")).unwrap();
+    let request = serde_json::json!({"id": 1, "method": method, "params": params});
+    writeln!(stream, "{request}").unwrap();
+    let mut answer = String::new();
+    std::io::BufReader::new(stream)
+        .read_line(&mut answer)
+        .unwrap();
+    serde_json::from_str(&answer).unwrap()
+}
+
+fn say_colors(home: &Home, [foreground, background, cursor]: [&str; 3], dark: bool) {
+    let params = serde_json::json!({
+        "foreground": foreground, "background": background, "cursor": cursor, "dark": dark});
+    let answer = request(home, "colors", params);
+    assert!(answer["result"]["sessions"].is_u64(), "{answer}");
+}
+
+#[test]
+fn a_program_is_told_the_colours_of_whoever_said_them_last_and_a_change_once() {
+    let home = Home::new();
+    let mut one = Colours::new(&home);
+    let mut other = Colours::new(&home);
+    let before = ["#d8d8d8", "#181818", "#d8d8d8"];
+    one.asks(before, None, false);
+    one.types("S", "");
+    one.asks(before, None, true);
+    // What it was told so far was dark.
+    say_colors(&home, INK, true);
+    one.gets("");
+    one.asks(INK, Some(true), true);
+    say_colors(&home, PAPER, false);
+    one.gets(LIGHT);
+    one.asks(PAPER, Some(false), true);
+    // Said again, and with another colour that is light too.
+    say_colors(&home, PAPER, false);
+    let mist = ["#1e1f21", "#eef5fa", "#1e1f21"];
+    say_colors(&home, mist, false);
+    one.gets("");
+    one.asks(mist, Some(false), true);
+    // One that wants to know only from now on, and one that doesn't any more.
+    other.gets("");
+    other.types("S", "");
+    one.types("U", "");
+    say_colors(&home, INK, true);
+    other.gets(DARK);
+    one.gets("");
+    one.types("S", "");
+    say_colors(&home, PAPER, false);
+    one.gets(LIGHT);
+    other.gets(LIGHT);
+    // A new one is answered so from its first question.
+    Colours::new(&home).asks(PAPER, Some(false), false);
+    // Half of it is refused, and changes nothing.
+    let answer = request(&home, "colors", serde_json::json!({"dark": true}));
+    assert_eq!(answer["error"]["code"], "bad_request");
+    one.asks(PAPER, Some(false), true);
+}
+
+#[test]
+fn the_next_daemon_knows_the_colours_and_who_wants_to_hear_of_them() {
+    let home = Home::new();
+    let mut program = Colours::new(&home);
+    program.types("S", "");
+    say_colors(&home, PAPER, false);
+    program.gets(LIGHT);
+    let next = || {
+        // SAFETY: kills the daemon this test started.
+        unsafe { libc::kill(home.daemon_pid(), libc::SIGKILL) };
+        std::thread::sleep(Duration::from_millis(100));
+        home.daemon_pid();
+    };
+    next();
+    program.gets("");
+    program.asks(PAPER, Some(false), true);
+    say_colors(&home, PAPER, false);
+    program.gets("");
+    next();
+    say_colors(&home, INK, true);
+    program.gets(DARK);
+    Colours::new(&home).asks(INK, Some(true), false);
+    // More than the ring holds, so that only a checkpoint has the mode.
+    let id = home.run(
+        "stty raw -echo; printf '\\033[?2031h'; head -c 5000000 /dev/zero | tr '\\0' x; printf ' up '; exec cat -v",
+    );
+    home.until(&id, "the end", |s| s.contains("up"));
+    std::thread::sleep(Duration::from_millis(200));
+    next();
+    say_colors(&home, PAPER, false);
+    home.until(&id, "the report", |s| s.contains("^[[?997;2n"));
+}
+
+#[test]
+fn a_client_that_reports_the_colours_itself_doesnt_make_it_two_reports() {
+    use std::io::Write;
+    let home = Home::new();
+    let mut program = Colours::new(&home);
+    program.types("S", "");
+    let mut first = Window::attach(&home, &program.id, serde_json::json!({}));
+    let mut second = Window::attach(&home, &program.id, serde_json::json!({}));
+    let report = |window: &mut Window, what: &str| {
+        let mut frame = Vec::new();
+        tarae::wire::frame(tarae::wire::from_client::INPUT, what.as_bytes(), &mut frame);
+        window.stream.get_mut().write_all(&frame).unwrap();
+    };
+    // Nobody has said the colours: it goes on as it comes, from whichever comes first.
+    report(&mut first, LIGHT);
+    program.gets(LIGHT);
+    report(&mut second, LIGHT);
+    say_colors(&home, PAPER, false);
+    program.gets("");
+    say_colors(&home, INK, true);
+    program.gets(DARK);
+    report(&mut first, DARK);
+    report(&mut second, DARK);
+    program.gets("");
+    // The other way round.
+    report(&mut second, LIGHT);
+    program.gets(LIGHT);
+    say_colors(&home, PAPER, false);
+    program.gets("");
+}
+
 #[test]
 fn a_picture_is_there_for_the_next_window() {
     let home = Home::new();

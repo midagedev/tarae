@@ -242,6 +242,7 @@ impl Core {
             bracketed_paste: modes.bracketed_paste,
             alt_screen: modes.alt_screen,
             focus_reporting: modes.focus_reporting,
+            color_scheme_reports: modes.color_scheme_reports,
             cursor_visible: modes.cursor_visible,
             mouse,
             mouse_sgr: modes.mouse_sgr,

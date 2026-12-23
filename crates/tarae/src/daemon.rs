@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 use tarae_ring::{ChildState, Writer};
 use tarae_vt::TaskStatus;
 
-use crate::bell::Bell;
 use crate::home;
+use crate::host::{self, Host};
 use crate::json::{self, Value, json};
 use crate::resume;
 use crate::session::{Follow, LABEL_FILE, Revision, Session, View, blocked_kind, task_state};
@@ -39,8 +39,8 @@ const LARGE: usize = 256 << 10;
 struct Daemon {
     home: PathBuf,
     sessions: Mutex<BTreeMap<String, Arc<Session>>>,
-    /// Rung for every change to one of them, and when one comes or goes.
-    bell: Arc<Bell>,
+    /// Its bell is rung for every change to one of them, and when one comes or goes.
+    host: Arc<Host>,
     next_id: Mutex<u64>,
     /// Ids whose program may already be running while `sessions` does not have them yet.
     starting: Mutex<std::collections::HashSet<String>>,
@@ -102,9 +102,9 @@ pub fn run() -> io::Result<()> {
     let listener = Listener::bind(&path)?;
 
     let daemon = Arc::new(Daemon {
+        host: Arc::new(Host::new(&home)),
         home,
         sessions: Mutex::new(BTreeMap::new()),
-        bell: Arc::default(),
         next_id: Mutex::new(1),
         starting: Mutex::default(),
     });
@@ -183,7 +183,7 @@ impl Daemon {
             if spec.forget_environment() {
                 let _ = write_spec(&dir, &spec);
             }
-            match Session::recover(id.clone(), label, dir.clone(), spec, Arc::clone(&self.bell)) {
+            match Session::recover(id.clone(), label, dir.clone(), spec, Arc::clone(&self.host)) {
                 Ok(session) => drop(self.sessions().insert(id, session)),
                 // The ring is gone (a reboot, for a shared-memory ring): nothing of the session is left to show.
                 Err(_) => drop(std::fs::remove_dir_all(&dir)),
@@ -350,7 +350,7 @@ impl Daemon {
                     self.end(&session);
                 }
                 self.sessions().remove(&session.id);
-                self.bell.ring();
+                self.host.bell.ring();
                 let _ = Writer::unlink(&session.backing);
                 let _ = std::fs::remove_dir_all(&session.dir);
                 Ok(json!({"removed": &session.id}))
@@ -360,6 +360,20 @@ impl Daemon {
                 let label = p.get("label").and_then(Value::as_str);
                 session.set_label(label.filter(|l| !l.is_empty()).map(str::to_owned))?;
                 Ok(json!({"id": &session.id, "label": session.label()}))
+            }
+            "colors" => {
+                let colors = host::colors_of(p).ok_or_else(|| {
+                    refuse(
+                        "bad_request",
+                        "foreground, background and cursor are #rrggbb, and dark is true or false",
+                    )
+                })?;
+                self.host.set_colors(colors);
+                let sessions: Vec<_> = self.sessions().values().cloned().collect();
+                for session in &sessions {
+                    session.recolor();
+                }
+                Ok(json!({"sessions": sessions.len()}))
             }
             "report" => {
                 let session = self.find(p)?;
@@ -403,7 +417,7 @@ impl Daemon {
         let quiet = Duration::from_millis(uint(p, "quiet_ms", 600));
         let mut told: BTreeMap<String, Value> = BTreeMap::new();
         let mut seen: BTreeMap<String, Seen> = BTreeMap::new();
-        let Ok(mut listener) = self.bell.listen() else {
+        let Ok(mut listener) = self.host.bell.listen() else {
             return;
         };
         if json::write_line(
@@ -630,9 +644,9 @@ impl Daemon {
             // A caller that attaches next can say now what the program asks before that, which can be at once.
             let view = view(p);
             view.save(&dir);
-            let bell = Arc::clone(&self.bell);
+            let host = Arc::clone(&self.host);
             let session =
-                Session::adopt_new(id.clone(), label, dir.clone(), spec, bell, resume_token)?;
+                Session::adopt_new(id.clone(), label, dir.clone(), spec, host, resume_token)?;
             if view.cell.is_some() {
                 let _ = session.resize(cols, rows);
             }
@@ -640,9 +654,11 @@ impl Daemon {
         });
         match started {
             Ok((pid, session)) => {
-                self.sessions().insert(id.clone(), session);
+                self.sessions().insert(id.clone(), Arc::clone(&session));
+                // Others may have been said since it was opened, when it wasn't among the sessions yet.
+                session.recolor();
                 self.starting().remove(&id);
-                self.bell.ring();
+                self.host.bell.ring();
                 Ok(json!({"id": id, "pid": pid}))
             }
             Err(e) => {

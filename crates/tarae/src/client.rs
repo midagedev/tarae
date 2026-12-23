@@ -75,7 +75,7 @@ impl Client {
     pub fn call(&mut self, method: &str, params: Value) -> io::Result<Result<Value, Refused>> {
         let again = matches!(
             method,
-            "list" | "get" | "read" | "wait" | "report" | "events" | "attach"
+            "list" | "get" | "read" | "wait" | "report" | "colors" | "events" | "attach"
         );
         if !again && !method.starts_with("daemon.") {
             let _ = self.call("get", json!({}))?;

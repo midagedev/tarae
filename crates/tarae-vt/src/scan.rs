@@ -273,6 +273,11 @@ impl ScanState {
             (0, [], b'c') if first == 0 => sink.reply(b"\x1b[?62;22c".to_vec()),
             (b'>', [], b'c') if first == 0 => sink.reply(b"\x1b[>1;0;0c".to_vec()),
             (0, [], b'n') if first == 5 => sink.reply(b"\x1b[0n".to_vec()),
+            (b'?', [], b'n') if first == 996 => {
+                if let Some(dark) = self.colors.dark {
+                    sink.reply(crate::dark_report(dark).to_vec());
+                }
+            }
             (0 | b'?', [], b'n') if first == 6 => {
                 return Some(Deferred::CursorPosition {
                     private: private != 0,
