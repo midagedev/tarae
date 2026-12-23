@@ -377,7 +377,7 @@ mod tests {
         assert_eq!(super::POSIX_SPAWN_SETSID, 0x80);
         #[cfg(target_os = "macos")]
         {
-            same!(PROC_PIDTBSDINFO SA_RESTART SA_NOCLDSTOP);
+            same!(PROC_PIDTBSDINFO SA_RESTART SA_NOCLDSTOP SOL_LOCAL LOCAL_PEERPID);
             assert_eq!(
                 i32::from(super::POSIX_SPAWN_CLOEXEC_DEFAULT),
                 libc::POSIX_SPAWN_CLOEXEC_DEFAULT

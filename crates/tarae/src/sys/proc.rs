@@ -6,6 +6,8 @@
 //! prompt was submitted.
 
 use std::collections::HashMap;
+use std::os::fd::AsRawFd;
+use std::os::unix::net::UnixStream;
 
 use super::c;
 
@@ -44,6 +46,71 @@ fn below(root: i32, all: &[Proc]) -> Vec<Proc> {
     out
 }
 
+/// The process that listens at the other end of a connected socket.
+#[cfg(target_os = "macos")]
+pub fn peer(stream: &UnixStream) -> Option<i32> {
+    let mut pid: c::pid_t = 0;
+    let mut len = size_of::<c::pid_t>() as u32;
+    let fd = stream.as_raw_fd();
+    // SAFETY: the out-pointer is valid for `len` bytes.
+    let rc = unsafe {
+        c::getsockopt(
+            fd,
+            c::SOL_LOCAL,
+            c::LOCAL_PEERPID,
+            (&raw mut pid).cast(),
+            &mut len,
+        )
+    };
+    (rc == 0 && pid > 0).then_some(pid)
+}
+
+/// The process that listens at the other end of a connected socket.
+#[cfg(target_os = "linux")]
+pub fn peer(stream: &UnixStream) -> Option<i32> {
+    // SAFETY: zeroed ucred is valid; the kernel writes at most `len` bytes.
+    unsafe {
+        let mut cred: c::ucred = std::mem::zeroed();
+        let mut len = size_of::<c::ucred>() as c::socklen_t;
+        let rc = c::getsockopt(
+            stream.as_raw_fd(),
+            c::SOL_SOCKET,
+            c::SO_PEERCRED,
+            (&raw mut cred).cast(),
+            &mut len,
+        );
+        (rc == 0 && cred.pid > 0).then_some(cred.pid)
+    }
+}
+
+/// The parent of a live process of this user.
+#[cfg(target_os = "macos")]
+pub fn parent(pid: i32) -> Option<i32> {
+    info(pid).map(|p| p.ppid)
+}
+
+/// The parent of a live process of this user.
+#[cfg(target_os = "linux")]
+pub fn parent(pid: i32) -> Option<i32> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    parse_stat(&stat).map(|(ppid, _)| ppid)
+}
+
+#[cfg(target_os = "macos")]
+fn info(pid: i32) -> Option<Proc> {
+    // SAFETY: zeroed is a valid proc_bsdinfo, and the kernel writes at most its size.
+    let mut info: c::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = size_of::<c::proc_bsdinfo>() as std::ffi::c_int;
+    // SAFETY: the out-pointer is valid for `size` bytes.
+    let n = unsafe { c::proc_pidinfo(pid, c::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
+    // Other users' processes answer nothing; they cannot be descendants of ours.
+    (n == size).then(|| Proc {
+        pid,
+        ppid: info.pbi_ppid as i32,
+        started_us: info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec,
+    })
+}
+
 #[cfg(target_os = "macos")]
 fn table() -> Vec<Proc> {
     // SAFETY: a null buffer asks for the count.
@@ -60,24 +127,7 @@ fn table() -> Vec<Proc> {
         return Vec::new();
     }
     pids.truncate(filled as usize);
-    let mut out = Vec::with_capacity(pids.len());
-    for pid in pids {
-        // SAFETY: zeroed is a valid proc_bsdinfo, and the kernel writes at most its size.
-        let mut info: c::proc_bsdinfo = unsafe { std::mem::zeroed() };
-        let size = size_of::<c::proc_bsdinfo>() as std::ffi::c_int;
-        // SAFETY: the out-pointer is valid for `size` bytes.
-        let n =
-            unsafe { c::proc_pidinfo(pid, c::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
-        // Other users' processes answer nothing; they cannot be descendants of ours.
-        if n == size {
-            out.push(Proc {
-                pid,
-                ppid: info.pbi_ppid as i32,
-                started_us: info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec,
-            });
-        }
-    }
-    out
+    pids.into_iter().filter_map(info).collect()
 }
 
 #[cfg(target_os = "linux")]

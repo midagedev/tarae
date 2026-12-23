@@ -26,6 +26,8 @@ pub const TIOCGWINSZ: c_ulong = 0x4008_7468;
 pub const TIOCSWINSZ: c_ulong = 0x8008_7467;
 pub const IUTF8: c_ulong = 0x4000;
 pub const PROC_PIDTBSDINFO: c_int = 3;
+pub const SOL_LOCAL: c_int = 0;
+pub const LOCAL_PEERPID: c_int = 2;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -129,6 +131,13 @@ unsafe extern "C" {
     pub fn set_sigaction(signal: c_int, new: *const sigaction, old: *mut sigaction) -> c_int;
     pub fn sigaddset(set: *mut sigset_t, signal: c_int) -> c_int;
     pub fn getpeereid(socket: c_int, uid: *mut uid_t, gid: *mut u32) -> c_int;
+    pub fn getsockopt(
+        socket: c_int,
+        level: c_int,
+        name: c_int,
+        value: *mut c_void,
+        len: *mut u32,
+    ) -> c_int;
     pub fn openpty(
         master: *mut c_int,
         slave: *mut c_int,

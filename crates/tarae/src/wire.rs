@@ -26,6 +26,13 @@ pub mod to_daemon {
     pub const WAKE: u8 = 0x80;
     /// The program is gone and its last output is in the ring; the keeper exits after this.
     pub const GONE: u8 = 0x81;
+    /// `bytes: u32`: input the keeper has from earlier daemons and the program hasn't taken. The first frame on a
+    /// connection. It also says that `TAKEN` will come and that the keeper reads on while it holds less than
+    /// `INPUT_ROOM`; keepers from before it stop at 4 MiB and say nothing.
+    pub const HOLDS: u8 = 0x82;
+    /// `bytes: u32`: input that the program has taken since the last such frame. Not sent for every key: up to
+    /// `TAKEN_STEP` may be unsaid.
+    pub const TAKEN: u8 = 0x83;
 }
 
 /// Frame kinds, daemon to an attached client, after the one-line answer to `attach`.
@@ -50,6 +57,10 @@ pub mod from_client {
     /// `cols: u16, rows: u16`, little-endian.
     pub const RESIZE: u8 = 2;
 }
+
+/// Input a keeper holds before it stops reading its socket, and with it signals. The daemon never sends it so much.
+pub const INPUT_ROOM: usize = 16 << 20;
+pub const TAKEN_STEP: usize = 32 << 10;
 
 pub const FRAME_HEADER: usize = 5;
 /// No frame is larger than this; a header that claims more is a protocol error, not an allocation.
