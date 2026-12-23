@@ -875,3 +875,86 @@ fn a_read_says_when_older_lines_are_no_longer_kept() {
     std::thread::sleep(Duration::from_millis(100));
     assert!(text(&read(false).stderr).contains(note));
 }
+
+/// Joins as an app would, and gives the kinds and payloads of the frames up to the first one that `last` names.
+fn frames(home: &Home, params: &str, last: impl Fn(u8, &[u8]) -> bool) -> Vec<(u8, Vec<u8>)> {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let mut stream = std::os::unix::net::UnixStream::connect(home.0.join("daemon.sock")).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    writeln!(
+        stream,
+        "{{\"id\":1,\"method\":\"attach\",\"params\":{params}}}"
+    )
+    .unwrap();
+    let mut stream = BufReader::new(stream);
+    let mut answer = String::new();
+    stream.read_line(&mut answer).unwrap();
+    assert!(answer.contains("result"), "{answer}");
+    let mut all = Vec::new();
+    loop {
+        let mut header = [0u8; 5];
+        stream.read_exact(&mut header).unwrap();
+        let length = u32::from_le_bytes(header[1..].try_into().unwrap());
+        assert!(length <= 1 << 20, "a frame of {length} bytes");
+        let mut payload = vec![0; length as usize];
+        stream.read_exact(&mut payload).unwrap();
+        let done = last(header[0], &payload);
+        all.push((header[0], payload));
+        if done {
+            return all;
+        }
+    }
+}
+
+#[test]
+fn whoever_attaches_gets_the_lines_above_the_screen_only_by_asking() {
+    const REPAINT: u8 = 2;
+    const PICTURE: u8 = 4;
+    let home = Home::new();
+    // Colours that change with each word, so that the picture takes more than one frame.
+    let id = home.run(
+        "awk 'BEGIN { for (n = 1; n <= 9000; n++) { printf \"line %d\", n; \
+         for (i = 0; i < 8; i++) printf \" \\033[38;5;%dmabcdefg\\033[0m\", (n + i) % 200 + 16; print \"\" } }'; \
+         echo end; sleep 30",
+    );
+    home.until(&id, "the last line", |s| s.contains("end"));
+
+    let plain = frames(
+        &home,
+        &format!("{{\"session\":\"{id}\",\"cols\":90,\"rows\":20}}"),
+        |_, _| true,
+    );
+    assert_eq!(plain[0].0, REPAINT);
+    let screen = text(&plain[0].1);
+    assert!(screen.contains("line 9000") && !screen.contains("line 8000"));
+
+    let params = format!("{{\"session\":\"{id}\",\"cols\":80,\"rows\":25,\"history\":9500}}");
+    let whole = |first: &[(u8, Vec<u8>)]| {
+        assert_eq!(first[0].0, PICTURE);
+        assert_eq!(
+            first[0].1[..4],
+            [80, 0, 25, 0],
+            "the size asked for comes first"
+        );
+        u32::from_le_bytes(first[0].1[4..].try_into().unwrap()) as usize
+    };
+    let head = frames(&home, &params, |kind, _| kind == PICTURE);
+    let length = whole(&head);
+    assert!(length > 1 << 20, "{length} bytes fit in one frame");
+    let got = std::cell::Cell::new(0);
+    let all = frames(&home, &params, |kind, payload| {
+        got.set(got.get() + if kind == PICTURE { 0 } else { payload.len() });
+        kind != PICTURE && got.get() >= length
+    });
+    assert_eq!((whole(&all), got.get()), (length, length));
+    assert_eq!(all[1].0, REPAINT);
+    let picture = text(
+        &all[1..]
+            .iter()
+            .flat_map(|f| f.1.clone())
+            .collect::<Vec<_>>(),
+    );
+    assert!(picture.contains("line 1000") && picture.contains("line 9000"));
+}

@@ -679,6 +679,8 @@ fn attach(
     if !read_only && cols > 1 && rows > 0 {
         let _ = session.resize(cols, rows);
     }
+    // How many lines from above the screen the caller wants in its pictures.
+    let history = p.get("history").and_then(Value::as_u64);
     let answer = json!({"id": &session.id, "label": session.label.as_ref()});
     json::write_line(&mut out, &json!({"id": id, "result": answer}))?;
 
@@ -725,8 +727,19 @@ fn attach(
         }
         out.write_all(&framed)
     };
-    let (picture, mut pos) = session.picture();
-    send(to_client::REPAINT, &picture)?;
+    let repaint = |send: &mut dyn FnMut(u8, &[u8]) -> io::Result<()>| {
+        let picture = session.picture(history.unwrap_or(0) as usize);
+        if history.is_some() {
+            let mut about = Vec::with_capacity(8);
+            about.extend_from_slice(&picture.cols.to_le_bytes());
+            about.extend_from_slice(&picture.rows.to_le_bytes());
+            about.extend_from_slice(&(picture.bytes.len() as u32).to_le_bytes());
+            send(to_client::PICTURE, &about)?;
+        }
+        send(to_client::REPAINT, &picture.bytes)?;
+        io::Result::Ok(picture.pos)
+    };
+    let mut pos = repaint(&mut send)?;
     let mut buf = vec![0u8; 64 << 10];
     while !left.load(Ordering::Acquire) {
         match session.follow(pos, &mut buf, Duration::from_millis(500)) {
@@ -735,11 +748,7 @@ fn attach(
                 pos += n as u64;
             }
             Follow::Nothing => {}
-            Follow::Behind => {
-                let (picture, at) = session.picture();
-                send(to_client::REPAINT, &picture)?;
-                pos = at;
-            }
+            Follow::Behind => pos = repaint(&mut send)?,
             Follow::Ended => {
                 send(to_client::ENDED, describe(session).to_string().as_bytes())?;
                 break;

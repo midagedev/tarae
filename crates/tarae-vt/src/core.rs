@@ -1,6 +1,6 @@
 //! The emulator core, `yeoul`, as the rest of the crate sees it: bytes in, plain data out.
 
-use yeoul::{Attrs, Charset, Cursor, Grid, Row, Term};
+use yeoul::{Attrs, Charset, Cursor, Grid, Row, Term, char_width};
 
 use crate::cell::{Cell, Pen};
 use crate::{Modes, MouseMode};
@@ -12,6 +12,20 @@ pub(crate) struct RowDump {
     pub wrapped: bool,
     /// The last cell is empty because the wide character that came next did not fit and went to the next row.
     pub pushed_wide: bool,
+    /// In place of `cells`, which is then empty.
+    pub text: Option<TextRow>,
+}
+
+/// A row that text and pens are enough for, as nearly all are. A scrollback is mostly these, and to take one apart
+/// into cells and put it together again costs far more than to copy it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TextRow {
+    pub text: String,
+    /// The columns that `text` takes. The ones after it are blank.
+    pub used: usize,
+    pub cols: usize,
+    /// Up to which byte of `text`, and with which pen.
+    pub runs: Vec<(usize, Pen)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +86,61 @@ fn pen(core: yeoul::Pen) -> Pen {
     }
 }
 
+/// Whether `ch` always has a cell, or two, to itself: nothing before or after it joins it, whatever the mode.
+fn stands_alone(ch: char) -> bool {
+    matches!(ch, ' '..='~' | '\u{a1}'..='\u{ac}' | '\u{ae}'..='\u{24f}' | '\u{2010}'..='\u{2027}'
+        | '\u{2190}'..='\u{25ff}' | '\u{2800}'..='\u{28ff}' | '\u{3000}'..='\u{3029}' | '\u{3041}'..='\u{3096}'
+        | '\u{30a0}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}' | '\u{ac00}'..='\u{d7a3}')
+}
+
+/// `row` as text, unless there is something in it that text doesn't tell.
+fn text_row(row: Row<'_>, cols: usize) -> Option<TextRow> {
+    if row.is_wide_pushed() {
+        return None;
+    }
+    let mut text = row.text();
+    let ascii = text.is_ascii();
+    if !ascii && !text.chars().all(stands_alone) {
+        return None;
+    }
+    let mut runs = Vec::new();
+    // How far the loop is, in bytes and in columns.
+    let (mut at, mut col) = (0, 0);
+    for (range, core) in row.runs() {
+        let pen = pen(core);
+        if ascii {
+            col = col.max(range.end.min(text.len()));
+            at = at.max(col);
+        } else {
+            for ch in text[at..].chars() {
+                if col >= range.end {
+                    break;
+                }
+                at += ch.len_utf8();
+                col += char_width(ch);
+            }
+        }
+        if col < range.end && pen != Pen::default() {
+            // Blanks with a colour of their own, after the last character. Perhaps there are plain ones before them.
+            if col < range.start {
+                text.extend(std::iter::repeat_n(' ', range.start - col));
+                runs.push((text.len(), Pen::default()));
+                col = range.start;
+            }
+            text.extend(std::iter::repeat_n(' ', range.end - col));
+            at = text.len();
+            col = range.end;
+        }
+        runs.push((at, pen));
+    }
+    Some(TextRow {
+        text,
+        used: col,
+        cols,
+        runs,
+    })
+}
+
 fn row_dump(row: Row<'_>) -> RowDump {
     RowDump {
         cells: row
@@ -85,6 +154,7 @@ fn row_dump(row: Row<'_>) -> RowDump {
             .collect(),
         wrapped: row.is_wrapped(),
         pushed_wide: row.is_wide_pushed(),
+        text: None,
     }
 }
 
@@ -183,8 +253,22 @@ impl Core {
         let end = 0isize.saturating_add_unsigned(self.term.rows());
         GridDump {
             rows: (first..end)
-                .filter_map(|line| grid.row(line))
-                .map(row_dump)
+                .filter_map(|line| Some((line, grid.row(line)?)))
+                .map(|(line, row)| {
+                    // The cursor may be in one that is on the screen, and that takes cells.
+                    let text = (line < 0)
+                        .then(|| text_row(row, self.term.cols()))
+                        .flatten();
+                    match text {
+                        Some(text) => RowDump {
+                            cells: Vec::new(),
+                            wrapped: row.is_wrapped(),
+                            pushed_wide: false,
+                            text: Some(text),
+                        },
+                        None => row_dump(row),
+                    }
+                })
                 .collect(),
             cursor: cursor_dump(grid.cursor()),
             saved_cursor: cursor_dump(grid.saved_cursor()),
