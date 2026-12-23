@@ -1,0 +1,30 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Pastes
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.draft.crate.needs use impl-Draft-typed-loop-b-preserved-goal
+from Rattle.draft.crate.proofs.Pastes use in_pieces, was_in_paste
+from Rattle.draft.specs use paste, pasted
+from RattleGenerated.Prelude use [], ◌++◌, ◌∷◌, ◌≡◌
+from std.List use append-nil, append_assoc
+from std.Path use ap, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto, append_assoc, append-nil)
+
+pub impl-Draft-typed-loop-b-preserved {𝓁} : impl-Draft-typed-loop-b-preserved-goal {𝓁}
+impl-Draft-typed-loop-b-preserved known =
+    let (_, fed, whole, so_far) = known.loop-b.invariant in
+    let byte = known.in-Some.field-0.now in
+    let one = byte ∷ [] in
+    let start = known.args.self.old in
+    let more = in_pieces start fed one in
+    (grind only (known.if-in_paste.branch), fed ++ one,
+      grind only (whole, append_assoc fed one known.borrow-next.new, known.next.ensures.value, known.in-Some.is),
+      λ within still.
+        let going_on = was_in_paste (paste start fed) byte (sym (ap (λ it. it.in_paste) more) ∙ still) in
+        let same = so_far within going_on in
+        let new : known.if-in_paste.self ≡ pasted known.loop-b.self byte =
+          grind only (known.if-in_paste.branch, same, going_on) in
+        new ∙ ap (λ it. pasted it byte) same ∙ sym more)

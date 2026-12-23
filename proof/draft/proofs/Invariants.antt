@@ -1,0 +1,15 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.draft.crate.given use impl-Draft-typed-given
+from Rattle.draft.specs use Holds, paste
+from RattleGenerated.Prelude use List, true, ◌++◌, ◌≡◌
+from Prim.Native.Nat use ℕ
+
+abbrev pub impl-Draft-typed {𝓁} : impl-Draft-typed-given {𝓁, _}
+impl-Draft-typed = record {
+  loop-b = λ now. Holds now.self.old
+      × (fed : List ℕ) × (fed ++ now.b-iterator ≡ now.args.bytes.now)
+      × (now.args.self.old.in_paste ≡ true → (paste now.args.self.old fed).in_paste ≡ true
+          → now.self.old ≡ paste now.args.self.old fed);
+}

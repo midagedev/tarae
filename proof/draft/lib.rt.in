@@ -1,0 +1,56 @@
+//! Whether a person has something half-written.
+
+#![total]
+#![targets("aarch64-macos", "x86_64-linux")]
+
+#[derive(Default, Drop)]
+// item tarae/src/draft.rs Draft
+
+// item tarae/src/draft.rs PASTE_CLOSE
+
+// item tarae/src/draft.rs HELD_MAX
+
+impl Draft {
+    pub fn present(&self) -> bool
+        ensures { result ≡ self.now.present }
+    // body tarae/src/draft.rs
+
+    pub fn clear(&mut self)
+        ensures { self.new ≡ record self.old { present = false } }
+    // body tarae/src/draft.rs
+
+    pub fn typed(&mut self, bytes: &[u8])
+        requires { specs.Holds self.old }
+        ensures holds { specs.Holds self.new }
+        ensures pasted {
+            self.old.in_paste ≡ true → (specs.paste self.old bytes.now).in_paste ≡ true
+                → self.new ≡ specs.paste self.old bytes.now
+        }
+    // body tarae/src/draft.rs
+
+    pub fn answered(&mut self, bytes: &[u8])
+        requires { specs.Holds self.old }
+        ensures holds { specs.Holds self.new }
+        ensures present { self.new.present ≡ self.old.present }
+    // body tarae/src/draft.rs
+
+    fn pasted(&mut self, b: u8)
+        requires paste { self.old.in_paste ≡ true }
+        requires holds { specs.Holds self.old }
+        ensures value { self.new ≡ specs.pasted self.old b }
+        ensures holds { specs.Holds self.new }
+    // body tarae/src/draft.rs
+
+    fn key(&mut self, b: u8)
+        requires paste { self.old.in_paste ≡ false }
+        requires holds { specs.Holds self.old }
+        ensures holds { specs.Holds self.new }
+        ensures sends { self.old.held ≡ [] → b ≡ 13 → self.new.present ≡ false }
+        ensures drops { self.old.held ≡ [] → b ≡ 3 → self.new.present ≡ false }
+        ensures text { self.old.held ≡ [] → 32 ≤ b → ¬ (b ≡ 127) → self.new.present ≡ true }
+    // body tarae/src/draft.rs
+
+    fn kitty(&mut self, body: &[u8])
+        ensures { (self.new.in_paste ≡ self.old.in_paste) × (self.new.held ≡ self.old.held) }
+    // body tarae/src/draft.rs
+}

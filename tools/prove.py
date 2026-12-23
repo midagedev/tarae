@@ -162,7 +162,7 @@ def item(file, path):
             fail(f"{file} has no module {module}")
         text = text[opens.end() : matching(text, opens.end() - 1) - 1]
     found = re.findall(
-        rf"^[ \t]*((?:pub(?:\([a-z]+\))? )?(?:const {name}\b(?:\[[^\]]*\]|[^;\[])*;|(?:struct|enum) {name}\b[^;{{]*[;{{]))", text, re.M
+        rf"""^[ \t]*((?:pub(?:\([a-z]+\))? )?(?:const {name}\b(?:"(?:\\.|[^"\\])*"|\[[^\]]*\]|[^;\["])*;|(?:struct|enum) {name}\b[^;{{]*[;{{]))""", text, re.M
     )
     if len(found) != 1:
         fail(f"{file} has {len(found)} items called {name}")
