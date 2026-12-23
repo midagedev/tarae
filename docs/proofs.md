@@ -1,0 +1,62 @@
+# What is proved
+
+Some functions of the core have a proof, checked by the prover of [Rattle](https://github.com/anthropics/rattle), that
+they do what a written contract says for every input. That is not a proof that tarae has no bugs. This page says which
+functions, what the contracts promise, and what is taken for granted.
+
+The proofs are of the code in `crates/`, not of a copy: `tools/prove.py` takes each function's body from there and puts
+the contract from `proof/` in front of it. If the code
+changes so that a contract no longer holds, the next run refuses it. CI doesn't run it.
+
+## Proved
+
+A proof of a function also means that it doesn't panic: no index out of range, no overflow, no failed `unwrap`.
+
+| Code | What holds for every input |
+|---|---|
+| `wire::frame` | appends the kind, the length in four bytes and the payload, and leaves what was in the buffer |
+| `wire::parse` | a buffer that starts with a whole frame gives that frame and its length; one that doesn't is "not yet" or, only for an announced length above 1 MiB, an error; what it returns is always really there |
+| `Layout::geometry` | what it accepts is a valid layout, in which the header, both checkpoint slots and the ring don't overlap and lie inside the mapping; it refuses only invalid ones |
+| `place::floor` | from that position on, no other position up to the claim has the same place in the ring |
+| `place::readable` | how much may be read at a position, and `Lapped` exactly when it was overwritten |
+| `place::place` | the one or two pieces of a write or a read lie inside the ring; after the write the ring holds the last bytes of the history; a read gives that slice of the history, in order |
+| `place::newer_slot`, `slot_to_write` | a checkpoint is never written over the slot that a reader takes; a write that dies half way leaves the older one in force, and a complete one is the newest |
+| `ModeLatch::feed` and what it calls | the modes after any bytes are those of the table in `proof/modes/specs/Lib.antt`, applied byte by byte: so it makes no difference where the output is cut into pieces |
+
+Each of them was also broken on purpose, in 52 places altogether that `proof/*/broken` lists, and the proof of the
+broken code was refused each time: a contract that says nothing would have let it pass.
+
+## Assumed
+
+- **The standard library's contracts.** The proofs use what Rattle's `core`, `alloc` and `std` promise. Whether their
+  code keeps that is proved in Rattle's repository, and not checked again here.
+- **The prover**, and the port of it to Apple silicon, which isn't Anthropic's.
+- **The compiler.** What `cargo install` makes comes from rustc, and the builds with Rattle are `--unproved`. The proof is about the
+  source.
+- **What a caller has to keep to**, where a contract says `requires`. The callers have no proof yet and were read
+  instead: a payload is at most 1 MiB, the size of the ring is a power of two and its mask one less (which `geometry`
+  establishes), and the two checkpoints' sequence numbers differ and are below 2^63.
+- **That the newest complete checkpoint is also intact.** Which slot to write is decided by the sequence numbers alone,
+  while a reader also checks a checksum. If a machine that lost power left the newest slot with a complete number and
+  wrong contents, the next checkpoint goes over the older, good one.
+- **Everything about memory that two processes share**: the order of loads and stores in `ring.rs`, the fences, that
+  there is one writer, and the copying in `mem.rs`. The proofs are about which bytes are written and read, not about
+  when another process sees them. For that there are the tests in `tarae-ring/tests`, with two processes, and the
+  reasoning in the comments of `ring.rs`.
+
+## Tested, not proved
+
+The JSON parser and writer (against `serde_json`, with random and broken input), `Spec`, the emulator's scanners, the
+status rules, the snapshots, and the decisions of the keeper, the daemon and the link between them.
+
+## Running it
+
+```sh
+python3 tools/prove.py              # everything in proof/
+python3 tools/prove.py ring         # one of wire, ring, modes
+python3 tools/prove.py --broken     # breaks the code and expects a refusal
+```
+
+It needs an Apple silicon Mac and a compiler of [punnerud/rattle-macos](https://github.com/punnerud/rattle-macos)
+(release 2026-12-22b); the head of `tools/prove.py` says where it looks for it. On an M4 Pro one crate takes 20 to 23
+seconds and 0.8 GB of memory once the library has been checked.

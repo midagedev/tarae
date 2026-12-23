@@ -7,8 +7,8 @@ what works, what it took, and how the two compare.
 
 - `tools/rattle-build.sh tarae OUT -O3` compiles yeoul, tarae-ring, tarae-vt and tarae. It needs x86-64 Linux and a
   prebuilt Rattle; `.github/workflows/rattle.yml` pins one (commit 3237c1496) by its hash.
-- The build is `--unproved`. Nothing about tarae is proved, and Rattle's proofs about its own library say nothing
-  about how tarae uses it.
+- The build is `--unproved`. Some functions of the core have proofs, which are checked apart from the build:
+  [proofs.md](proofs.md) says which, and what they assume.
 - On an Apple silicon Mac the same source compiles with [punnerud/rattle-macos](https://github.com/punnerud/rattle-macos)
   (release 2026-12-22b), whose compiler is a port and not Anthropic's. It keeps sessions, and 3 MB typed at once arrives
   whole. The test suites haven't run against that build. Nothing for arm64 Linux has been made with Rattle.
