@@ -255,6 +255,46 @@ fn wait_returns_when_the_turn_is_over_for_a_program_that_never_says_so() {
 }
 
 #[test]
+fn a_turn_is_not_over_the_moment_its_child_ends() {
+    let home = Home::new();
+    // After its child it still needs a moment for the answer, as every program does, only longer.
+    let id = home.run(
+        r#"stty -echo; exec perl -e '$| = 1; print "\e[?2004hready\n"; while (<STDIN>) {
+            system "sleep 0.6"; select undef, undef, undef, 0.2; print "answer ", ++$n, "\n" }'"#,
+    );
+    home.until(&id, "ready", |s| s.contains("ready"));
+    std::thread::sleep(Duration::from_millis(500));
+    for turn in 1..=3 {
+        home.ok(&["send", &id, "do the thing"]);
+        let waited = home.json(&["wait", &id, "--quiet", "400", "--timeout", "8000"]);
+        assert_eq!(waited["reached"], true, "{waited}");
+        assert!(
+            home.screen(&id).contains(&format!("answer {turn}")),
+            "returned before the answer: {waited}"
+        );
+    }
+}
+
+#[test]
+fn a_program_that_was_just_given_something_is_not_done_with_it() {
+    let home = Home::new();
+    // It starts nothing and shows nothing until it has the answer.
+    let id = home.run(
+        r#"stty -echo; exec perl -e '$| = 1; print "ready\n"; while (<STDIN>) {
+            select undef, undef, undef, 0.3; print "answer\n" }'"#,
+    );
+    home.until(&id, "ready", |s| s.contains("ready"));
+    std::thread::sleep(Duration::from_millis(700));
+    home.ok(&["type", &id, "a line\n"]);
+    let waited = home.json(&["wait", &id, "--quiet", "600", "--timeout", "8000"]);
+    assert_eq!(waited["reached"], true, "{waited}");
+    assert!(
+        home.screen(&id).contains("answer"),
+        "returned before the answer: {waited}"
+    );
+}
+
+#[test]
 fn a_permanent_helper_process_does_not_make_the_program_look_busy_forever() {
     let home = Home::new();
     // A helper that outlives every turn, as a language server or an MCP server does.

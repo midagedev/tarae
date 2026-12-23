@@ -153,7 +153,9 @@ Sources, strongest first:
    descendants, so what counts is descendants born after the last submit (or after `ready` was first seen). A
    build, a test run or a `sleep` started by the turn makes it busy whatever the screen says. The keeper answers
    this from the OS; it needs no cooperation from the agent.
-4. **Output**: only ever reported as `quiet` with its age, never promoted to `idle`.
+4. **Output**: only ever reported as `quiet` with its age, never promoted to `idle`. The age counts from the last output, from
+   the last input, or from when a child of the turn was last seen running, whichever was last. A program whose build has just
+   ended hasn't said yet what came of it, however long ago it wrote something.
 
 `ready` means "a paste will be taken as a paste": bracketed paste is on, and the program is neither `working` nor
 `blocked`.

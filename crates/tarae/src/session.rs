@@ -3,6 +3,7 @@
 //! Nothing here is the session itself. The keeper and its ring are; this is a view that can be dropped and
 //! rebuilt at any time, which is what lets the daemon crash or be upgraded under running programs.
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::io;
 use std::os::unix::net::UnixStream;
@@ -104,6 +105,10 @@ struct State {
     /// Bumped on every feed, so a waiter can tell "new output" from a spurious wake-up.
     output_seq: u64,
     last_output: Instant,
+    /// When the program was last given something.
+    last_input: Instant,
+    /// When something it had started was last seen running.
+    last_busy: Cell<Instant>,
     /// True when the ring had already dropped bytes the screen would have needed.
     partial: bool,
     /// Lines above the screen may have been there that the terminal model no longer has.
@@ -121,6 +126,15 @@ struct State {
     draft: Draft,
 }
 
+impl State {
+    /// For how long nothing has shown that the program is at work. A child's end is such a sign: what the program makes of
+    /// it is still to come, though its last output may be long ago. So is being given something.
+    fn quiet_ms(&self) -> u64 {
+        let last = self.last_output.max(self.last_input);
+        last.max(self.last_busy.get()).elapsed().as_millis() as u64
+    }
+}
+
 /// What a caller is told about a session's state, and how tarae knows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Status {
@@ -135,6 +149,7 @@ pub struct Status {
     pub tasks: usize,
     /// Descendants of the program that the last submit, or the program's start-up, cannot account for.
     pub busy_children: usize,
+    /// How long ago the last sign of work was: output, something it started still running, or something typed.
     pub quiet_ms: u64,
     /// A paste will be taken as a paste, and nothing says the program is in the middle of a turn or at a
     /// question, where an Enter would pick an answer.
@@ -267,6 +282,8 @@ impl Session {
                 live_from: if fresh { 0 } else { head },
                 output_seq: 0,
                 last_output: Instant::now(),
+                last_input: Instant::now(),
+                last_busy: Cell::new(Instant::now()),
                 partial,
                 history_cut,
                 ended: false,
@@ -514,7 +531,6 @@ impl Session {
     ) -> Status {
         let child = self.reader.child();
         let bracketed_paste = self.reader.modes().contains(LatchedModes::BRACKETED_PASTE);
-        let quiet_ms = state.last_output.elapsed().as_millis() as u64;
         let mut status = Status {
             state: "quiet",
             source: "output",
@@ -522,7 +538,7 @@ impl Session {
             message: None,
             tasks: 0,
             busy_children: 0,
-            quiet_ms,
+            quiet_ms: 0,
             ready: false,
             bracketed_paste,
             draft: state.draft.present(),
@@ -530,6 +546,7 @@ impl Session {
         };
         if !matches!(child, ChildState::Running { .. }) || state.ended {
             let lost = matches!(child, ChildState::Running { .. } | ChildState::NotStarted);
+            status.quiet_ms = state.quiet_ms();
             status.state = if lost { "lost" } else { "exited" };
             status.source = "keeper";
             return status;
@@ -541,7 +558,11 @@ impl Session {
             let baseline = state.baseline.as_ref().unwrap_or(&empty);
             let running = self.pids_among(processes.get_or_insert_with(Processes::now));
             status.busy_children = running.difference(baseline).count();
+            if status.busy_children > 0 {
+                state.last_busy.set(Instant::now());
+            }
         }
+        status.quiet_ms = state.quiet_ms();
         if stated {
             status.source = match said.source {
                 StatusSource::Reported => "reported",
@@ -609,10 +630,16 @@ impl Session {
         }
     }
 
+    fn has_input(&self) {
+        let mut state = self.lock();
+        state.inputs += 1;
+        state.last_input = Instant::now();
+    }
+
     /// Types raw bytes at the program: all of them or, with the error `WouldBlock`, none.
     pub fn input(&self, bytes: &[u8]) -> io::Result<()> {
         let stuck = self.keeper.is_backed_up();
-        self.lock().inputs += 1;
+        self.has_input();
         self.bell.ring();
         self.keeper.input(bytes)?;
         if !stuck {
@@ -635,7 +662,7 @@ impl Session {
                 state.draft.typed(bytes);
             }
         }
-        self.lock().inputs += 1;
+        self.has_input();
         self.bell.ring();
         loop {
             match self.keeper.input(bytes) {
