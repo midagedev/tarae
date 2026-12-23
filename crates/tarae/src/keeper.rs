@@ -18,8 +18,11 @@ use crate::sys::{c, pty};
 use crate::wire::{self, Parsed, Spec, to_daemon, to_keeper};
 
 /// Input accepted from the daemon but not yet taken by the program. Past this the keeper stops reading the
-/// daemon, so a program that never reads its input stalls its sender, not the keeper's memory.
-const INPUT_QUEUE_MAX: usize = 4 << 20;
+/// daemon, signals included. A daemon that listens to `TAKEN` never lets it come to that; this is for one that
+/// doesn't.
+const INPUT_QUEUE_MAX: usize = wire::INPUT_ROOM;
+/// An emptied queue larger than this is given back.
+const INPUT_QUEUE_KEPT: usize = 64 << 10;
 const READ_CHUNK: usize = 64 << 10;
 
 /// Entry point of `tarae __keeper`: the spec arrives on stdin, one line of verdict leaves on stdout.
@@ -109,6 +112,8 @@ struct Keeper {
     signals: OwnedFd,
     /// Bytes for the program, oldest first.
     input: VecDeque<u8>,
+    /// How much of what this daemon sent has left `input` without the daemon having been told.
+    taken: usize,
 }
 
 struct Daemon {
@@ -177,6 +182,7 @@ impl Keeper {
             daemon: None,
             signals,
             input: VecDeque::new(),
+            taken: 0,
         })
     }
 
@@ -231,7 +237,7 @@ impl Keeper {
             }
             self.wake_reader();
         }
-        self.say(to_daemon::GONE);
+        self.say(to_daemon::GONE, &[]);
         if let Some(daemon) = &mut self.daemon {
             // The last frame, and the keeper is about to exit: this one write may wait for the daemon.
             let _ = daemon.stream.set_nonblocking(false);
@@ -276,7 +282,8 @@ impl Keeper {
             }
             // Zero bytes, or EIO: the last process holding the terminal let go of it.
             self.master_open = false;
-            self.input.clear();
+            let unread = std::mem::take(&mut self.input).len();
+            self.took(unread);
             return;
         }
     }
@@ -291,6 +298,18 @@ impl Keeper {
                 return; // full, or gone; either way the poll loop decides what happens next
             }
             self.input.drain(..n as usize);
+            self.took(n as usize);
+        }
+        if self.input.capacity() > INPUT_QUEUE_KEPT {
+            self.input = VecDeque::new();
+        }
+    }
+
+    fn took(&mut self, bytes: usize) {
+        self.taken += bytes;
+        if self.taken >= wire::TAKEN_STEP {
+            let taken = std::mem::take(&mut self.taken) as u32;
+            self.say(to_daemon::TAKEN, &taken.to_le_bytes());
         }
     }
 
@@ -340,6 +359,9 @@ impl Keeper {
                     inbox: Vec::new(),
                     outbox: Vec::new(),
                 });
+                self.taken = 0;
+                let held = self.input.len() as u32;
+                self.say(to_daemon::HOLDS, &held.to_le_bytes());
             }
         }
     }
@@ -404,6 +426,8 @@ impl Keeper {
     fn obey(&mut self, kind: u8, payload: &[u8]) {
         match kind {
             to_keeper::INPUT if self.master_open => self.input.extend(payload),
+            // The program let go of its terminal and runs on: nobody will read this.
+            to_keeper::INPUT => self.took(payload.len()),
             to_keeper::RESIZE if payload.len() == 4 => {
                 let cols = u16::from_le_bytes([payload[0], payload[1]]);
                 let rows = u16::from_le_bytes([payload[2], payload[3]]);
@@ -422,15 +446,15 @@ impl Keeper {
     /// One wake-up frame per time the reader parked, sent only when there is something new for it.
     fn wake_reader(&mut self) {
         if self.daemon.is_some() && self.ring.take_reader_waiting() {
-            self.say(to_daemon::WAKE);
+            self.say(to_daemon::WAKE, &[]);
         }
     }
 
-    fn say(&mut self, kind: u8) {
+    fn say(&mut self, kind: u8, payload: &[u8]) {
         let Some(daemon) = &mut self.daemon else {
             return;
         };
-        wire::frame(kind, &[], &mut daemon.outbox);
+        wire::frame(kind, payload, &mut daemon.outbox);
         match daemon.stream.write(&daemon.outbox) {
             Ok(n) => drop(daemon.outbox.drain(..n)),
             Err(e)

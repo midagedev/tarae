@@ -994,3 +994,130 @@ fn whoever_attaches_gets_the_lines_above_the_screen_only_by_asking() {
     );
     assert!(picture.contains("line 1000") && picture.contains("line 9000"));
 }
+
+impl Home {
+    fn typed(&self, id: &str, input: &str) -> Output {
+        use std::io::Write;
+        let mut child = Command::new(tarae())
+            .args(["type", id])
+            .env("TARAE_HOME", &self.0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(input.as_bytes()).unwrap();
+        drop(stdin);
+        within(Duration::from_secs(10), child, "type")
+    }
+
+    /// The answer to a call that has to come at once.
+    fn soon(&self, args: &[&str]) -> String {
+        let child = Command::new(tarae())
+            .args(args)
+            .env("TARAE_HOME", &self.0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let out = within(Duration::from_secs(1), child, &format!("{args:?}"));
+        assert!(out.status.success(), "{args:?}: {}", text(&out.stdout));
+        text(&out.stdout)
+    }
+}
+
+fn within(limit: Duration, mut child: std::process::Child, what: &str) -> Output {
+    let deadline = Instant::now() + limit;
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            panic!("{what}: no answer within {limit:?}");
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    child.wait_with_output().unwrap()
+}
+
+/// `bytes` bytes in numbered lines, so that a piece lost, doubled or out of place shows.
+fn numbered(name: &str, bytes: usize) -> String {
+    let mut out = String::with_capacity(bytes + 32);
+    let mut n = 0;
+    while out.len() < bytes {
+        out.push_str(&format!("{name} {n}\n"));
+        n += 1;
+    }
+    out.truncate(bytes);
+    out
+}
+
+#[test]
+fn a_program_that_does_not_read_holds_up_nobody_and_gets_all_of_it_later() {
+    let home = Home::new();
+    let (gate, got, size) = (home.0.join("go"), home.0.join("got"), home.0.join("size"));
+    let id = home.run(&format!(
+        "stty raw -echo; echo up; while [ ! -e {} ]; do stty size > {}; sleep 0.05; done; exec cat > {}",
+        gate.display(),
+        size.display(),
+        got.display()
+    ));
+    home.until(&id, "start-up", |s| s.contains("up"));
+    let other = home.run("read line; echo \"got $line\"; sleep 30");
+
+    let parts = ["a", "b", "c"].map(|name| numbered(name, 5_000_000));
+    for part in &parts {
+        let out = home.typed(&id, part);
+        assert!(out.status.success(), "{}", text(&out.stdout));
+    }
+    // No room for this one: none of it is taken, and the answer says so.
+    let refused = home.typed(&id, &numbered("d", 5_000_000));
+    assert_eq!(refused.status.code(), Some(1));
+    let answer: Value = serde_json::from_slice(&refused.stdout).unwrap();
+    assert_eq!(answer["error"]["code"], "input_full", "{answer}");
+
+    home.soon(&["ls"]);
+    assert!(home.soon(&["read", &id]).contains("up"));
+    home.soon(&["resize", &id, "91", "17"]);
+    home.soon(&["type", &id, "small"]);
+    home.soon(&["type", &other, "hello\n"]);
+    home.until(&other, "the other session", |s| s.contains("got hello"));
+    home.until(&id, "the new size", |_| {
+        std::fs::read_to_string(&size).is_ok_and(|s| s.trim() == "17 91")
+    });
+
+    std::fs::write(&gate, "").unwrap();
+    let mut expected = parts.concat() + "small";
+    let arrived = |expected: &str| {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let length = || std::fs::metadata(&got).map_or(0, |m| m.len() as usize);
+        while length() < expected.len() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let got = std::fs::read(&got).unwrap();
+        assert_eq!(got.len(), expected.len());
+        assert!(got == expected.as_bytes(), "the bytes differ");
+    };
+    arrived(&expected);
+    // There is room again, for as much as before.
+    let more = numbered("e", 12_000_000);
+    let out = home.typed(&id, &more);
+    assert!(out.status.success(), "{}", text(&out.stdout));
+    expected += &more;
+    arrived(&expected);
+}
+
+#[test]
+fn a_program_that_does_not_read_can_be_signalled_and_killed() {
+    let home = Home::new();
+    let id =
+        home.run("trap 'echo usr1' USR1; stty raw -echo; echo up; while :; do sleep 0.05; done");
+    home.until(&id, "start-up", |s| s.contains("up"));
+    for name in ["a", "b", "c", "d"] {
+        home.typed(&id, &numbered(name, 5_000_000));
+    }
+    home.soon(&["signal", &id, "USR1"]);
+    home.until(&id, "the signal", |s| s.contains("usr1"));
+    home.soon(&["kill", &id]);
+    assert_ne!(home.json(&["get", &id])["exit"], Value::Null);
+}

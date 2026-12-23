@@ -12,6 +12,7 @@ pub mod filter;
 pub mod home;
 pub mod json;
 pub mod keeper;
+pub mod link;
 pub mod session;
 pub mod sys;
 pub mod wire;

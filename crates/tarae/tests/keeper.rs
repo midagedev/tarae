@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use tarae::wire::{self, Parsed, Spec, to_daemon, to_keeper};
+use tarae::wire::{self, Spec, to_daemon, to_keeper};
 use tarae_ring::{Backing, ChildState, Modes, Reader, Writer};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -159,10 +159,13 @@ fn send(stream: &mut UnixStream, kind: u8, payload: &[u8]) {
 fn next_frame(stream: &mut UnixStream) -> u8 {
     let mut header = [0u8; wire::FRAME_HEADER];
     stream.read_exact(&mut header).unwrap();
-    let Parsed::Frame { kind, .. } = wire::parse(&header) else {
-        panic!("a frame with a payload: {header:?}")
-    };
-    kind
+    let mut payload = vec![0; u32::from_le_bytes(header[1..].try_into().unwrap()) as usize];
+    stream.read_exact(&mut payload).unwrap();
+    match header[0] {
+        // How much input it has, which most tests don't ask.
+        to_daemon::HOLDS | to_daemon::TAKEN => next_frame(stream),
+        kind => kind,
+    }
 }
 
 #[test]
@@ -360,4 +363,29 @@ fn an_exit_code_is_seen_even_if_the_starter_ignored_the_deaths_of_children() {
         }
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+#[test]
+fn a_signal_and_a_size_get_past_input_that_the_program_does_not_read() {
+    let s = start("trap 'stty size' USR1; stty raw -echo; echo up; while :; do sleep 0.05; done");
+    s.until("start-up", |s| s.output(0).contains("up"));
+    let mut daemon = s.connect();
+    daemon
+        .set_write_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    for _ in 0..24 {
+        send(&mut daemon, to_keeper::INPUT, &[b'x'; 500_000]);
+    }
+    send(&mut daemon, to_keeper::RESIZE, &[91, 0, 17, 0]);
+    send(&mut daemon, to_keeper::SIGNAL, &libc::SIGUSR1.to_le_bytes());
+    s.until("the size", |s| s.output(0).contains("17 91"));
+
+    // The next daemon is told what is still there.
+    drop(daemon);
+    let mut next = s.connect();
+    let mut frame = [0u8; wire::FRAME_HEADER + 4];
+    next.read_exact(&mut frame).unwrap();
+    assert_eq!(frame[0], to_daemon::HOLDS);
+    let held = u32::from_le_bytes(frame[wire::FRAME_HEADER..].try_into().unwrap());
+    assert!((11_900_000..=12_000_000).contains(&held), "{held}");
 }
