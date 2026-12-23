@@ -70,12 +70,19 @@ pub fn run() -> io::Result<()> {
         .truncate(false)
         .write(true)
         .open(home.join("daemon.lock"))?;
+    let path = home::socket(&home);
+    // One that was told to stop is gone from its socket a moment before it lets go of the lock. Whoever started this one
+    // waits for it, and nobody would start another.
+    let deadline = Instant::now() + Duration::from_secs(2);
     // SAFETY: flock on a descriptor this function owns. Held for the life of the process.
-    if unsafe { c::flock(lock.as_raw_fd(), c::LOCK_EX | c::LOCK_NB) } != 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::AddrInUse,
-            "a tarae daemon already runs for this home",
-        ));
+    while unsafe { c::flock(lock.as_raw_fd(), c::LOCK_EX | c::LOCK_NB) } != 0 {
+        if UnixStream::connect(&path).is_ok() || Instant::now() >= deadline {
+            return Err(io::Error::new(
+                io::ErrorKind::AddrInUse,
+                "a tarae daemon already runs for this home",
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(2));
     }
     // SAFETY: ignoring signals has no preconditions. A caller that vanished mid-answer, or the terminal that
     // started the daemon closing, must not take it down.
@@ -83,7 +90,6 @@ pub fn run() -> io::Result<()> {
         c::signal(c::SIGPIPE, c::SIG_IGN);
         c::signal(c::SIGHUP, c::SIG_IGN);
     }
-    let path = home::socket(&home);
     let _ = std::fs::remove_file(&path);
     let listener = Listener::bind(&path)?;
 

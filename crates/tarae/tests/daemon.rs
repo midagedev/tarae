@@ -304,6 +304,29 @@ fn a_label_can_change_and_the_next_daemon_knows_it() {
 }
 
 #[test]
+fn a_daemon_that_is_not_quite_gone_yet_does_not_keep_the_next_one_away() {
+    use std::os::fd::AsRawFd;
+    let home = Home::new();
+    let id = home.run("sleep 30");
+    home.ok(&["daemon", "stop"]);
+    // As the last one has it for a moment after its socket is gone.
+    let lock = std::fs::File::open(home.0.join("daemon.lock")).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    // SAFETY: flock on a descriptor that this test owns.
+    while unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            drop(lock);
+        });
+        assert_eq!(home.json(&["get", &id])["id"], id.as_str());
+    });
+}
+
+#[test]
 fn a_status_the_program_states_decides_and_a_background_task_keeps_it_working() {
     let home = Home::new();
     let gate = home.0.join("go");
@@ -1031,8 +1054,15 @@ fn nothing_that_the_caller_had_open_is_kept() {
     }
     assert!(command.output().unwrap().status.success());
     drop(writing);
-    let got = reading.read(&mut [0u8; 8]);
-    assert_eq!(got.ok(), Some(0), "somebody still has the pipe open");
+    // For a moment the programs that other tests start have it too, between fork and exec. The session has 30 seconds.
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while reading.read(&mut [0u8; 8]).ok() != Some(0) {
+        assert!(
+            Instant::now() < deadline,
+            "somebody still has the pipe open"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 #[test]
