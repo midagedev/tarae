@@ -695,3 +695,74 @@ fn a_checkpointed_status_can_be_taken_back() {
         );
     }
 }
+
+/// Whatever a program and its shell have said: after a replay in a new terminal the states, how they are known and the
+/// question are the same, and stay so whatever comes next.
+#[test]
+fn a_replay_says_the_same_as_the_stream_did() {
+    let mut said = Vec::new();
+    for mark in ["A", "B", "C", "D;1"] {
+        said.push(format!("\x1b]133;{mark}\x07").into_bytes());
+    }
+    for id in ["", "id=a:", "id=a/b:", "id=b:"] {
+        for state in [
+            "idle",
+            "working",
+            "done",
+            "error",
+            "clear",
+            "blocked",
+            "blocked:kind=auth:msg=aGk=",
+        ] {
+            said.push(osc(&format!("{id}state={state}")));
+        }
+    }
+    let mut seed = 1u64;
+    let mut random = |below: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 20) as usize % below
+    };
+    let known = |term: &Terminal| {
+        let status = term.status();
+        let tasks: Vec<_> = status
+            .tasks
+            .into_iter()
+            .map(|(id, task)| (id, task.state, task.kind))
+            .collect();
+        let question = status.message;
+        (
+            status.state,
+            status.source,
+            status.blocked_kind,
+            question,
+            tasks,
+        )
+    };
+    for _ in 0..20_000 {
+        let mut original = Terminal::new(20, 5, 0);
+        let mut stream = Vec::new();
+        for _ in 0..random(7) {
+            stream.extend_from_slice(&said[random(said.len())]);
+        }
+        original.feed(&stream, true, 0);
+        let mut replayed = Terminal::new(20, 5, 0);
+        replayed.feed(&original.status().replay(), false, 0);
+        assert_eq!(
+            known(&replayed),
+            known(&original),
+            "{}",
+            stream.escape_ascii()
+        );
+        for term in [&mut original, &mut replayed] {
+            term.feed(b"\x1b]133;A\x07\x1b]133;C\x07", true, 0);
+        }
+        assert_eq!(
+            known(&replayed),
+            known(&original),
+            "{}, continued",
+            stream.escape_ascii()
+        );
+    }
+}
