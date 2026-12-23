@@ -1,0 +1,89 @@
+//! What reads the parts of a program's report of OSC 7577: any program can write anything there.
+
+#![targets("aarch64-macos", "x86_64-linux")]
+
+// item tarae/src/resume.rs MAX_BODY
+// item tarae/src/resume.rs MAX_ARGUMENTS
+// item tarae/src/resume.rs WINDOW
+// item tarae/src/resume.rs ROUNDS
+
+#[derive(Drop)]
+// item tarae/src/resume.rs Report
+
+#[derive(Drop)]
+// item tarae/src/resume.rs Says
+
+#[partial]
+#[never_panics]
+fn split_mac(body: &[u8]) -> Option<(&[u8], &[u8])>
+// body tarae/src/resume.rs
+
+#[partial]
+#[never_panics]
+fn number(digits: &[u8]) -> Option<u64>
+// body tarae/src/resume.rs
+
+#[partial]
+#[never_panics]
+fn base64(value: &[u8]) -> Option<Vec<u8>>
+// body tarae/src/resume.rs
+
+#[partial]
+#[never_panics]
+fn six(byte: u8) -> Option<u32>
+// body tarae/src/resume.rs
+
+#[partial]
+#[never_panics]
+fn pairs(front: &[u8]) -> Vec<(&[u8], &[u8])>
+// body tarae/src/resume.rs
+
+#[partial]
+#[never_panics]
+fn value_of<'a>(front: &'a [u8], wanted: &[u8]) -> Option<&'a [u8]>
+// body tarae/src/resume.rs
+
+#[partial]
+#[never_panics]
+fn is_key(key: &[u8]) -> bool
+// body tarae/src/resume.rs
+
+#[partial]
+#[never_panics]
+fn is_value_byte(byte: u8) -> bool
+// body tarae/src/resume.rs
+
+#[partial]
+#[never_panics]
+fn says(front: &[u8]) -> Option<Says>
+// body tarae/src/resume.rs
+
+#[partial]
+#[never_panics]
+fn is_known(key: &[u8]) -> bool
+// body tarae/src/resume.rs
+
+#[partial]
+#[never_panics]
+fn command(value: &[u8]) -> Option<Vec<String>>
+// body tarae/src/resume.rs
+
+#[partial]
+#[never_panics]
+fn text(value: &[u8]) -> Option<String>
+// body tarae/src/resume.rs
+
+#[partial]
+#[never_panics]
+fn read(body: &[u8], token: &[u8], now: u64) -> Option<Report>
+// body tarae/src/resume.rs
+
+#[partial]
+#[never_panics]
+fn hex(bytes: &[u8]) -> String
+// body tarae/src/resume.rs
+
+#[partial]
+#[never_panics]
+fn sha256(mut message: Vec<u8>) -> [u8; 32]
+// body tarae/src/resume.rs

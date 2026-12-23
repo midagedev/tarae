@@ -248,6 +248,7 @@ impl ScanState {
                 Osc7501::Report => self.announce_status(sink.out),
                 Osc7501::Ignored => {}
             },
+            b"7577" if sink.live => sink.out.push(Effect::Resume(rest.to_vec())),
             b"10" => self.color_query(10, rest, bell, sink),
             b"11" => self.color_query(11, rest, bell, sink),
             b"12" => self.color_query(12, rest, bell, sink),

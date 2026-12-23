@@ -36,6 +36,9 @@ pub mod to_daemon {
     /// `bytes: u32`: input that the program has taken since the last such frame. Not sent for every key: up to
     /// `TAKEN_STEP` may be unsaid.
     pub const TAKEN: u8 = 0x83;
+    /// What the program signs its reports of OSC 7577 with, if it was given that. After `HOLDS`: the keeper is the only
+    /// place where a later daemon can learn it, as it is in no file.
+    pub const RESUME_TOKEN: u8 = 0x84;
 }
 
 /// Frame kinds, daemon to an attached client, after the one-line answer to `attach`.

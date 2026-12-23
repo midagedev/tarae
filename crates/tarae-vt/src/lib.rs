@@ -131,6 +131,9 @@ pub enum Effect {
     },
     /// OSC 133.
     PromptMark(PromptMark),
+    /// OSC 7577: what comes after the number, as it is. Whether to believe it is for whoever knows the session's token.
+    /// Only ever produced for live bytes.
+    Resume(Vec<u8>),
     /// A mode changed; these are all of them now.
     ModesChanged(Modes),
 }

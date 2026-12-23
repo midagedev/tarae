@@ -21,7 +21,9 @@ use tarae_vt::{
 use crate::behind::Behind;
 use crate::bell::Bell;
 use crate::draft::Draft;
+use crate::json::Value;
 use crate::link::{Heard, Link};
+use crate::resume::Resume;
 use crate::sys::{self, proc::Processes};
 use crate::wire::Spec;
 
@@ -33,6 +35,9 @@ const CHECKPOINT_HISTORY: [usize; 6] = [2_000, 1_000, 500, 250, 125, 0];
 const CLIENT_IMAGES: usize = 16 << 20;
 /// The same for a checkpoint, which has half a megabyte for everything.
 const CHECKPOINT_IMAGES: usize = 192 << 10;
+
+/// A program that ends this shortly before its session ended because of that, as at a shutdown.
+const LEAVES_WITH_ITS_TERMINAL: Duration = Duration::from_secs(2);
 
 pub struct Session {
     pub id: String,
@@ -58,6 +63,7 @@ pub struct Session {
     /// People attached right now.
     pub attached: AtomicUsize,
     viewers: Mutex<Viewers>,
+    resume: Mutex<Resume>,
 }
 
 /// What a client says about how it draws. Programs are told that pictures work only by its word.
@@ -185,8 +191,9 @@ impl Session {
         dir: PathBuf,
         spec: Spec,
         bell: Arc<Bell>,
+        resume_token: Option<String>,
     ) -> io::Result<Arc<Session>> {
-        Self::open(id, label, dir, spec, bell, true)
+        Self::open(id, label, dir, spec, bell, true, resume_token)
     }
 
     /// Attaches to a session found on disk after a daemon start: what the ring already holds is history.
@@ -197,7 +204,7 @@ impl Session {
         spec: Spec,
         bell: Arc<Bell>,
     ) -> io::Result<Arc<Session>> {
-        Self::open(id, label, dir, spec, bell, false)
+        Self::open(id, label, dir, spec, bell, false, None)
     }
 
     fn open(
@@ -207,6 +214,7 @@ impl Session {
         spec: Spec,
         bell: Arc<Bell>,
         fresh: bool,
+        resume_token: Option<String>,
     ) -> io::Result<Arc<Session>> {
         let backing = if spec.ring_is_file {
             Backing::File {
@@ -271,6 +279,7 @@ impl Session {
         let session = Arc::new(Session {
             id,
             label: Mutex::new(label),
+            resume: Mutex::new(Resume::open(dir.clone(), resume_token)),
             dir,
             backing,
             spec,
@@ -369,13 +378,16 @@ impl Session {
         let mut buf = vec![0u8; 64 << 10];
         loop {
             self.drain(&mut buf);
+            self.look_after_resume();
             let Some(ears) = &mut ears else { break };
             self.reader.set_waiting(true);
             if self.reader.head() != self.lock().pos {
                 continue;
             }
-            if matches!(ears.listen(), Heard::Gone) {
-                break;
+            match ears.listen() {
+                Heard::Gone => break,
+                Heard::ResumeToken(token) => self.resume().learn(token, self.program()),
+                Heard::Something | Heard::Nothing => {}
             }
         }
         // The keeper is gone or said the program is; whatever reached the ring last is still to be read.
@@ -385,6 +397,46 @@ impl Session {
         self.fed().ended = true;
         self.arrived.notify_all();
         self.has_changed();
+    }
+
+    fn resume(&self) -> MutexGuard<'_, Resume> {
+        self.resume
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The session's own program, also once it has ended.
+    fn program(&self) -> Option<i32> {
+        match self.reader.child() {
+            ChildState::Running { pid }
+            | ChildState::Exited { pid, .. }
+            | ChildState::Signaled { pid, .. } => Some(pid as i32),
+            ChildState::NotStarted => None,
+        }
+    }
+
+    /// Lets go of the command of a program that ended in a session that goes on. Such an end is seen when something is
+    /// written after it, as a shell does, or when somebody asks.
+    fn look_after_resume(self: &Arc<Self>) {
+        if !self.resume().is_leaving(self.program()) {
+            return;
+        }
+        let session = Arc::clone(self);
+        let waits = std::thread::Builder::new()
+            .name("resume".into())
+            .spawn(move || {
+                let goes_on = !session.wait_ended(LEAVES_WITH_ITS_TERMINAL);
+                session.resume().left(goes_on);
+            });
+        if waits.is_err() {
+            self.resume().left(false);
+        }
+    }
+
+    /// The command that brings the program back, as it said itself. See `resume.rs`.
+    pub fn resumes_with(self: &Arc<Self>) -> Value {
+        self.look_after_resume();
+        self.resume().told()
     }
 
     fn behind(&self) -> MutexGuard<'_, Behind> {
@@ -448,8 +500,10 @@ impl Session {
 
         let mut replies = Vec::new();
         for effect in effects {
-            if let Effect::Reply(bytes) = effect {
-                replies.extend_from_slice(&bytes);
+            match effect {
+                Effect::Reply(bytes) => replies.extend_from_slice(&bytes),
+                Effect::Resume(body) => self.resume().hear(body, self.program()),
+                _ => {}
             }
         }
         // A reply is typed into the program. Claim the stretch of output first, so that whatever happens next

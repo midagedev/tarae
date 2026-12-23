@@ -1,0 +1,5 @@
+# FUNCTION: FROM @@ TO, one place of the code and what comes instead. tools/prove.py --broken expects a refusal.
+number: *digit - b'0' @@ *digit - b'1'
+six: byte - b'a' + 26 @@ byte - b'b' + 26
+hex: four - 10 @@ four - 110
+sha256: (at + 1) % 16 @@ (at + 1) % 17

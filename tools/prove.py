@@ -156,7 +156,7 @@ def functions(text):
 def item(file, name):
     text = read(os.path.join(HERE, "crates", file))
     found = re.findall(
-        rf"^[ \t]*((?:pub(?:\([a-z]+\))? )?(?:const {name}\b[^;]*;|(?:struct|enum) {name}\b[^;{{]*[;{{]))", text, re.M
+        rf"^[ \t]*((?:pub(?:\([a-z]+\))? )?(?:const {name}\b(?:\[[^\]]*\]|[^;\[])*;|(?:struct|enum) {name}\b[^;{{]*[;{{]))", text, re.M
     )
     if len(found) != 1:
         fail(f"{file} has {len(found)} items called {name}")

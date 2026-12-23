@@ -25,8 +25,9 @@ A proof of a function also means that it doesn't panic: no index out of range, n
 | `ModeLatch::feed` and what it calls | the modes after any bytes are those of the table in `proof/modes/specs/Lib.antt`, applied byte by byte: so it makes no difference where the output is cut into pieces |
 | `Tokenizer::next` and what it calls, in tarae-vt | no output of a program makes it panic, and it keeps at most 16 KiB of an OSC. It gives the first token of the table in `proof/token/specs/Lib.antt`, applied byte by byte, and says how many bytes that took: so it makes no difference where the output is cut into pieces |
 | `json::parse` and what it calls | no text makes it panic: it never cuts a character in two, reads past the end or nests deeper than `MAX_DEPTH`. Its scanners also always end. That the value is the right one, and that the parser itself ends, is not proved |
+| `resume::read` and what it calls | no report of OSC 7577 makes it panic, whatever is in it, and neither does the hash over it. That it refuses what the protocol wants refused, and that the hash is SHA-256, is tested, not proved |
 
-Each of them was also broken on purpose, in 114 places altogether that `proof/*/broken` lists, and the proof of the
+Each of them was also broken on purpose, in 118 places altogether that `proof/*/broken` lists, and the proof of the
 broken code was refused each time: a contract that says nothing would have let it pass.
 
 ## Assumed
@@ -57,7 +58,7 @@ the tokens, the status rules, the snapshots, and the decisions of the keeper, th
 
 ```sh
 python3 tools/prove.py              # everything in proof/
-python3 tools/prove.py ring         # one of wire, ring, modes, json, token
+python3 tools/prove.py ring         # one of wire, ring, modes, json, token, resume
 python3 tools/prove.py --broken     # breaks the code and expects a refusal
 ```
 

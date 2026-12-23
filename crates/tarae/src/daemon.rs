@@ -19,6 +19,7 @@ use tarae_vt::TaskStatus;
 use crate::bell::Bell;
 use crate::home;
 use crate::json::{self, Value, json};
+use crate::resume;
 use crate::session::{Follow, LABEL_FILE, Revision, Session, View, blocked_kind, task_state};
 use crate::sys::listener::Listener;
 use crate::sys::proc::Processes;
@@ -562,6 +563,8 @@ impl Daemon {
                     "TARAE_SESSION=",
                     "TERM_PROGRAM=",
                     "TERM_PROGRAM_VERSION=",
+                    // Of the terminal around the caller, which has nothing to learn of this one's programs.
+                    resume::VARIABLE,
                 ]
                 .iter()
                 .any(|k| e.starts_with(k))
@@ -574,6 +577,10 @@ impl Daemon {
         ]);
         env.push(format!("TARAE_SESSION={id}").into());
         env.push(format!("TARAE_HOME={}", self.home.display()).into());
+        let resume_token = resume::new_token();
+        if let Some(token) = &resume_token {
+            env.push(format!("{}{token}", resume::VARIABLE).into());
+        }
 
         let path_var = env.iter().find_map(|e| {
             e.to_str()?
@@ -623,8 +630,9 @@ impl Daemon {
             // A caller that attaches next can say now what the program asks before that, which can be at once.
             let view = view(p);
             view.save(&dir);
+            let bell = Arc::clone(&self.bell);
             let session =
-                Session::adopt_new(id.clone(), label, dir.clone(), spec, Arc::clone(&self.bell))?;
+                Session::adopt_new(id.clone(), label, dir.clone(), spec, bell, resume_token)?;
             if view.cell.is_some() {
                 let _ = session.resize(cols, rows);
             }
@@ -904,7 +912,7 @@ fn status_json(status: &crate::session::Status) -> Value {
     })
 }
 
-fn describe(session: &Session, processes: &mut Option<Processes>) -> Value {
+fn describe(session: &Arc<Session>, processes: &mut Option<Processes>) -> Value {
     let status = session.status_with(processes);
     let (pid, exit) = match status.child {
         ChildState::Running { pid } => (Some(pid), Value::Null),
@@ -922,6 +930,7 @@ fn describe(session: &Session, processes: &mut Option<Processes>) -> Value {
         "status": status_json(&status),
         "attached": session.attached.load(Ordering::Relaxed),
         "output_bytes": session.head(),
+        "resume": session.resumes_with(),
     })
 }
 
