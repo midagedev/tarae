@@ -600,11 +600,6 @@ impl Session {
         self.change_view(|viewers| viewers.here.retain(|(it, _)| *it != client));
     }
 
-    /// What holds for the program until a client says something else.
-    pub fn expects(&self, view: View) {
-        self.change_view(|viewers| viewers.now = view);
-    }
-
     fn change_view<T>(&self, change: impl FnOnce(&mut Viewers) -> T) -> T {
         let mut viewers = self.viewers();
         let before = viewers.now;
@@ -617,7 +612,7 @@ impl Session {
             state.term.set_cell_size(now.cell);
             drop(state);
             // The next daemon must not tell the program something else.
-            let _ = std::fs::write(self.dir.join(VIEW_FILE), write_view(now));
+            now.save(&self.dir);
         }
         out
     }
@@ -907,9 +902,13 @@ pub fn bracketed(text: &str) -> Vec<u8> {
 
 const VIEW_FILE: &str = "view";
 
-fn write_view(view: View) -> String {
-    let (width, height) = view.cell.unwrap_or((0, 0));
-    format!("{} {width} {height}", u8::from(view.images))
+impl View {
+    /// Keeps it for whoever opens the session next.
+    pub fn save(self, dir: &std::path::Path) {
+        let (width, height) = self.cell.unwrap_or((0, 0));
+        let text = format!("{} {width} {height}", u8::from(self.images));
+        let _ = std::fs::write(dir.join(VIEW_FILE), text);
+    }
 }
 
 fn read_view(dir: &std::path::Path) -> Option<View> {

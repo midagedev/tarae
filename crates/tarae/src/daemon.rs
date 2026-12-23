@@ -556,11 +556,11 @@ impl Daemon {
         let started = keeper.and_then(|pid| {
             write_meta(&dir, &spec, label.as_deref())?;
             let (cols, rows) = (spec.cols, spec.rows);
-            let session = Session::adopt_new(id.clone(), label, dir.clone(), spec)?;
-            // A caller that attaches next can say now what the program may ask before that.
+            // A caller that attaches next can say now what the program asks before that, which can be at once.
             let view = view(p);
-            if view != View::default() {
-                session.expects(view);
+            view.save(&dir);
+            let session = Session::adopt_new(id.clone(), label, dir.clone(), spec)?;
+            if view.cell.is_some() {
                 let _ = session.resize(cols, rows);
             }
             Ok((pid, session))
