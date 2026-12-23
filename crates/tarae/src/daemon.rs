@@ -303,7 +303,12 @@ impl Daemon {
             "type" => {
                 let session = self.find(p)?;
                 let text = text_of(p)?;
-                session.input(text.as_bytes())?;
+                // Of a person's keys it remembers whether they leave something half-written.
+                if p.get("person").and_then(Value::as_bool) == Some(true) {
+                    session.input_of_person(text.as_bytes())?;
+                } else {
+                    session.input(text.as_bytes())?;
+                }
                 Ok(json!({"typed": text.len()}))
             }
             "wait" => {

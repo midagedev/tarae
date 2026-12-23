@@ -12,11 +12,33 @@
 
 impl Draft {
     pub fn present(&self) -> bool
-        ensures { result ≡ self.now.present }
+        ensures none { self.now.letters ≡ 0 → result ≡ false }
+        ensures some { 0 < self.now.letters → result ≡ true }
     // body tarae/src/draft.rs
 
     pub fn clear(&mut self)
-        ensures { self.new ≡ record self.old { present = false } }
+        ensures { self.new ≡ record self.old { letters = 0; unsure = false; lines = false } }
+    // body tarae/src/draft.rs
+
+    fn deleted(&mut self)
+        ensures { (self.new.in_paste ≡ self.old.in_paste) × (self.new.held ≡ self.old.held) }
+        ensures unsure { self.old.unsure ≡ true → self.new ≡ self.old }
+    // body tarae/src/draft.rs
+
+    fn edited(&mut self)
+        ensures { (self.new.in_paste ≡ self.old.in_paste) × (self.new.held ≡ self.old.held) }
+        ensures letters { self.new.letters ≡ self.old.letters }
+    // body tarae/src/draft.rs
+
+    fn new_line(&mut self)
+        ensures { (self.new.in_paste ≡ self.old.in_paste) × (self.new.held ≡ self.old.held) }
+        ensures text { 0 < self.new.letters }
+    // body tarae/src/draft.rs
+
+    fn control(&mut self, b: u8)
+        ensures { (self.new.in_paste ≡ self.old.in_paste) × (self.new.held ≡ self.old.held) }
+        ensures sends { b ≡ 13 → self.new.letters ≡ 0 }
+        ensures drops { b ≡ 3 → self.new.letters ≡ 0 }
     // body tarae/src/draft.rs
 
     pub fn typed(&mut self, bytes: &[u8])
@@ -31,7 +53,7 @@ impl Draft {
     pub fn answered(&mut self, bytes: &[u8])
         requires { specs.Holds self.old }
         ensures holds { specs.Holds self.new }
-        ensures present { self.new.present ≡ self.old.present }
+        ensures letters { self.new.letters ≡ self.old.letters }
     // body tarae/src/draft.rs
 
     fn pasted(&mut self, b: u8)
@@ -45,9 +67,10 @@ impl Draft {
         requires paste { self.old.in_paste ≡ false }
         requires holds { specs.Holds self.old }
         ensures holds { specs.Holds self.new }
-        ensures sends { self.old.held ≡ [] → b ≡ 13 → self.new.present ≡ false }
-        ensures drops { self.old.held ≡ [] → b ≡ 3 → self.new.present ≡ false }
-        ensures text { self.old.held ≡ [] → 32 ≤ b → ¬ (b ≡ 127) → self.new.present ≡ true }
+        ensures sends { self.old.held ≡ [] → b ≡ 13 → self.new.letters ≡ 0 }
+        ensures drops { self.old.held ≡ [] → b ≡ 3 → self.new.letters ≡ 0 }
+        ensures text { self.old.held ≡ [] → 32 ≤ b → b < 127 → 0 < self.new.letters }
+        ensures letter { self.old.held ≡ [] → 192 ≤ b → 0 < self.new.letters }
     // body tarae/src/draft.rs
 
     fn kitty(&mut self, body: &[u8])

@@ -221,7 +221,8 @@ again, and without `cwd` in the report there is none in the answer, though the p
 - At a question (`blocked`), Enter picks the highlighted answer. `send` and `paste` refuse there unless `--force`.
 - A send before the program is ready waits for `ready` (bounded) instead of typing into the void.
 - A person's draft is not overwritten. All input passes through tarae, so it knows when an attached client has
-  typed since the last submit; `send` and `paste` then refuse with `draft_present` unless `--force`.
+  typed since the last submit, and not deleted as much again; `send` and `paste` then refuse with `draft_present` unless
+  `--force`. `type` with `person` counts as such typing, for a client that has a person's keys and isn't attached.
 - A program that doesn't read its input holds up nobody. Input for it waits in the keeper, up to 16 MiB; `send`, `paste`,
   `type` and `keys` that don't fit are refused with `input_full` before any of it is typed. The last 64 KiB are for keys, so
   that a paste that was taken can still be submitted. An attached person's input waits for room instead, on its own

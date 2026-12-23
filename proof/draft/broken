@@ -1,19 +1,24 @@
 # FUNCTION: FROM @@ TO, one place of the code and what comes instead. tools/prove.py --broken expects a refusal.
-present: self.present @@ self.in_paste
-clear: self.present = false; @@ self.held.clear();
+present: self.letters > 0 @@ self.in_paste
+clear: (0, false, false) @@ (1, false, false)
+deleted: if !self.unsure { @@ if self.unsure {
+edited: self.unsure = self.letters > 0; @@ self.letters = 0;
+new_line: self.lines = true; @@ self.letters = 0;
+control: b'\r' | 0x03 @@ b'\r' | 0x04
+control: b'\r' | 0x03 @@ b'\t' | 0x03
 typed: if self.in_paste { @@ if !self.in_paste {
 typed: self.pasted(b); @@ self.pasted(b | 0x80);
 typed: if !self.in_paste && self.held.len() == 1 @@ if self.held.len() == 1
-answered: self.present = present; @@ self.present = false;
+answered: (self.letters, self.unsure, self.lines) = before; @@ self.clear();
 pasted: if b == PASTE_CLOSE[self.held.len()] { @@ if b == PASTE_CLOSE[self.held.len() + 1] {
 pasted: self.held.len() == PASTE_CLOSE.len() @@ self.held.len() + 1 == PASTE_CLOSE.len()
-pasted: self.in_paste = false; @@ self.in_paste = false; self.present = false;
-pasted: self.present = true; @@ self.present = b != b'\r';
+pasted: self.in_paste = false; @@ self.in_paste = false; self.letters = 0;
+pasted: self.letters.max(1) @@ self.letters
 pasted: if b == 0x1b { @@ if b == 0x1a {
-key: 0x03 => self.present = false @@ 0x04 => self.present = false
-key: b'\r' | @@ b'\n' |
-key: 0x20..=0x7e | 0x80.. @@ 0x20..=0x7e
+key: 0x20..=0x7e | 0xc0.. @@ 0x20..=0x7e | 0xc8..
+key: 0x20..=0x7e | 0xc0.. @@ 0x21..=0x7e | 0xc0..
+key: _ => self.control(b) @@ _ => {}
 key: n if n < HELD_MAX => @@ n if n <= HELD_MAX =>
 key: std::mem::take(&mut self.held) @@ self.held.clone()
 key: self.held[1] == b'O' @@ self.held[2] == b'O'
-kitty: 13 if !shift && !other => self.present = false @@ 13 if !shift && !other => self.in_paste = false
+kitty: 13 if !shift && !other => self.clear() @@ 13 if !shift && !other => self.in_paste = false

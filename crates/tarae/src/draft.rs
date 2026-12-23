@@ -1,12 +1,18 @@
 //! Whether a person has something half-written in the program's input box.
 //!
-//! tarae cannot see the box; it sees every key an attached person presses. Text typed since the last Enter or
-//! Ctrl-C counts as a draft, even if it was all deleted again: a prompt refused for nothing is retried, a prompt
-//! pasted into the middle of someone's sentence is not taken back.
+//! tarae cannot see the box; it sees every key a person presses. Text typed since the last Enter or Ctrl-C counts as a
+//! draft until as much was deleted again. Where it can't know how much a key deletes, or what else is in the box, it goes
+//! on calling it a draft: a prompt refused for nothing is retried, a prompt pasted into the middle of someone's sentence
+//! is not taken back.
 
 #[derive(Default)]
 pub struct Draft {
-    present: bool,
+    /// Letters in the box, as far as known. None is no draft.
+    letters: usize,
+    /// Whether `letters` may be wrong, as after a paste, or with the cursor elsewhere than at the end.
+    unsure: bool,
+    /// Whether there is more than one line.
+    lines: bool,
     in_paste: bool,
     /// The beginning of an escape sequence, or in a paste of what ends it, as far as it came: a read may end anywhere.
     held: Vec<u8>,
@@ -18,11 +24,46 @@ const HELD_MAX: usize = 64;
 
 impl Draft {
     pub fn present(&self) -> bool {
-        self.present
+        self.letters > 0
     }
 
     pub fn clear(&mut self) {
-        self.present = false;
+        (self.letters, self.unsure, self.lines) = (0, false, false);
+    }
+
+    fn deleted(&mut self) {
+        if !self.unsure {
+            self.letters = self.letters.saturating_sub(1);
+            if self.letters == 0 {
+                self.clear();
+            }
+        }
+    }
+
+    /// Something happens to the text, and nobody here knows what.
+    fn edited(&mut self) {
+        self.unsure = self.letters > 0;
+    }
+
+    fn new_line(&mut self) {
+        self.letters = self.letters.saturating_add(1);
+        self.lines = true;
+    }
+
+    fn control(&mut self, b: u8) {
+        match b {
+            b'\r' | 0x03 => self.clear(),
+            b'\n' => self.new_line(),
+            0x08 | 0x7f => self.deleted(),
+            // Everything before the cursor on its line.
+            0x15 if !self.unsure && !self.lines => self.clear(),
+            // What was cut or undone comes back.
+            0x19 | 0x1f => {
+                self.letters = self.letters.max(1);
+                self.unsure = true;
+            }
+            _ => self.edited(),
+        }
     }
 
     /// Reads what a person's terminal sent.
@@ -43,9 +84,9 @@ impl Draft {
 
     /// Reads what a person's terminal sent as the answer to a question: it is no text, but a paste may end in it.
     pub fn answered(&mut self, bytes: &[u8]) {
-        let present = self.present;
+        let before = (self.letters, self.unsure, self.lines);
         self.typed(bytes);
-        self.present = present;
+        (self.letters, self.unsure, self.lines) = before;
     }
 
     fn pasted(&mut self, b: u8) {
@@ -57,7 +98,7 @@ impl Draft {
             }
             return;
         }
-        self.present = true;
+        (self.letters, self.unsure) = (self.letters.max(1), true);
         self.held.clear();
         if b == 0x1b {
             self.held.push(b);
@@ -73,19 +114,32 @@ impl Draft {
         }
         match self.held.len() {
             0 => match b {
-                b'\r' | 0x03 => self.present = false,
-                0x20..=0x7e | 0x80.. => self.present = true,
-                _ => {}
+                0x20..=0x7e | 0xc0.. => self.letters = self.letters.saturating_add(1),
+                // The rest of a letter.
+                0x80..=0xbf => {}
+                _ => self.control(b),
             },
             1 if matches!(b, b'[' | b'O') => self.held.push(b),
-            // Alt and a letter.
-            1 => self.held.clear(),
-            _ if self.held[1] == b'O' => self.held.clear(),
+            // Alt and a key.
+            1 => {
+                self.held.clear();
+                if b == b'\r' {
+                    self.new_line();
+                } else {
+                    self.edited();
+                }
+            }
+            _ if self.held[1] == b'O' => {
+                self.held.clear();
+                self.edited();
+            }
             _ if (0x40..=0x7e).contains(&b) => {
                 let held = std::mem::take(&mut self.held);
                 match b {
                     b'u' => self.kitty(&held[2..]),
-                    b'~' => self.in_paste = held[2..] == *b"200",
+                    b'~' if held[2..] == *b"200" => self.in_paste = true,
+                    // The keys that move the cursor, or delete after it.
+                    b'~' | b'A'..=b'H' => self.edited(),
                     _ => {}
                 }
             }
@@ -103,13 +157,22 @@ impl Draft {
         let Some(code) = number(fields.next()) else {
             return;
         };
-        let modifiers = number(fields.next()).unwrap_or(1).saturating_sub(1);
+        let second = fields.next();
+        // A key that was let go.
+        if second.and_then(|s| s.split(':').nth(1)) == Some("3") {
+            return;
+        }
+        let modifiers = number(second).unwrap_or(1).saturating_sub(1);
         let (shift, other) = (modifiers & 1 != 0, modifiers & 0b11_1110 != 0);
         match code {
-            13 if !shift && !other => self.present = false,
-            99 if modifiers & 0b100 != 0 => self.present = false,
+            13 if !shift && !other => self.clear(),
+            13 => self.new_line(),
+            99 if modifiers & 0b100 != 0 => self.clear(),
+            97..=122 if modifiers & 0b11_1111 == 0b100 => self.control(code as u8 - 96),
+            127 if !other => self.deleted(),
             // The private-use block holds keys such as F13 and the modifiers themselves.
-            32..=126 | 128..=57343 if !other => self.present = true,
+            32..=126 | 128..=57343 if !other => self.letters = self.letters.saturating_add(1),
+            9 | 32..=57343 => self.edited(),
             _ => {}
         }
     }
@@ -134,6 +197,43 @@ mod tests {
         assert!(!after(&[b"fix it\r"]));
         assert!(!after(&[b"fix it", b"\x03"]));
         assert!(after(&[b"one\r", b"two"]));
+    }
+
+    #[test]
+    fn what_was_all_deleted_again_is_no_draft() {
+        assert!(!after(&[b"ab\x7f", b"\x7f"]));
+        assert!(!after(&["한글\x7f\x7f".as_bytes()]));
+        assert!(!after(&[b"abc\x15"]));
+        assert!(!after(&[b"a\x1b\r\x7f\x7f"]));
+        assert!(!after(&[b"\x1b[97u\x1b[97;1:3u\x1b[127u\x1b[127;1:3u"]));
+        assert!(!after(&[b"abc\x1b[117;5u"]));
+        assert!(!after(&[b"\x7f\x7f"]));
+        assert!(after(&[b"\x7f\x7fa"]));
+        assert!(after(&[b"ab\x7f"]));
+        assert!(after(&["한글\x7f".as_bytes()]));
+    }
+
+    #[test]
+    fn it_stays_a_draft_where_nobody_knows_what_was_deleted() {
+        for input in [
+            // With the cursor at the start there is nothing before it to delete.
+            &b"ab\x01\x7f\x7f"[..],
+            b"ab\x1b[D\x7f\x7f",
+            b"ab\x1bOH\x7f\x7f",
+            b"ab\x1b[H\x15",
+            // Completed to more than what was typed.
+            b"/he\t\x7f\x7f\x7f",
+            b"one two\x17",
+            b"one\ntwo\x15",
+            b"\x1b[200~ab\x1b[201~\x7f\x7f",
+            b"ab\x15\x19",
+            b"a\x7f\x1f",
+            b"ab\x1b[127;1:3u\x1b[127;1:3u",
+        ] {
+            assert!(after(&[input]), "{}", input.escape_ascii());
+        }
+        assert!(!after(&[b"ab\x01\x7f\r"]));
+        assert!(!after(&[b"ab\x01\r", b"c\x7f"]));
     }
 
     #[test]

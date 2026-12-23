@@ -1,5 +1,5 @@
 -- What a paste does to a draft.
-from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, max, ◌+◌, ◌<◌, ◌≤◌
 from Rattle.draft.types use Draft
 from RattleGenerated.Prelude use Bool, List, None, Some, [], cond, eqb, false, length, take, true, ◌++◌, ◌∷◌, ◌≡◌, ◌⊎◌
 from native.List use get_elem?
@@ -28,7 +28,7 @@ pasted draft byte =
         (cond (eqb (length draft.held) 5)
           (record draft { in_paste = false; held = [] })
           (record draft { held = draft.held ++ byte ∷ [] }))
-        (record draft { present = true; held = cond (eqb byte 27) (27 ∷ []) [] }))
+        (record draft { letters = max draft.letters 1; unsure = true; held = cond (eqb byte 27) (27 ∷ []) [] }))
       draft
 
 abbrev pub paste : Draft → List ℕ → Draft

@@ -189,6 +189,17 @@ impl Status {
     }
 }
 
+impl State {
+    /// A key pressed at a permission prompt picks an answer; it is not the start of a message.
+    fn person_typed(&mut self, bytes: &[u8]) {
+        if self.term.status().state == SessionState::Blocked {
+            self.draft.answered(bytes);
+        } else {
+            self.draft.typed(bytes);
+        }
+    }
+}
+
 impl Session {
     /// Attaches to a session whose keeper has just been started by this daemon: everything in the ring is live.
     pub fn adopt_new(
@@ -732,12 +743,7 @@ impl Session {
             {
                 return Ok(());
             }
-            // A key pressed at a permission prompt picks an answer; it is not the start of a message.
-            if state.term.status().state == SessionState::Blocked {
-                state.draft.answered(bytes);
-            } else {
-                state.draft.typed(bytes);
-            }
+            state.person_typed(bytes);
         }
         self.has_input();
         self.host.bell.ring();
@@ -749,6 +755,12 @@ impl Session {
                 done => return done,
             }
         }
+    }
+
+    /// Bytes that a person typed elsewhere than in a terminal that is attached. See `input`.
+    pub fn input_of_person(&self, bytes: &[u8]) -> io::Result<()> {
+        self.lock().person_typed(bytes);
+        self.input(bytes)
     }
 
     pub fn has_draft(&self) -> bool {
