@@ -56,3 +56,24 @@ impl Held {
         ensures anew { self.new ≡ record self.old { unsaid = 0 } }
     // body tarae/src/held.rs
 }
+
+#[derive(Default, Drop)]
+// item tarae/src/unread.rs Unread
+
+impl Unread {
+    pub fn known(&self) -> Option<usize>
+        ensures { result ≡ cond self.now.reports (Some self.now.count) None }
+    // body tarae/src/unread.rs
+
+    pub fn typed(&mut self, count: usize)
+        ensures { self.old.count + count < 2 ^ usize_bits → self.new ≡ record self.old { count = self.old.count + count } }
+    // body tarae/src/unread.rs
+
+    pub fn holds(&mut self, held: usize)
+        ensures { self.old.count + held < 2 ^ usize_bits → self.new ≡ record { count = self.old.count + held; reports = true } }
+    // body tarae/src/unread.rs
+
+    pub fn taken(&mut self, taken: usize)
+        ensures { self.new ≡ record self.old { count = self.old.count - taken } }
+    // body tarae/src/unread.rs
+}

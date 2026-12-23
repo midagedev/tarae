@@ -1,5 +1,6 @@
 -- A daemon and a keeper on one connection, and what each of them counts. This is a model: that the code takes these
--- steps was read, not proved, but `takes` counts as the contracts of `Held` say, and `greeted` as `greet` does.
+-- steps was read, not proved, but `takes` counts as the contracts of `Held` say, `greeted` as `greet` does, and what
+-- happens to `unread` is what the contracts of `Unread` say, as long as the sums fit a `usize`.
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from RattleGenerated.Prelude use ◌≡◌
 

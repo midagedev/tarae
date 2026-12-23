@@ -18,7 +18,7 @@ A proof of a function also means that it doesn't panic: no index out of range, n
 | `wire::parse` | a buffer that starts with a whole frame gives that frame and its length; one that doesn't is "not yet" or, only for an announced length above 1 MiB, an error; what it returns is always really there |
 | `Inbox`, all of it: what a keeper or the daemon has heard | the frames that go out are those that the bytes are made of, each once, whole and in order, in whatever pieces the bytes arrive and whenever somebody asks: `same_frames` in `proof/wire/proofs/Pieces.antt` says that the same bytes can't be other frames. That a keeper obeys each frame that it is given is tested, not proved |
 | `Held`, all of it: the input that a keeper has | it goes to the program once and in order, however little the terminal takes at a time, and what the daemon is told of it adds up: what is told and what is unsaid is what is gone, and less than 32 KiB is unsaid |
-| How a daemon and a keeper count (`proof/held/proofs/Count.antt`) | a model of one connection, not code: if each side counts as it should, the daemon never takes less for unread than there is, also after it connected anew, and once it has heard everything at most 32 KiB too much. The keeper's counting is proved to be that of the model; the daemon's, in `Link`, was read |
+| How a daemon and a keeper count (`proof/held/proofs/Count.antt`) | a model of one connection, not code: if each side counts as it should, the daemon never takes less for unread than there is, also after it connected anew, and once it has heard everything at most 32 KiB too much. The keeper's counting (`Held`) and the daemon's (`Unread`) are proved to be those of the model; that `Link` and the keeper call them at the right moments was read |
 | `Spec::encode`, `Spec::decode` | the keeper is started with exactly what the daemon wrote: decoding an encoded `Spec` gives it back, all its fields, arguments and variables. No bytes make `decode` panic. That it refuses every damaged one is tested, not proved |
 | `Spec::forget_environment` | of the environment only the variables `HOME` and `CLAUDE_CONFIG_DIR` stay, by the names written out in `proof/wire/specs/Lib.antt`; nothing else of the `Spec` changes. That the daemon calls it before it writes a record is tested, not proved |
 | `Layout::geometry` | what it accepts is a valid layout, in which the header, both checkpoint slots and the ring don't overlap and lie inside the mapping; it refuses only invalid ones |
@@ -38,7 +38,7 @@ A proof of a function also means that it doesn't panic: no index out of range, n
 | `Parser::number` and what it calls | what it accepts is a number of JSON, and what it gives is worth what the text says: an integer from -2^63 to 2^64 - 1 is exact, but for -0, and anything else is the finite `f64` that is nearest. That it refuses only what is none is tested, not proved |
 | `resume::read` and what it calls | no report of OSC 7577 makes it panic, whatever is in it, and neither does the hash over it. That it refuses what the protocol wants refused, and that the hash is SHA-256, is tested, not proved |
 
-Each of them was also broken on purpose, in 243 places altogether that `proof/*/broken` lists, and the proof of the
+Each of them was also broken on purpose, in 253 places altogether that `proof/*/broken` lists, and the proof of the
 broken code was refused each time: a contract that says nothing would have let it pass.
 
 ## Assumed

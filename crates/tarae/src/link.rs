@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use crate::inbox::Inbox;
 use crate::queue::{self, INPUT_MAX, Queue};
 use crate::sys::{c, proc};
+use crate::unread::Unread;
 use crate::wire::{self, Parsed, to_daemon, to_keeper};
 
 pub struct Link {
@@ -27,10 +28,7 @@ struct Out {
     queue: Queue,
     /// A thread is waiting to write them.
     writing: bool,
-    /// Input that was accepted here and that the keeper hasn't reported as taken by the program.
-    unread: usize,
-    /// The keeper reports that. One from before it did stops reading its socket when it has 4 MiB, signals included.
-    reports: bool,
+    unread: Unread,
 }
 
 pub enum Heard {
@@ -53,8 +51,7 @@ impl Link {
                 stream,
                 queue: Queue::new(),
                 writing: false,
-                unread: 0,
-                reports: false,
+                unread: Unread::default(),
             }),
         }))
     }
@@ -95,7 +92,7 @@ impl Link {
                 ),
             ));
         }
-        out.unread += bytes.len();
+        out.unread.typed(bytes.len());
         out.queue.push_input(bytes);
         self.write(out)
     }
@@ -125,7 +122,7 @@ impl Link {
     /// Signals the process group of `program`, which the keeper started.
     pub fn signal(self: &Arc<Self>, signal: i32, program: Option<i32>) -> io::Result<()> {
         let mut out = self.open()?;
-        let listens = out.reports && out.unread < INPUT_MAX;
+        let listens = out.unread.known().is_some_and(|n| n < INPUT_MAX);
         if !listens
             && let (Some(stream), Some(program)) = (&out.stream, program)
             && signal_directly(stream, program, signal)
@@ -192,12 +189,7 @@ impl Link {
 
 impl Out {
     fn waiting(&self) -> usize {
-        // Without reports, what the keeper has may have been read long ago.
-        if self.reports {
-            self.unread
-        } else {
-            self.queue.left()
-        }
+        self.unread.known().unwrap_or(self.queue.left())
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -254,13 +246,10 @@ impl Ears {
                     match (kind, count) {
                         (to_daemon::GONE, _) => return Heard::Gone,
                         (to_daemon::HOLDS, Some(held)) => {
-                            let mut out = self.link.lock();
-                            out.reports = true;
-                            out.unread += held;
+                            self.link.lock().unread.holds(held);
                         }
                         (to_daemon::TAKEN, Some(taken)) => {
-                            let mut out = self.link.lock();
-                            out.unread = out.unread.saturating_sub(taken);
+                            self.link.lock().unread.taken(taken);
                         }
                         // A newer keeper may say things that this daemon doesn't know.
                         _ => return Heard::Something,

@@ -13,3 +13,8 @@ gone: self.unsaid < wire::TAKEN_STEP @@ self.unsaid <= wire::TAKEN_STEP
 gone: self.unsaid = 0; @@ self.unsaid = 1;
 greet: self.unsaid = 0; @@ self.unsaid += 0;
 greet: self.bytes.len() as u32 @@ self.bytes.len() as u8 as u32
+known: self.reports.then_some(self.count) @@ Some(self.count)
+typed: self.count.saturating_add(count) @@ self.count.max(count)
+holds: self.reports = true; @@ self.reports = held > 0;
+holds: self.count.saturating_add(held) @@ held
+taken: self.count.saturating_sub(taken) @@ self.count.saturating_sub(taken) / 2
