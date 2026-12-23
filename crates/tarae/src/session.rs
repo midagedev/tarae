@@ -11,12 +11,13 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use tarae_ring::{Backing, ChildState, Modes as LatchedModes, Reader};
+use tarae_ring::{Backing, ChildState, Lapped, Modes as LatchedModes, Reader};
 use tarae_vt::{
     BlockedKind, Effect, SessionState, SnapshotOpts, StatusSource, TaskState, TaskStatus, Terminal,
     TextOpts,
 };
 
+use crate::behind::Behind;
 use crate::draft::Draft;
 use crate::link::{Heard, Link};
 use crate::sys::proc;
@@ -38,6 +39,7 @@ pub struct Session {
     pub backing: Backing,
     pub spec: Spec,
     reader: Reader,
+    behind: Mutex<Behind>,
     state: Mutex<State>,
     /// Held only while waiting for `state`, by everyone who takes it.
     turn: Mutex<()>,
@@ -208,13 +210,23 @@ impl Session {
         let head = reader.head();
         let oldest = reader.oldest();
         let (mut pos, mut partial, mut history_cut) = (0, false, false);
+        let mut last_checkpoint = None;
         if !fresh {
-            let checkpoint = reader.read_checkpoint();
-            let restored = checkpoint
-                .as_ref()
-                .and_then(|(at, payload)| Some((*at, decode_checkpoint(payload)?)));
-            match restored {
-                Some((at, (cols, rows, snapshot))) if at >= oldest && at <= head => {
+            let checkpoints = reader.read_checkpoints();
+            let usable = |at: u64| at >= oldest && at <= head;
+            let mut found = checkpoints.iter().filter_map(|(at, payload)| {
+                usable(*at).then_some((*at, decode_checkpoint(payload)?))
+            });
+            let newest = found.next();
+            // Both have the same number of lines, so the one before the newest brings back more: what was written since.
+            // Not if that is about to be overwritten, nor if the size changed in between, which the ring doesn't say.
+            let earlier = found.next().filter(|(at, (cols, rows, _))| {
+                *at >= oldest + spec.ring_bytes / 4
+                    && newest.is_some_and(|(_, newest)| (newest.0, newest.1) == (*cols, *rows))
+            });
+            last_checkpoint = newest.map(|(at, _)| at);
+            match earlier.or(newest) {
+                Some((at, (cols, rows, snapshot))) => {
                     term = new_term(cols, rows);
                     term.feed(snapshot, false, 0);
                     pos = at;
@@ -242,6 +254,7 @@ impl Session {
             backing,
             spec,
             reader,
+            behind: Mutex::default(),
             state: Mutex::new(State {
                 term,
                 pos,
@@ -254,7 +267,7 @@ impl Session {
                 baseline: None,
                 inputs: 0,
                 told: 0,
-                last_checkpoint: pos,
+                last_checkpoint: last_checkpoint.unwrap_or(pos),
                 draft: Draft::default(),
             }),
             turn: Mutex::new(()),
@@ -291,6 +304,29 @@ impl Session {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// For the thread that follows the ring. Somebody else may have the screen for longer than the ring lasts: a picture with
+    /// all its history takes milliseconds. So the ring is emptied while this waits.
+    fn lock_to_draw(&self, buf: &mut [u8]) -> MutexGuard<'_, State> {
+        let pos = self.fed().pos;
+        let mut turn = None;
+        // If others are always faster, at last like everybody else.
+        for _ in 0..200 {
+            self.behind()
+                .keep_up(&self.reader, self.spec.ring_bytes, pos, buf);
+            if turn.is_none() {
+                turn = free(self.turn.try_lock());
+            }
+            if turn.is_some()
+                && let Some(state) = free(self.state.try_lock())
+            {
+                return state;
+            }
+            std::thread::sleep(Duration::from_micros(500));
+        }
+        drop(turn);
+        self.lock()
+    }
+
     fn fed(&self) -> MutexGuard<'_, Fed> {
         self.fed
             .lock()
@@ -321,10 +357,22 @@ impl Session {
         self.changed.notify_all();
     }
 
+    fn behind(&self) -> MutexGuard<'_, Behind> {
+        self.behind
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The program's output from `pos` on, if it is still somewhere.
+    fn read_at(&self, pos: u64, buf: &mut [u8]) -> Result<usize, Lapped> {
+        let ring = self.reader.read_at(pos, buf);
+        ring.or_else(|lapped| self.behind().read_at(pos, buf).ok_or(lapped))
+    }
+
     fn drain(&self, buf: &mut [u8]) {
         loop {
-            let mut state = self.lock();
-            match self.reader.read_at(state.pos, buf) {
+            let mut state = self.lock_to_draw(buf);
+            match self.read_at(state.pos, buf) {
                 Ok(0) => {
                     self.checkpoint(&mut state);
                     return;
@@ -388,10 +436,10 @@ impl Session {
     }
 
     fn checkpoint(&self, state: &mut State) {
-        let step = (self.spec.ring_bytes / 4).max(1);
+        let step = (self.spec.ring_bytes / 2).max(1);
         // A snapshot taken in the middle of an escape sequence would be followed, on replay, by the rest of
         // that sequence as text. The next quiet moment is soon enough.
-        if state.pos - state.last_checkpoint < step || state.term.mid_sequence() {
+        if state.pos.saturating_sub(state.last_checkpoint) < step || state.term.mid_sequence() {
             return;
         }
         let (cols, rows) = state.term.size();
@@ -605,7 +653,7 @@ impl Session {
         }
         // Never past what the screen has taken in, so a repaint and the stream agree on where they are.
         let want = buf.len().min((end - pos) as usize);
-        match self.reader.read_at(pos, &mut buf[..want]) {
+        match self.read_at(pos, &mut buf[..want]) {
             Ok(n) => Follow::Bytes(n),
             Err(_) => Follow::Behind,
         }
@@ -902,6 +950,15 @@ impl Session {
             |state| state.ended.then_some(()),
         )
         .is_some()
+    }
+}
+
+/// What a lock guards, unless somebody else has it.
+fn free<T>(tried: std::sync::TryLockResult<MutexGuard<'_, T>>) -> Option<MutexGuard<'_, T>> {
+    match tried {
+        Ok(guard) => Some(guard),
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+        Err(std::sync::TryLockError::WouldBlock) => None,
     }
 }
 

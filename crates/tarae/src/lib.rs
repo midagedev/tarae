@@ -4,6 +4,7 @@
 //! screens and status from what keepers recorded) and the command line. See `docs/design.md`.
 
 pub mod attach;
+mod behind;
 pub mod cli;
 pub mod client;
 pub mod daemon;

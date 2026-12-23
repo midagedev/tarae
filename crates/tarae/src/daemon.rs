@@ -25,7 +25,9 @@ use crate::wire::{self, Spec, from_client, to_client};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-const RING_BYTES: u64 = 8 << 20;
+/// Every session that has written this much has all of it in memory, so it is small. `Behind` is for bursts, and what
+/// comes back after a daemon's death depends on the checkpoints.
+const RING_BYTES: u64 = 2 << 20;
 const CHECKPOINT_BYTES: u64 = 512 << 10;
 
 struct Daemon {
@@ -561,7 +563,7 @@ impl Daemon {
             .as_ref()
             .is_err_and(|e| e.to_string().starts_with("ring:"))
         {
-            // Containers get 64 MB of shared memory by default, a handful of sessions. A file works anywhere.
+            // Containers get 64 MB of shared memory by default, about twenty sessions. A file works anywhere.
             spec.ring = dir.join("ring").into();
             spec.ring_is_file = true;
             keeper = start_keeper(&spec);

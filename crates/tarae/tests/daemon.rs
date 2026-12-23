@@ -1066,6 +1066,46 @@ fn a_read_says_when_older_lines_are_no_longer_kept() {
     assert!(text(&read(false).stderr).contains(note));
 }
 
+#[test]
+fn a_daemon_that_dies_right_after_a_checkpoint_still_leaves_most_lines() {
+    let home = Home::new();
+    // Each round is a little more than the megabyte after which a checkpoint is made.
+    let id = home.run(
+        "n=0; while [ $n -lt 4 ]; do n=$((n+1)); \
+         awk -v r=$n 'BEGIN { for (i = 1; i <= 11000; i++) \
+         printf \"round %d line %05d %080d\\n\", r, i, 0 }'; echo over $n; read go; done",
+    );
+    let after_a_death = || -> Value {
+        // SAFETY: kills the daemon this test started.
+        unsafe { libc::kill(home.daemon_pid(), libc::SIGKILL) };
+        std::thread::sleep(Duration::from_millis(50));
+        home.json(&["read", &id, "--history", "10000", "--json"])
+    };
+    for round in 1..=3 {
+        home.until(&id, "a round", |s| s.contains(&format!("over {round}")));
+        if round < 3 {
+            home.ok(&["keys", &id, "enter"]);
+        }
+    }
+    let read = after_a_death();
+    let lines = read["history"].as_u64().unwrap();
+    assert!(lines >= 9_000, "{lines} lines came back");
+    let text = read["text"].as_str().unwrap();
+    let kept: Vec<u32> = text
+        .lines()
+        .filter_map(|l| l.strip_prefix("round 3 line ")?.get(..5)?.parse().ok())
+        .collect();
+    assert!(kept.windows(2).all(|two| two[0] + 1 == two[1]) && kept.last() == Some(&11_000));
+
+    // The checkpoint before the newest is from before this size, which is not in the output.
+    let size = format!("{{\"session\":\"{id}\",\"cols\":90,\"rows\":20}}");
+    frames(&home, &size, |_, _| true);
+    home.ok(&["keys", &id, "enter"]);
+    home.until(&id, "a round", |s| s.contains("over 4"));
+    let read = after_a_death();
+    assert_eq!((&read["cols"], &read["rows"]), (&90.into(), &20.into()));
+}
+
 /// Joins as an app would, and gives the kinds and payloads of the frames up to the first one that `last` names.
 fn frames(home: &Home, params: &str, last: impl Fn(u8, &[u8]) -> bool) -> Vec<(u8, Vec<u8>)> {
     use std::io::{BufRead, BufReader, Read, Write};

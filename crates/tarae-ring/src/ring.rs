@@ -468,6 +468,15 @@ impl Viewer {
     pub fn read_checkpoint(&self) -> Option<(u64, Vec<u8>)> {
         self.shared.read_checkpoint()
     }
+
+    /// Both checkpoints, the newest first, without those whose checksum doesn't verify.
+    pub fn read_checkpoints(&self) -> Vec<(u64, Vec<u8>)> {
+        let mut found: Vec<_> = (0..2)
+            .filter_map(|slot| self.shared.read_slot(slot))
+            .collect();
+        found.sort_by_key(|(pos, _)| std::cmp::Reverse(*pos));
+        found
+    }
 }
 
 /// The daemon's side: everything a [`Viewer`] can do, plus the reader-owned fields (the wake-up flag,

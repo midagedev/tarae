@@ -48,7 +48,7 @@ knows by how much. The writer never blocks on a reader: a slow or dead daemon ca
 
 The ring lives in POSIX shared memory by default: what a program prints includes secrets, and a terminal that
 quietly writes its scrollback to disk is not what anyone expects. It survives the daemon, not a reboot.
-When shared memory has no room for another ring (a container gets 64 MB unless told otherwise, seven sessions),
+When shared memory has no room for another ring (a container gets 64 MB unless told otherwise, about twenty sessions),
 the ring is a file in the session's directory instead (0600, in a 0700 directory), and what the program prints is
 on disk until `rm`. A session that starts is worth more than one that refuses to.
 
@@ -62,7 +62,9 @@ Beside the bytes the mapping carries three small things that make recovery exact
   and the ring position they describe, in two alternating slots, at least once per half ring. A restarted daemon
   feeds the newest snapshot to a fresh emulator and replays from its position. A snapshot has 512 KiB and takes as many
   of the last 2,000, 1,000, 500, 250 or 125 lines above the screen as fit; after a restart those and what came since are
-  the scrollback. If no checkpoint covers the bytes
+  the scrollback. It starts from the checkpoint before the newest instead if the ring still has all that came after that
+  one, with a quarter of the ring to spare, and the size is the same: the same number of lines, and more output after them.
+  If no checkpoint covers the bytes
   still in the ring, the screen is reported as `unknown` until the program repaints; tarae does not guess.
 - **`answered`**, the position up to which terminal queries have been replied to (see below).
 
@@ -221,13 +223,37 @@ What is left above the screen, measured on a Mac with 200 columns, asking for 10
 |---|---|---|---|---|
 | 60,000 short lines, 0.7 MB | 0.12 MB | 1 ms | 10,048 | 10,048 |
 | 3,000 lines of 180 columns, 0.5 MB | 0.54 MB | 1 ms | 3,000 | 3,000 |
-| 60,000 lines of 180 columns, 11 MB | 1.84 MB | 2 ms | 10,048 | 4,627 |
-| 60,000 lines with 20 colours in each, 28 MB | 5.06 MB | 12 ms | 10,048 | 1,706 |
+| 60,000 lines of 180 columns, 11 MB | 1.84 MB | 2 ms | 10,048 | 9,800 |
+| 60,000 lines with 20 colours in each, 28 MB | 5.06 MB | 12 ms | 10,048 | 5,000 |
 
-The last column depends on when the last checkpoint was made, which is every 2 MB of output. The worst is right after one:
-2,000 lines, or as few as 500 of the most colourful.
+The last column depends on when the last checkpoint was made, which is every megabyte of output, half a ring. The daemon goes
+back over at least half a megabyte.
 
-A program can write faster than the daemon reads. The daemon that was outrun by a whole ring goes on from the middle of the
+The ring has 2 MiB. It had 8, with a checkpoint every 2 MB, always the newest used. Stopped at 12 places in 3 to 7 MB of output,
+on a terminal of 200 columns that had 10,000 lines above the screen, this many were left (least, mean):
+
+| | 8 MiB | 2 MiB |
+|---|---|---|
+| a build's log | 5,581, 9,322 | 10,000, 10,000 |
+| lines of 180 columns | 3,442, 7,692 | 5,315, 7,499 |
+| 20 colours in each line | 1,616, 3,868 | 2,495, 3,480 |
+| an agent's interface with 949 lines above | 414, 681 | 414, 681 |
+
+Pictures over 192 KiB came back only if they were in the last stretch, with either size. What is worse with the smaller one: a
+program that writes more than 1 to 2 MB while no daemon runs, where it was 6 to 8, has a screen marked as partial until it
+paints again.
+
+A daemon that runs can be slower than a program that writes without pause: built with Rattle, on a busy Mac. So before it
+draws, and while somebody else has the screen, it copies what is ahead out of the ring, up to 16 MiB, which it gives back as
+soon as it has caught up (`behind.rs`). Outrun, of 24 times each, on a machine with other builds on it:
+
+| written at once | 8 MiB | 2 MiB without that | 2 MiB with it |
+|---|---|---|---|
+| 47 MB of pictures | 9 | 24 | 7 |
+| 10 MB with 20 colours in each line | 0 | 12 | 0 |
+| 10 MB of a build's log, 5 MB of colours, a picture of 4 MB | 0 | 0 | 0 |
+
+The daemon that was outrun all the same goes on from the middle of the
 ring, not from its oldest byte, which would be gone before it could be read.
 
 ## Layout
