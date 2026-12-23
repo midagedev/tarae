@@ -1,0 +1,65 @@
+-- What the latch does with each byte. This is the table in modes.rs, as a function of one byte.
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌^◌
+from Rattle.modes.types use ModeLatch, State, Csi, CsiOther, Escape, Ground, Private
+from RattleGenerated.Prelude use
+    Bool, List, [], bit_and, bit_or, cond, eqb, false, leb, length, ltb, min, ◌&&◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌
+
+pub record Seen : Type 0 where
+  pub modes : ℕ
+  pub state : State
+  pub param : ℕ
+  pub named : ℕ
+
+abbrev pub seen : ModeLatch → Seen
+seen latch = record { modes = latch.modes.field-0; state = latch.state; param = latch.param; named = latch.named.field-0 }
+
+abbrev pub start : Seen
+start = record { modes = 0; state = Ground; param = 0; named = 0 }
+
+-- The flag of a mode's number, and 0 for a number that isn't followed.
+abbrev pub flag_of : ℕ → ℕ
+flag_of number =
+    cond (eqb number 2004) 1
+      (cond (eqb number 47 || eqb number 1047 || eqb number 1049) 2
+        (cond (eqb number 1004) 4 (cond (eqb number 2026) 8 0)))
+
+abbrev pub to : State → Seen → Seen
+to state it = record it { state = state }
+
+abbrev pub named : Seen → ℕ
+named it = bit_or it.named (flag_of it.param)
+
+-- One byte from 0x20 to 0x7e.
+abbrev pub in_state : State → Seen → ℕ → Seen
+in_state Ground it _ = it
+in_state Escape it byte =
+    cond (eqb byte 0x5b) (to Csi it) (cond (eqb byte 0x63) (record it { modes = 0; state = Ground }) (to Ground it))
+in_state Csi it byte =
+    cond (eqb byte 0x3f) (record it { state = Private; param = 0; named = 0 })
+      (cond (leb 0x40 byte) (to Ground it) (to CsiOther it))
+in_state Private it byte =
+    cond (leb 0x30 byte && leb byte 0x39) (record it { param = min (it.param * 10 + (byte - 0x30)) 1000000 })
+      (cond (eqb byte 0x3b) (record it { named = named it; param = 0 })
+        (cond (eqb byte 0x68) (record { modes = bit_or it.modes (named it); state = Ground; param = 0; named = named it })
+          (cond (eqb byte 0x6c)
+            (record { modes = bit_and it.modes (2 ^ 32 - 1 - named it); state = Ground; param = 0; named = named it })
+            (cond (leb 0x40 byte) (to Ground it) (to CsiOther it)))))
+in_state CsiOther it byte = cond (leb 0x40 byte) (to Ground it) it
+
+-- ESC starts a sequence anywhere, CAN and SUB end one, and other controls and what isn't ASCII change nothing.
+abbrev pub stepped : Seen → ℕ → Seen
+stepped it byte =
+    cond (eqb byte 0x1b) (to Escape it)
+      (cond (eqb byte 0x18 || eqb byte 0x1a) (to Ground it)
+        (cond (ltb byte 0x20 || ltb 0x7e byte) it (in_state it.state it byte)))
+
+abbrev pub fed : Seen → List ℕ → Seen
+fed it [] = it
+fed it (byte ∷ rest) = fed (stepped it byte) rest
+
+abbrev pub has_esc : List ℕ → Bool
+has_esc [] = false
+has_esc (byte ∷ rest) = eqb byte 0x1b || has_esc rest
+
+abbrev pub HasNone : List ℕ → Type 0
+HasNone bytes = has_esc bytes ≡ false

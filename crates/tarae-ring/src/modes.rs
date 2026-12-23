@@ -266,20 +266,24 @@ impl ModeLatch {
 /// Index of the first `ESC`. Written so the block test vectorises: almost all output is not an escape.
 fn find_esc(bytes: &[u8]) -> Option<usize> {
     const BLOCK: usize = 32;
-    let mut blocks = bytes.chunks_exact(BLOCK);
-    let mut base = 0;
-    for block in &mut blocks {
-        let hit = block.iter().fold(false, |hit, &b| hit | (b == ESC));
-        if hit {
-            return block.iter().position(|&b| b == ESC).map(|at| base + at);
+    let mut at = 0;
+    while let Some(block) = bytes[at..].first_chunk::<BLOCK>() {
+        let mut hit = false;
+        for &byte in block {
+            hit |= byte == ESC;
         }
-        base += BLOCK;
+        if hit {
+            break;
+        }
+        at += BLOCK;
     }
-    blocks
-        .remainder()
-        .iter()
-        .position(|&b| b == ESC)
-        .map(|at| base + at)
+    while at < bytes.len() {
+        if bytes[at] == ESC {
+            return Some(at);
+        }
+        at += 1;
+    }
+    None
 }
 
 #[cfg(test)]

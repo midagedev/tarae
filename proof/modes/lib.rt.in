@@ -1,0 +1,77 @@
+//! The mode latch, which the keeper runs over all output.
+
+#![total]
+#![targets("aarch64-macos", "x86_64-linux")]
+
+ghost { from native.List use get_elem? };
+
+#[derive(Clone, Copy)]
+// item tarae-ring/src/modes.rs Modes
+
+impl Modes {
+    // item tarae-ring/src/modes.rs BRACKETED_PASTE
+    // item tarae-ring/src/modes.rs ALT_SCREEN
+    // item tarae-ring/src/modes.rs FOCUS
+    // item tarae-ring/src/modes.rs SYNC_OUTPUT
+
+    pub const fn empty() -> Modes
+        ensures { result.field-0 ≡ 0 }
+    // body tarae-ring/src/modes.rs
+
+    pub const fn union(self, other: Modes) -> Modes
+        ensures { result.field-0 ≡ bit_or self.field-0 other.field-0 }
+    // body tarae-ring/src/modes.rs
+
+    pub const fn difference(self, other: Modes) -> Modes
+        ensures { result.field-0 ≡ bit_and self.field-0 (2 ^ 32 - 1 - other.field-0) }
+    // body tarae-ring/src/modes.rs
+
+    pub const fn of_private_mode(number: u32) -> Option<Modes>
+        ensures { elim result [ Some flag ↦ specs.flag_of number ≡ flag.field-0 | None ↦ specs.flag_of number ≡ 0 ] }
+    // body tarae-ring/src/modes.rs
+}
+
+// item tarae-ring/src/modes.rs ESC
+// item tarae-ring/src/modes.rs CAN
+// item tarae-ring/src/modes.rs SUB
+// item tarae-ring/src/modes.rs PARAM_CAP
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+// item tarae-ring/src/modes.rs State
+
+#[derive(Drop)]
+// item tarae-ring/src/modes.rs ModeLatch
+
+impl ModeLatch {
+    pub const fn new() -> ModeLatch
+        ensures { specs.seen result ≡ specs.start }
+    // body tarae-ring/src/modes.rs
+
+    pub fn feed(&mut self, bytes: &[u8]) -> Modes
+        requires { self.old.param ≤ types.PARAM_CAP }
+        ensures bounded { self.new.param ≤ types.PARAM_CAP }
+        ensures each_byte { specs.seen self.new ≡ specs.fed (specs.seen self.old) bytes.now }
+        ensures given { result ≡ self.new.modes }
+    // body tarae-ring/src/modes.rs
+
+    fn step(&mut self, byte: u8)
+        requires { self.old.param ≤ types.PARAM_CAP }
+        ensures bounded { self.new.param ≤ types.PARAM_CAP }
+        ensures each_byte { self.old.state ≢ types.Ground → specs.seen self.new ≡ specs.stepped (specs.seen self.old) byte }
+    // body tarae-ring/src/modes.rs
+
+    fn name_param(&mut self)
+        ensures {
+            self.new ≡ record self.old { named = record { field-0 = bit_or self.old.named.field-0 (specs.flag_of self.old.param) }; param = 0 }
+        }
+    // body tarae-ring/src/modes.rs
+}
+
+fn find_esc(bytes: &[u8]) -> Option<usize>
+    ensures {
+        elim result [
+          | Some at ↦ (specs.HasNone (take at bytes.now)) × (get_elem? bytes.now at ≡ Some types.ESC)
+          | None ↦ specs.HasNone bytes.now
+        ]
+    }
+// body tarae-ring/src/modes.rs

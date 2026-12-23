@@ -1,0 +1,23 @@
+# FUNCTION: FROM @@ TO, one place of the code and what comes instead. tools/prove.py --broken expects a refusal.
+empty: 0 @@ 1
+union: self.0 | other.0 @@ self.0 ^ other.0
+difference: !other.0 @@ other.0
+of_private_mode: 47 | 1047 | 1049 @@ 47 | 1047 | 1048
+of_private_mode: 2004 => @@ 2005 =>
+new: state: State::Ground @@ state: State::Escape
+feed: at + 1.. @@ at..
+feed: rest = tail; @@
+feed: State::Escape; @@ State::Csi;
+step: CAN | SUB @@ CAN
+step: 0x7f..=0xff @@ 0x80..=0xff
+step: self.modes = Modes::empty(); @@
+step: self.param = 0; @@
+step: .min(PARAM_CAP) @@
+step: self.modes.union(self.named) @@ self.named
+step: self.modes.difference(self.named) @@ self.modes.union(self.named)
+name_param: self.param = 0; @@
+name_param: self.named.union(flag) @@ flag
+find_esc: at += BLOCK; @@ at += BLOCK - 1;
+find_esc: hit |= byte == ESC @@ hit = byte == ESC
+find_esc: bytes[at] == ESC @@ bytes[at] == CAN
+find_esc: at += 1; @@ at += 2;

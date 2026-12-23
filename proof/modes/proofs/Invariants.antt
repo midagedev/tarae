@@ -1,0 +1,23 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.modes.crate.given use find_esc-given, impl-ModeLatch-feed-given
+from Rattle.modes.specs use HasNone, fed, has_esc, seen
+from Rattle.modes.types use PARAM_CAP
+from RattleGenerated.Prelude use length, take, ◌||◌, ◌-◌, ◌≡◌, ◌≤◌
+
+abbrev pub impl-ModeLatch-feed {𝓁} : impl-ModeLatch-feed-given {𝓁, _}
+impl-ModeLatch-feed = record {
+  loop-self = λ now. (now.self.old.param ≤ PARAM_CAP)
+      × (fed (seen now.self.old) now.rest.now ≡ fed (seen now.args.self.old) now.args.bytes.now);
+  loop-self-measure = λ now. length now.rest;
+}
+
+abbrev pub find_esc {𝓁} : find_esc-given {𝓁, _}
+find_esc = record {
+  loop-block = λ now. (now.at ≤ length now.args.bytes.now) × HasNone (take now.at now.args.bytes.now);
+  loop-block-measure = λ now. length now.bytes - now.at;
+  loop-byte = λ now. (now.hit || has_esc now.byte-iterator) ≡ has_esc now.block.now;
+  loop-at = λ now. (now.at ≤ length now.args.bytes.now) × HasNone (take now.at now.args.bytes.now);
+  loop-at-measure = λ now. length now.bytes - now.at;
+}

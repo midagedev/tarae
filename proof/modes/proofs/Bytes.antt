@@ -1,0 +1,67 @@
+-- What bytes without an ESC do to the latch, and where the first ESC is.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_at, take_next
+from Rattle.modes.specs use HasNone, Seen, fed, has_esc, stepped, to
+from Rattle.modes.types use Escape, Ground, State
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], drop, eqb, false, length, refl, take, true, ◌||◌, ◌++◌, ◌∷◌, ◌≡◌
+from native.List use get_elem?, take-add, take-append-drop
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub has_append : (front back : List ℕ) → has_esc (front ++ back) ≡ (has_esc front || has_esc back)
+has_append [] back = refl
+has_append (byte ∷ front) back = grind_qf only (has_append front back)
+
+pub none_more : (bytes : List ℕ) (at count : ℕ) → HasNone (take at bytes) → HasNone (take count (drop at bytes))
+    → HasNone (take (at + count) bytes)
+none_more bytes at count one two =
+    ap has_esc (take-add at count bytes) ∙ has_append (take at bytes) (take count (drop at bytes))
+      ∙ grind_qf only (one, two)
+
+pub none_next : (bytes : List ℕ) (at byte : ℕ) → HasNone (take at bytes) → get_elem? bytes at ≡ Some byte
+    → eqb byte 0x1b ≡ false → HasNone (take (at + 1) bytes)
+none_next bytes at byte before is other =
+    ap has_esc (take_next bytes at is) ∙ has_append (take at bytes) [ byte ] ∙ grind_qf only (before, other)
+
+pub fed-append : (it : _) (front back : List ℕ) → fed it (front ++ back) ≡ fed (fed it front) back
+fed-append it [] back = refl
+fed-append it (byte ∷ front) back = fed-append (stepped it byte) front back
+
+pub quiet : (it : _) (bytes : List ℕ) → it.state ≡ Ground → HasNone bytes → fed it bytes ≡ it
+quiet it [] _ _ = refl
+quiet it (byte ∷ rest) ground none =
+    let first : eqb byte 0x1b ≡ false = grind_qf only none in
+    let others : HasNone rest = grind_qf only none in
+    let same : stepped it byte ≡ it = grind_qf only (first, ground) in
+    ap (λ it. fed it rest) same ∙ quiet it rest ground others
+
+pub until_esc : (it : _) (bytes : List ℕ) (at : ℕ) → it.state ≡ Ground → HasNone (take at bytes)
+    → get_elem? bytes at ≡ Some 0x1b → fed it bytes ≡ fed (to Escape it) (drop (suc at) bytes)
+until_esc it bytes at ground none is =
+    ap (fed it) (sym (take-append-drop at bytes)) ∙ fed-append it (take at bytes) (drop at bytes)
+      ∙ ap (λ it. fed it (drop at bytes)) (quiet it (take at bytes) ground none)
+      ∙ ap (fed it) (drop_at bytes at is)
+
+-- The latch as `feed` goes on with it after an ESC.
+pub resumed : (it : Seen) (state : State) (rest left : List ℕ) (at : ℕ) → it.state ≡ Ground
+    → HasNone (take at rest) × (get_elem? rest at ≡ Some 0x1b) → state ≡ Escape → left ≡ drop (at + 1) rest
+    → fed (to state it) left ≡ fed it rest
+resumed it state rest left at ground (none, is) escape after =
+    ap (λ state. fed (to state it) left) escape ∙ ap (fed (to Escape it)) after
+      ∙ ap (λ n. fed (to Escape it) (drop n rest)) (let same : at + 1 ≡ suc at = omega in same)
+      ∙ sym (until_esc it rest at ground none is)
+
+-- Or without one.
+pub unchanged : (it : Seen) (state : State) (rest left : List ℕ) → state ≡ it.state → left ≡ rest
+    → fed (to state it) left ≡ fed it rest
+unchanged it state rest left same after =
+    ap (λ state. fed (to state it) left) same ∙ ap (fed it) after
+
+-- What a contract says of an `Option` once it is known which it is.
+pub at_some {ℓ} : {A : Type 0} {N : Type ℓ} {S : A → Type ℓ} (it : Option A) (x : A)
+    → elim it [ | Some y ↦ S y | None ↦ N ] → it ≡ Some x → S x
+at_some {N} {S} it x said is = subst (λ o. elim o [ | Some y ↦ S y | None ↦ N ]) is said
+
+pub at_none {ℓ} : {A : Type 0} {N : Type ℓ} {S : A → Type ℓ} (it : Option A)
+    → elim it [ | Some y ↦ S y | None ↦ N ] → it ≡ None → N
+at_none {N} {S} it said is = subst (λ o. elim o [ | Some y ↦ S y | None ↦ N ]) is said

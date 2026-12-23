@@ -243,7 +243,7 @@ def refused(name, output, folder):
         # A proof that no longer finds a name says nothing about the code.
         if re.search(r"has no field|not in scope\b(?!:)|has no .* that can be named", error.split("\n", 1)[0]):
             continue
-        found |= set(re.findall(r"^error: `(\w+)` has goals", error))
+        found |= set(re.findall(r"^error: `(?:[\w-]+-)?(\w+)` has goals", error))
         for file, line in re.findall(r"--> \S*/proofs/(\S+?\.antt):(\d+):", error)[:1]:
             above = read(os.path.join(folder, "proofs", file)).splitlines()[: int(line)]
             named = [it.group(1) for it in map(re.compile(r"(?:pub )?(\S+ \{𝓁\} : .*)").match, above) if it]

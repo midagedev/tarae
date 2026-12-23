@@ -1,0 +1,97 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Bytes
+
+from Prim.Native.Nat use suc, ◌+◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, is_nil
+from Rattle.modes.crate.needs use
+    find_esc-loop-at-preserved-goal, find_esc-loop-block-preserved-goal, find_esc-returns-goal, impl-ModeLatch-feed-loop-self-preserved-goal,
+    impl-ModeLatch-feed-returns-clause-each_byte-goal
+from Rattle.modes.crate.proofs.Bytes use
+    at_none, at_some, none_more, none_next, quiet, resumed, unchanged
+from Rattle.modes.specs use fed, has_esc, seen, to
+from Rattle.modes.types use Ground
+from RattleGenerated.Prelude use drop, eqb, false, inl, inr, length, take, [], ◌≡◌, ◌≢◌
+from native.Bits use bit_or-zero
+from native.List use length-drop, take_of_length-le
+from std.Path use ap, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto, bit_or-zero, at_bound)
+
+pub find_esc-loop-at-preserved {𝓁} : find_esc-loop-at-preserved-goal {𝓁}
+find_esc-loop-at-preserved known =
+    let bytes = known.args.bytes.now in
+    let none = none_next bytes known.loop-at.at known.element-bytes.value known.loop-at.invariant.1 known.element-bytes.is
+      (grind only known.if-bytes-eq27.is) in
+    grind (none, known.at.is)
+
+pub find_esc-returns {𝓁} : find_esc-returns-goal {𝓁}
+find_esc-returns known =
+    let bytes = known.args.bytes.now in
+    let all : length bytes ≤ known.loop-at.at = omega only (known.loop-at-test.is, known.len.ensures.value) in
+    ap has_esc (sym (take_of_length-le bytes all)) ∙ known.loop-at.invariant.1
+
+pub find_esc-loop-block-preserved {𝓁} : find_esc-loop-block-preserved-goal {𝓁}
+find_esc-loop-block-preserved known =
+    let bytes = known.args.bytes.now in
+    let at = known.loop-block.at in
+    let block = known.in-Some.field-0.now in
+    let none : has_esc block ≡ false =
+      grind (known.loop-byte.invariant, known.next.ensures.value, known.in-None-next.is, known.if-hit.is) in
+    let (fits, is) = at_some known.first_chunk.result known.in-Some.field-0 known.first_chunk.ensures.value known.in-Some.is in
+    let same : block ≡ take 32 (drop at bytes) = is ∙ ap (take 32) known.index.ensures.value in
+    let more = none_more bytes at 32 known.loop-block.invariant.1 (ap has_esc (sym same) ∙ none) in
+    (omega only (known.at.is, fits, ap length known.index.ensures.value, length-drop at bytes), ap (λ n. has_esc (take n bytes)) known.at.is ∙ more)
+
+-- What is left after `feed` looked for an ESC, or didn't since a sequence is open.
+pub impl-ModeLatch-feed-loop-self-preserved {𝓁} : impl-ModeLatch-feed-loop-self-preserved-goal {𝓁}
+impl-ModeLatch-feed-loop-self-preserved known =
+    let it = seen known.loop-self.self in
+    let left : fed (to known.if-eq.self-state it) known.if-eq.rest.now ≡ fed it known.loop-self.rest.now =
+      elim known.if-eq.branch [
+        | inl way ↦
+            resumed it known.if-eq.self-state known.loop-self.rest.now known.if-eq.rest.now way.in-Some.field-0
+              (grind only (known.eq.ensures.value, way.if-eq.is))
+              (at_some way.find_esc.result way.in-Some.field-0 way.find_esc.ensures.value way.in-Some.is)
+              way.self-state-is (ap (λ it. it.now) way.rest-is ∙ way.index-rest.ensures.value)
+        | inr way ↦
+            unchanged it known.if-eq.self-state known.loop-self.rest.now known.if-eq.rest.now way.self-state-is
+              (ap (λ it. it.now) way.rest-is)
+      ] in
+    let open_one : known.if-eq.self-state ≢ Ground = elim known.if-eq.branch [
+      | inl way ↦ λ is. grind only (is, way.self-state-is)
+      | inr way ↦ λ is. grind only (is, way.self-state-is, known.eq.ensures.value, way.if-eq.is)
+    ] in
+    let (_, parts) = at_some known.split_first-byte.result known.in-Some-split_first.field-0
+      known.split_first-byte.ensures.value known.in-Some-split_first.is in
+    let tail = known.in-Some-split_first.field-0.1.now in
+    (known.step.ensures.bounded,
+      ap (λ it. fed it tail) (known.step.ensures.each_byte open_one)
+        ∙ ap (fed (to known.if-eq.self-state it)) (sym parts) ∙ left ∙ known.loop-self.invariant.1)
+
+pub impl-ModeLatch-feed-returns-clause-each_byte {𝓁} : impl-ModeLatch-feed-returns-clause-each_byte-goal {𝓁}
+impl-ModeLatch-feed-returns-clause-each_byte known =
+    let it = seen known.loop-self.self in
+    let rest = known.loop-self.rest.now in
+    ap seen known.end-self ∙ elim known.after-loop-self.branch [
+      | inl way ↦
+          let ground : it.state ≡ Ground = grind only (known.eq.ensures.value, way.if-eq.is) in
+          ap (λ state. to state it) way.self-state-is
+            ∙ sym (quiet it rest ground (at_none way.find_esc.result way.find_esc.ensures.value way.in-None.is))
+      | inr way ↦
+          let nothing = at_none way.split_first-byte.result way.split_first-byte.ensures.value way.in-None-split_first.is in
+          let empty : way.if-eq.rest.now ≡ [] = is_nil way.if-eq.rest.now (omega nothing) in
+          ap (λ state. to state it) way.self-state-is ∙ ap (fed (to way.if-eq.self-state it)) (sym empty)
+            ∙ elim way.if-eq.branch [
+              | inl more ↦
+                  resumed it way.if-eq.self-state rest way.if-eq.rest.now more.in-Some.field-0
+                    (grind only (known.eq.ensures.value, more.if-eq.is))
+                    (at_some more.find_esc.result more.in-Some.field-0 more.find_esc.ensures.value more.in-Some.is)
+                    more.self-state-is (ap (λ it. it.now) more.rest-is ∙ more.index-rest.ensures.value)
+              | inr more ↦
+                  unchanged it way.if-eq.self-state rest way.if-eq.rest.now more.self-state-is
+                    (ap (λ it. it.now) more.rest-is)
+            ]
+    ] ∙ known.loop-self.invariant.1
