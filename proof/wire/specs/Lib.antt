@@ -1,0 +1,27 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.wire.types use Frame, NeedMore, Parsed, TooLarge
+from RattleGenerated.Prelude use List, drop, length, take, ◌++◌, ◌∷◌, ◌≡◌, ◌⊎◌
+
+-- A frame's bytes: its kind, the length in four bytes, the lowest first, and the payload.
+abbrev pub framed : ℕ → List ℕ → List ℕ
+framed kind payload = kind ∷ little_endian 4 (length payload) ++ payload
+
+pub data Seen : Type 0 where
+  Whole : (kind : ℕ) (payload : List ℕ) (used : ℕ) → Seen
+  Part : Seen
+  Bad : Seen
+
+abbrev pub seen : Parsed → Seen
+seen (Frame kind payload used) = Whole kind payload.now used
+seen NeedMore = Part
+seen TooLarge = Bad
+
+abbrev pub announced : List ℕ → ℕ
+announced buf = of_little_endian (take 4 (drop 1 buf))
+
+abbrev pub IsFront : (limit : ℕ) → List ℕ → Seen → Type 0
+IsFront limit buf (Whole kind payload used) =
+    (rest : List ℕ) × (buf ≡ framed kind payload ++ rest) × (used ≡ 5 + length payload) × length payload ≤ limit
+IsFront limit buf Part = (length buf < 5) ⊎ ((announced buf ≤ limit) × length buf < 5 + announced buf)
+IsFront limit buf Bad = (5 ≤ length buf) × limit < announced buf

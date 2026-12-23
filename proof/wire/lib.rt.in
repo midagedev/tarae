@@ -1,0 +1,23 @@
+//! The frames that the daemon and a keeper send each other.
+
+#![total]
+
+// item tarae/src/wire.rs FRAME_HEADER
+// item tarae/src/wire.rs FRAME_MAX
+
+pub fn frame(kind: u8, payload: &[u8], out: &mut Vec<u8>)
+    requires { length payload.now ≤ types.FRAME_MAX }
+    ensures { out.new ≡ out.old ++ specs.framed kind payload.now }
+// body tarae/src/wire.rs
+
+#[derive(Drop)]
+// item tarae/src/wire.rs Parsed
+
+pub fn parse(buf: &[u8]) -> Parsed<'_>
+    ensures sound { specs.IsFront types.FRAME_MAX buf.now (specs.seen result) }
+    ensures whole {
+        (kind : ℕ) (payload rest : List ℕ) → length payload ≤ types.FRAME_MAX
+        → buf.now ≡ specs.framed kind payload ++ rest
+        → specs.seen result ≡ specs.Whole kind payload (5 + length payload)
+    }
+// body tarae/src/wire.rs

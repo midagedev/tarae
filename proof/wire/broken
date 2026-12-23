@@ -1,0 +1,10 @@
+# FUNCTION: FROM @@ TO, one place of the code and what comes instead. tools/prove.py --broken expects a refusal.
+frame: payload.len() as u32 @@ out.len() as u32
+frame: out.push(kind); @@ out.push(0);
+frame: debug_assert!(payload.len() <= FRAME_MAX); @@ debug_assert!(payload.len() < FRAME_MAX);
+parse: buf.len() < FRAME_HEADER @@ buf.len() < FRAME_HEADER - 1
+parse: len > FRAME_MAX @@ len >= FRAME_MAX
+parse: [buf[1], buf[2], buf[3], buf[4]] @@ [buf[1], buf[2], buf[4], buf[3]]
+parse: used: FRAME_HEADER + len @@ used: len
+parse: kind: buf[0], @@ kind: buf[0] & 127,
+parse: None => Parsed::NeedMore @@ None => Parsed::TooLarge

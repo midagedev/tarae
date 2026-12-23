@@ -1,0 +1,94 @@
+-- What the bytes of a frame say, and that no other frame has the same ones.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.core.specs.Sequences.Slice use Gets
+from Rattle.wire.specs use Bad, IsFront, Part, Whole, announced, framed
+from RattleGenerated.Prelude use List, None, Option, Some, [], drop, length, take, refl, inl, inr, ◌++◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from native.List use drop-take, get_elem?, get_or, length-append, length-drop, length-take_of_le, take-append-drop, take_left
+from std.List use append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub first_five : (buf : List ℕ) (a b c d e : ℕ)
+    → get_elem? buf 0 ≡ Some a → get_elem? buf 1 ≡ Some b → get_elem? buf 2 ≡ Some c
+    → get_elem? buf 3 ≡ Some d → get_elem? buf 4 ≡ Some e
+    → buf ≡ a ∷ b ∷ c ∷ d ∷ e ∷ drop 5 buf
+first_five buf a b c d e at_a at_b at_c at_d at_e =
+    drop_next buf 0 at_a ∙ ap (λ it. a ∷ it) (drop_next buf 1 at_b ∙ ap (λ it. b ∷ it) (drop_next buf 2 at_c
+      ∙ ap (λ it. c ∷ it) (drop_next buf 3 at_d ∙ ap (λ it. d ∷ it) (drop_next buf 4 at_e))))
+
+-- Four bytes give back the number that they were made of.
+pub read_back : (n : ℕ) → n < 4294967296 → of_little_endian (little_endian 4 n) ≡ n
+read_back n is_small = omega
+
+pub sliced : (buf : List ℕ) (n : ℕ) → 5 + n ≤ length buf
+    → (length (drop 5 (take (5 + n) buf)) ≡ n)
+      × (drop 5 buf ≡ drop 5 (take (5 + n) buf) ++ drop n (drop 5 buf))
+sliced buf n fits =
+    let same : drop 5 (take (5 + n) buf) ≡ take n (drop 5 buf) =
+      drop-take 5 (5 + n) buf ∙ ap (λ count. take count (drop 5 buf)) omega in
+    let long : n ≤ length (drop 5 buf) = omega (length-drop 5 buf, fits) in
+    (ap length same ∙ length-take_of_le n (drop 5 buf) long,
+      sym (take-append-drop n (drop 5 buf)) ∙ ap (λ it. it ++ drop n (drop 5 buf)) (sym same))
+
+pub announced_is : (kind : ℕ) (payload rest : List ℕ) → length payload < 4294967296
+    → announced (framed kind payload ++ rest) ≡ length payload
+announced_is _ payload _ is_small = read_back (length payload) is_small
+
+same_start : (one other after after' : List ℕ) → length one ≡ length other → one ++ after ≡ other ++ after' → one ≡ other
+same_start one other after after' long is =
+    sym (take_left one after) ∙ ap (λ n. take n (one ++ after)) long ∙ ap (take (length other)) is ∙ take_left other after'
+
+-- A buffer that starts with a whole frame isn't the front of anything else.
+pub only_frame : (limit : ℕ) (kind : ℕ) (payload rest : List ℕ) (seen : _)
+    → limit < 4294967296 → length payload ≤ limit
+    → IsFront limit (framed kind payload ++ rest) seen
+    → seen ≡ Whole kind payload (5 + length payload)
+only_frame limit kind payload rest (Whole kind' payload' used) small fits (rest', is, used_is, fits') =
+    let long : length payload ≡ length payload' =
+      sym (announced_is kind payload rest omega) ∙ ap announced is ∙ announced_is kind' payload' rest' omega in
+    let kinds : kind ≡ kind' = ap (λ it. get_or it 0 0) is in
+    let bodies : payload ++ rest ≡ payload' ++ rest' = ap (drop 5) is in
+    let same = same_start payload payload' rest rest' long bodies in
+    grind_qf only (kinds, same, used_is, long)
+only_frame limit kind payload rest Part small fits front =
+    let said = announced_is kind payload rest omega in
+    let long = length-append payload rest in
+    elim front [
+      | inl short ↦ absurd (omega only (short, long))
+      | inr (_, short) ↦ absurd (omega only (short, said, long))
+    ]
+only_frame limit kind payload rest Bad small fits (_, large) =
+    let said = announced_is kind payload rest omega in
+    absurd (omega only (said, large, fits))
+
+-- What `parse` checks makes the front of the buffer a frame.
+pub whole_frame : (limit : ℕ) (buf : List ℕ) (a b c d e n : ℕ) (payload : List ℕ)
+    → buf ≡ a ∷ b ∷ c ∷ d ∷ e ∷ drop 5 buf
+    → little_endian 4 n ≡ b ∷ c ∷ d ∷ e ∷ []
+    → 5 + n ≤ length buf
+    → payload ≡ drop 5 (take (5 + n) buf)
+    → n ≤ limit
+    → IsFront limit buf (Whole a payload (5 + n))
+whole_frame limit buf a b c d e n payload five bytes fits is small =
+    let (long, parts) = sliced buf n fits in
+    let size : length payload ≡ n = ap length is ∙ long in
+    let rest = drop n (drop 5 buf) in
+    let after : drop 5 buf ≡ payload ++ rest = parts ∙ ap (λ it. it ++ rest) (sym is) in
+    let header : little_endian 4 (length payload) ≡ b ∷ c ∷ d ∷ e ∷ [] = ap (little_endian 4) size ∙ bytes in
+    (rest,
+      five ∙ ap (λ it. a ∷ b ∷ c ∷ d ∷ e ∷ it) after ∙ ap (λ it. (a ∷ it ++ payload) ++ rest) (sym header),
+      ap (λ it. 5 + it) (sym size),
+      omega only (size, small))
+
+-- What `get` says once it is known which way it went.
+pub got : {A : Type 0} {Fits : Type 0} {Picks : A → Type 0} (it : Option A) (x : A)
+    → Gets Fits Picks it → it ≡ Some x → Fits × Picks x
+got {Fits} {Picks} it x says is = subst (Gets Fits Picks) is says
+
+pub got_none : {A : Type 0} {Fits : Type 0} {Picks : A → Type 0} (it : Option A)
+    → Gets Fits Picks it → it ≡ None → Fits → ⊥
+got_none {Fits} {Picks} it says is = subst (Gets Fits Picks) is says
+
+pub above : {a b : ℕ} → (a ≤ b → ⊥) → b < a
+above {a} {b} never = elim (let cases : (a ≤ b) ⊎ (b < a) = omega in cases) [ inl le ↦ absurd (never le) | inr lt ↦ lt ]

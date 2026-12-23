@@ -1,0 +1,54 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Frames
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
+from Rattle.wire.crate.needs use frame-returns-goal, parse-returns-clause-sound-goal, parse-returns-clause-whole-goal
+from Rattle.wire.crate.proofs.Frames use first_five, got, got_none, only_frame, above, whole_frame
+from std.List use append_assoc
+from RattleGenerated.Prelude use List, None, Some, length, ◌++◌, ◌∷◌, ◌≡◌, inl, inr, [], ◌≤◌, ℕ
+from Prim.Native.Nat use ◌+◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use has_some
+from Rattle.core.specs.Numbers.Bits use little_endian
+from Rattle.wire.specs use IsFront, announced, seen
+from std.Path use subst, ap, sym, ◌∙◌
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+pub frame-returns {𝓁} : frame-returns-goal {𝓁}
+frame-returns known = grind (append_assoc, equal_appends known.extend_from_slice.ensures.value,
+  equal_appends known.extend_from_slice-2.ensures.value)
+
+sound {𝓁} : parse-returns-clause-sound-goal {𝓁}
+sound known =
+    let buf = known.args.buf.now in
+    let n = known.len-2.result in
+    let (first, at_first) = has_some buf 0 (omega only (known.len.ensures.value, known.if-len-lt5.is)) in
+    let five = first_five buf _ _ _ _ _ at_first known.element-buf.is known.element-buf-2.is known.element-buf-3.is
+      known.element-buf-4.is in
+    let says : announced buf ≡ n = ap announced five ∙ sym known.from_le_bytes.ensures.value.0 ∙ sym known.len-2.is in
+    elim known.match-get.branch [
+      | inl way ↦
+          let (fits, part) = got _ _ known.get.ensures.value way.in-Some.is in
+          let five = first_five buf _ _ _ _ _ way.element-buf-5.is known.element-buf.is known.element-buf-2.is
+            known.element-buf-3.is known.element-buf-4.is in
+          subst (λ it. IsFront 1048576 buf (seen it)) (sym way.value-is)
+            (whole_frame 1048576 buf _ _ _ _ _ n _ five
+              (ap (little_endian 4) known.len-2.is ∙ known.from_le_bytes.ensures.value.1)
+              fits.1 part known.if-len-gt1048576.is)
+      | inr way ↦
+          subst (λ it. IsFront 1048576 buf (seen it)) (sym way.value-is) 
+            (inr (omega only (says, known.if-len-gt1048576.is),
+              omega only (says, known.len.ensures.value,
+                above {a = 5 + n} {b = length buf} (λ fits. got_none _ known.get.ensures.value way.in-None.is (omega, fits)))))
+    ]
+
+pub parse-returns-clause-sound {𝓁} : parse-returns-clause-sound-goal {𝓁}
+parse-returns-clause-sound known = sound known
+
+pub parse-returns-clause-whole {𝓁} : parse-returns-clause-whole-goal {𝓁}
+parse-returns-clause-whole known kind payload rest fits is =
+    only_frame 1048576 kind payload rest (seen known.match-get.value) omega fits
+      (subst (λ buf. IsFront 1048576 buf (seen known.match-get.value)) is (sound known))
