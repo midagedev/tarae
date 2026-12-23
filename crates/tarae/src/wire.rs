@@ -37,6 +37,10 @@ pub mod to_client {
     pub const REPAINT: u8 = 2;
     /// The program is gone; the payload is the session as `get` describes it. The last frame.
     pub const ENDED: u8 = 3;
+    /// `cols: u16, rows: u16, length: u32`, little-endian: the size the next `REPAINT` was made at, and how many
+    /// bytes it has together with the `OUTPUT` frames that carry the rest of it. Only for a client that asked for
+    /// `history`, so that it can build the terminal out of sight and knows where the live output begins.
+    pub const PICTURE: u8 = 4;
 }
 
 /// Frame kinds, attached client to daemon. Closing the connection detaches.

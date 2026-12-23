@@ -72,9 +72,11 @@ impl Writer {
         }
         self.pen = pen;
         self.out.push_str("\x1b[0");
-        for (attr, code) in CODES {
-            if pen.attrs.contains(attr) {
-                self.out.push_str(code);
+        if !pen.attrs.is_empty() {
+            for (attr, code) in &CODES {
+                if pen.attrs.contains(*attr) {
+                    self.out.push_str(code);
+                }
             }
         }
         color(&mut self.out, pen.fg, true);
@@ -107,6 +109,27 @@ impl Writer {
         }
     }
 
+    /// The first `end` columns of a row.
+    fn row(&mut self, row: &RowDump, end: usize) {
+        let Some(row) = &row.text else {
+            return self.cells(&row.cells[..end]);
+        };
+        let mut at = 0;
+        for &(to, pen) in &row.runs {
+            if to > at {
+                self.grapheme_clusters(false);
+                self.pen(pen);
+                self.out.push_str(&row.text[at..to]);
+                at = to;
+            }
+        }
+        if end > row.used {
+            self.grapheme_clusters(false);
+            self.pen(Pen::default());
+            self.out.extend(std::iter::repeat_n(' ', end - row.used));
+        }
+    }
+
     fn goto(&mut self, row: usize, col: usize) {
         let _ = write!(self.out, "\x1b[{};{}H", row + 1, col + 1);
     }
@@ -123,15 +146,26 @@ impl Writer {
         let mut above: Option<&RowDump> = None;
         for (index, row) in rows.iter().enumerate() {
             let last = index + 1 == rows.len();
-            let cells = &row.cells[..];
-            let mut end = cells
-                .iter()
-                .rposition(|cell| !cell.is_blank())
-                .map_or(0, |at| at + 1);
-            if let (Some(above), [first, ..]) = (above, cells) {
+            // How many columns there are, how many are not blank at the end, and the pen of the first.
+            let (cols, mut end, first) = match &row.text {
+                Some(text) => (
+                    text.cols,
+                    text.used,
+                    text.runs.first().map_or(Pen::default(), |run| run.1),
+                ),
+                None => (
+                    row.cells.len(),
+                    row.cells
+                        .iter()
+                        .rposition(|cell| !cell.is_blank())
+                        .map_or(0, |at| at + 1),
+                    row.cells.first().map_or(Pen::default(), |cell| cell.pen),
+                ),
+            };
+            if let Some(above) = above.filter(|_| cols > 0) {
                 // Printing is what performs the wrap.
                 end = end.max(1);
-                let mut pen = first.pen;
+                let mut pen = first;
                 if above.pushed_wide {
                     // A wide character does not fit the one column left: it wraps by itself, and that column gets
                     // its pen. A stand-in does it here and is erased again.
@@ -143,15 +177,15 @@ impl Writer {
                 }
                 // A wrap that scrolls fills the new row with the background of the pen in force.
                 if pen.bg != Color::Default {
-                    end = cells.len();
+                    end = cols;
                 }
             }
             // The bottom row cannot be left "wrapping into" a row that does not exist.
             above = Some(row).filter(|row| row.wrapped && !last);
             if above.is_some() {
-                end = cells.len() - usize::from(row.pushed_wide);
+                end = cols - usize::from(row.pushed_wide);
             }
-            self.cells(&cells[..end]);
+            self.row(row, end);
             if above.is_none() && !last {
                 // A line feed that scrolls does the same.
                 if self.pen.bg != Color::Default {
@@ -330,4 +364,86 @@ pub(crate) fn build(dump: &ScreenDump, modes: &Modes, title: &str) -> Vec<u8> {
     // 8. Last, because a terminal that honours it stops painting until it is switched off.
     writer.private_mode(2026, modes.synchronized_output, false);
     writer.out.into_bytes()
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::core::Core;
+    use crate::{Modes, MouseMode};
+
+    /// What rows taken as text paint is what the same rows taken as cells paint.
+    #[test]
+    fn a_row_of_text_is_painted_as_its_cells_are() {
+        const PIECES: [&str; 26] = [
+            "word",
+            "a longer piece of text ",
+            "   ",
+            "\u{d55c}\u{ae00}",
+            "\u{2500}\u{2502}\u{2588}",
+            "e\u{301}",
+            "\u{2764}\u{fe0f}",
+            "\u{1f468}\u{200d}\u{1f469}",
+            "\u{1f1f0}\u{1f1f7}",
+            "\u{1100}\u{1161}",
+            "\x1b[31m",
+            "\x1b[1;4;48;5;20m",
+            "\x1b[7m",
+            "\x1b[m",
+            "\x1b[m",
+            "\x1b[K",
+            "\x1b[1K",
+            "\x1b[5C",
+            "\x1b[3D",
+            "\x1b[2@",
+            "\x1b[?2027h",
+            "\x1b[?2027l",
+            "\r\n",
+            "\r\n",
+            "\r\n",
+            "\t",
+        ];
+        let modes = Modes {
+            bracketed_paste: false,
+            alt_screen: false,
+            focus_reporting: false,
+            cursor_visible: true,
+            mouse: MouseMode::Off,
+            mouse_sgr: false,
+            mouse_utf8: false,
+            alternate_scroll: true,
+            synchronized_output: false,
+            application_cursor: false,
+            application_keypad: false,
+            kitty_keyboard: 0,
+            origin: false,
+            insert: false,
+            autowrap: true,
+            linefeed_newline: false,
+        };
+        let mut random = 1u64;
+        let (mut as_text, mut as_cells) = (0, 0);
+        for round in 0..400 {
+            let mut core = Core::new(5 + round % 30, 3, 500);
+            for _ in 0..300 {
+                random = random
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                core.feed(PIECES[(random >> 40) as usize % PIECES.len()].as_bytes());
+            }
+            let quick = core.dump(500);
+            let mut slow = quick.clone();
+            let rows = slow.active.rows.len();
+            for (index, row) in slow.active.rows.iter_mut().enumerate() {
+                match row.text {
+                    Some(_) => as_text += 1,
+                    None => as_cells += 1,
+                }
+                let line = index as isize - (rows - slow.screen_rows) as isize;
+                *row = core.row_dump(line).unwrap();
+            }
+            let paint = |dump| String::from_utf8(super::build(dump, &modes, "")).unwrap();
+            assert_eq!(paint(&quick), paint(&slow), "round {round}");
+        }
+        assert!(as_text > 5_000 && as_cells > 1_000, "{as_text} {as_cells}");
+    }
 }
