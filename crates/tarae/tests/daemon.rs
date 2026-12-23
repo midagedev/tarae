@@ -268,6 +268,42 @@ fn a_permanent_helper_process_does_not_make_the_program_look_busy_forever() {
 }
 
 #[test]
+fn a_question_is_told_with_its_words_while_a_background_task_runs() {
+    let home = Home::new();
+    // "approve?" in base64.
+    let id = home.run(
+        "printf '\\033]7501;id=build:state=working\\007'; \
+         printf '\\033]7501;state=blocked:kind=permission:msg=YXBwcm92ZT8=\\007asked\\n'; sleep 30",
+    );
+    home.until(&id, "the question", |s| s.contains("asked"));
+    let check = |status: &Value| {
+        assert_eq!(status["state"], "blocked", "{status}");
+        assert_eq!(status["blocked_kind"], "permission", "{status}");
+        assert_eq!(status["message"], "approve?", "{status}");
+        assert_eq!(status["tasks"], 1, "{status}");
+    };
+    check(&home.json(&["get", &id])["status"]);
+    home.ok(&["daemon", "stop"]);
+    check(&home.json(&["get", &id])["status"]);
+}
+
+#[test]
+fn a_label_can_change_and_the_next_daemon_knows_it() {
+    let home = Home::new();
+    let id = home.run("sleep 30");
+    assert_eq!(home.json(&["get", &id])["label"], Value::Null);
+    home.ok(&["label", &id, "first"]);
+    home.ok(&["label", "first", "고친 이름"]);
+    assert_eq!(home.json(&["get", "고친 이름"])["id"], id.as_str());
+    assert_eq!(home.cmd(&["get", "first"]).status.code(), Some(1));
+    home.ok(&["daemon", "stop"]);
+    assert_eq!(home.json(&["get", &id])["label"], "고친 이름");
+    home.ok(&["label", &id, ""]);
+    home.ok(&["daemon", "stop"]);
+    assert_eq!(home.json(&["get", &id])["label"], Value::Null);
+}
+
+#[test]
 fn a_status_the_program_states_decides_and_a_background_task_keeps_it_working() {
     let home = Home::new();
     let gate = home.0.join("go");

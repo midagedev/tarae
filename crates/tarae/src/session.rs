@@ -27,7 +27,7 @@ const CHECKPOINT_HISTORY: usize = 2_000;
 
 pub struct Session {
     pub id: String,
-    pub label: Option<String>,
+    label: Mutex<Option<String>>,
     pub dir: PathBuf,
     pub backing: Backing,
     pub spec: Spec,
@@ -62,6 +62,8 @@ struct State {
     baseline: Option<HashSet<i32>>,
     /// Counts what was put into the program, from anyone.
     inputs: u64,
+    /// Counts what the daemon was told about the session: reports and labels.
+    told: u64,
     last_checkpoint: u64,
     draft: Draft,
 }
@@ -74,6 +76,10 @@ pub struct Status {
     /// `reported`, `osc7501`, `osc133`, `children`, `output` or `keeper`.
     pub source: &'static str,
     pub blocked_kind: Option<&'static str>,
+    /// What the program said along with its state: for `blocked`, what it asks.
+    pub message: Option<String>,
+    /// Tasks under the program that it says are running or waiting, such as background commands and subagents.
+    pub tasks: usize,
     /// Descendants of the program that the last submit, or the program's start-up, cannot account for.
     pub busy_children: usize,
     pub quiet_ms: u64,
@@ -177,7 +183,7 @@ impl Session {
         }
         let session = Arc::new(Session {
             id,
-            label,
+            label: Mutex::new(label),
             dir,
             backing,
             spec,
@@ -193,6 +199,7 @@ impl Session {
                 ended: false,
                 baseline: None,
                 inputs: 0,
+                told: 0,
                 last_checkpoint: pos,
                 draft: Draft::default(),
             }),
@@ -363,6 +370,8 @@ impl Session {
             state: "quiet",
             source: "output",
             blocked_kind: None,
+            message: None,
+            tasks: 0,
             busy_children: 0,
             quiet_ms,
             ready: false,
@@ -394,6 +403,10 @@ impl Session {
                 _ => "idle",
             };
             status.blocked_kind = said.blocked_kind.map(|k| k.as_str());
+            status.message = said.message;
+            let busy = |t: &TaskStatus| matches!(t.state, TaskState::Working | TaskState::Blocked);
+            let under = said.tasks.iter().filter(|(id, _)| !id.is_empty());
+            status.tasks = under.filter(|(_, task)| busy(task)).count();
         } else if status.busy_children > 0 {
             status.state = "working";
             status.source = "children";
@@ -507,10 +520,10 @@ impl Session {
 
     /// Changes whenever the program writes something, is given something, or states another status. Cheap, unlike `status`, which
     /// asks the system about the program's children.
-    pub fn revision(&self) -> (u64, u64, SessionState, bool) {
+    pub fn revision(&self) -> (u64, u64, u64, SessionState, bool) {
         let state = self.lock();
         let stated = state.term.status().state;
-        (state.pos, state.inputs, stated, state.ended)
+        (state.pos, state.inputs, state.told, stated, state.ended)
     }
 
     /// Wakes everyone waiting on this session, to look again.
@@ -539,8 +552,43 @@ impl Session {
             Some(status) => std::fs::write(path, write_report(status)),
             None => std::fs::remove_file(path),
         };
-        self.lock().term.report(status);
+        let mut state = self.lock();
+        state.term.report(status);
+        state.told += 1;
+        drop(state);
         self.changed.notify_all();
+    }
+
+    pub fn label(&self) -> Option<String> {
+        self.label
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Gives the session another label, or none. The file is what a later daemon reads, so it comes first.
+    pub fn set_label(&self, label: Option<String>) -> io::Result<()> {
+        let mut now = self
+            .label
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let path = self.dir.join(LABEL_FILE);
+        match &label {
+            Some(label) => {
+                let new = self.dir.join("label.new");
+                std::fs::write(&new, label)?;
+                std::fs::rename(new, path)?;
+            }
+            None => match std::fs::remove_file(path) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            },
+        }
+        *now = label;
+        drop(now);
+        self.lock().told += 1;
+        self.changed.notify_all();
+        Ok(())
     }
 
     /// Blocks until `done` answers, the session changes being what re-evaluates it; at most `tick` passes
@@ -794,6 +842,8 @@ pub fn bracketed(text: &str) -> Vec<u8> {
 }
 
 const REPORT_FILE: &str = "report";
+/// The label, as text; no file is no label.
+pub const LABEL_FILE: &str = "label";
 
 fn write_report(status: &TaskStatus) -> String {
     let kind = status.kind.map_or("", |k| k.as_str());

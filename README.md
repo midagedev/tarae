@@ -50,7 +50,7 @@ it started is still running and the screen has been quiet; the answer names whic
 **`events` replaces polling.** One JSON line per change, for one session or all of them:
 
 ```json
-{"event":"status","session":"1","label":"fix-login","state":"blocked","blocked_kind":"permission","settled":true,"source":"osc7501"}
+{"event":"status","session":"1","label":"fix-login","state":"blocked","blocked_kind":"permission","message":"approve Bash: make","tasks":0,"settled":true,"source":"osc7501"}
 ```
 
 **Sessions outlive the daemon.** Each program's terminal is held by a small process of its own. Kill the daemon

@@ -108,7 +108,8 @@ compare these with.
 ## Status: say only what is known, and say how it is known
 
 ```json
-{"state":"working","source":"osc7501","tasks":{"":"idle","build/1":"working"},"since_ms":1840}
+{"state":"working","source":"osc7501","tasks":1}
+{"state":"blocked","source":"osc7501","blocked_kind":"permission","message":"approve Bash: make","tasks":0}
 {"state":"working","source":"children","detail":"1 child process","since_ms":420}
 {"state":"quiet","source":"output","quiet_ms":1500,"ready":true}
 ```
@@ -118,8 +119,10 @@ Sources, strongest first:
 0. **Reported**: the program, or a hook of it, ran `tarae report <state>` (the session is in its environment as
    `TARAE_SESSION`). Agents that have hooks but no 7501 can be exact this way. It is kept in a file beside the
    session, since the ring cannot bring back what was never in the output.
-1. **OSC 7501**, kept per task id. The session is `working` while *any* id is working — the root saying `done`
-   while a background task still runs does not make the session idle. `blocked` carries its `kind`.
+1. **OSC 7501**, kept per task id. The session is `blocked` while *any* id is blocked, since nothing but an answer
+   ends that, and a background task running beside the question must not hide it. Otherwise it is `working` while
+   any id is working: the root saying `done` while a background task still runs does not make the session idle.
+   `blocked` carries its `kind`, and `message` what is asked. `tasks` counts the ids below the root that work or wait.
 2. **OSC 133** for shells: a command is running between `C` and `D`.
 3. **The process tree** under the program, against a baseline: an agent with MCP or language servers always has
    descendants, so what counts is descendants born after the last submit (or after `ready` was first seen). A

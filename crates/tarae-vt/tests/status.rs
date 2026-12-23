@@ -344,6 +344,20 @@ fn a_report_replaces_its_record_whole() {
 }
 
 #[test]
+fn a_replay_brings_back_the_question_and_its_words() {
+    for words in ["aA==", "aGk=", "aGk/", "7JiIPw=="] {
+        let said = after(&[
+            &format!("state=blocked:kind=permission:msg={words}"),
+            "state=working:id=a",
+        ]);
+        assert!(said.message.is_some(), "{words}");
+        let mut term = Terminal::new(80, 24, 0);
+        term.feed(&said.replay(), false, 0);
+        assert_eq!(term.status(), said, "{words}");
+    }
+}
+
+#[test]
 fn aggregation() {
     let state = |reports: &[&str]| after(reports).state;
     // The reason this crate exists: the root saying done while a sub-task still works is not idle.
@@ -359,13 +373,18 @@ fn aggregation() {
     );
     assert_eq!(
         state(&["state=blocked:id=a", "state=working:id=b", "state=error"]),
-        SessionState::Working,
-        "working wins"
+        SessionState::Blocked,
+        "a question wins, whatever runs beside it"
     );
     assert_eq!(
-        state(&["state=blocked:id=a", "state=error", "state=done:id=b"]),
+        state(&["state=working:id=a", "state=blocked", "state=error:id=b"]),
         SessionState::Blocked,
-        "then blocked"
+        "the root's own question too"
+    );
+    assert_eq!(
+        state(&["state=working:id=a", "state=error", "state=done:id=b"]),
+        SessionState::Working,
+        "then working"
     );
     assert_eq!(
         state(&["state=error:id=a", "state=done"]),

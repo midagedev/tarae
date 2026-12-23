@@ -33,6 +33,7 @@ tarae keeps terminal programs alive and lets other programs talk to them.
                                  block until the program stops working
   tarae report STATE [--kind K] [--message M] [--session S]
                                  for the program's own hooks: working idle done blocked error clear
+  tarae label SESSION LABEL      call it something else; an empty one takes the label away
   tarae resize SESSION COLS ROWS
   tarae signal SESSION NAME      INT TERM HUP KILL …
   tarae kill SESSION             end the program; the session's last screen stays readable
@@ -314,6 +315,13 @@ fn run(mut argv: Vec<String>) -> Result<ExitCode, String> {
             (
                 "report",
                 json!({"session": session, "state": args.next("the state")?, "kind": kind, "message": message}),
+            )
+        }
+        "label" => {
+            let session = args.next("the session")?;
+            (
+                "label",
+                json!({"session": session, "label": args.next("the label")?}),
             )
         }
         "resize" => {
