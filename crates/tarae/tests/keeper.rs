@@ -194,6 +194,51 @@ fn with_nobody_connected_a_flood_is_neither_slowed_nor_lost() {
     );
 }
 
+/// The program writes 131 MB in large pieces, faster than this daemon reads them.
+#[test]
+fn a_flood_does_not_outrun_a_daemon_that_is_slower_than_the_program() {
+    let mut spec =
+        spec("read go; dd if=/dev/zero bs=65536 count=2000 2>/dev/null; printf END; sleep 30");
+    spec.ring_bytes = 8 << 20;
+    let verdict = start_raw(&spec);
+    let s = session(spec, &verdict);
+    let mut daemon = s.connect();
+    send(&mut daemon, to_keeper::INPUT, b"\n");
+    let (mut at, mut buf) = (0, vec![0u8; 64 << 10]);
+    let end = |tail: &[u8]| tail.ends_with(b"END");
+    let mut drawn = Instant::now();
+    loop {
+        let n = s.reader.read_at(at, &mut buf).expect("overwritten unread");
+        if n == 0 {
+            // As the daemon does: first the wish, then another look, then sleep.
+            s.reader.set_waiting(true);
+            if s.reader.head() == at {
+                while next_frame(&mut daemon) != to_daemon::WAKE {}
+            }
+            continue;
+        }
+        at += n as u64;
+        // 80 MB in a second, however late this thread gets its turn.
+        drawn = drawn.max(Instant::now() - Duration::from_millis(20));
+        drawn += Duration::from_nanos(n as u64 * 1000 / 80);
+        while Instant::now() < drawn {
+            std::hint::spin_loop();
+        }
+        if end(&buf[..n]) {
+            break;
+        }
+    }
+    assert!(at >= (2000 << 16) + 3);
+}
+
+#[test]
+fn a_daemon_that_reads_nothing_does_not_stop_the_program() {
+    let s = start("read go; head -c 20000000 /dev/zero | tr '\\0' 'x'; printf END; sleep 30");
+    let mut daemon = s.connect();
+    send(&mut daemon, to_keeper::INPUT, b"\n");
+    s.until("the end of the flood", |s| s.reader.head() >= 20_000_003);
+}
+
 #[test]
 fn a_parked_reader_is_woken_once_for_new_output() {
     let s = start("read go; printf 'one\\n'; read go; printf 'two\\n'; sleep 30");

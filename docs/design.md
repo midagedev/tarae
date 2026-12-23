@@ -44,7 +44,9 @@ with features, it is the part that must not crash, and it is written to be audit
 
 **ring** — a fixed-size single-writer ring per session, memory-mapped by the keeper (writer) and the daemon
 (reader). Positions are absolute byte offsets (`u64`), so a reader that fell more than one ring behind knows it and
-knows by how much. The writer never blocks on a reader: a slow or dead daemon cannot stall the program.
+knows by how much. The writer never blocks on a reader: a slow or dead daemon cannot stall the program. It can only slow it
+down, see `is_outrun` in `keeper.rs`: a program that writes in large pieces while a daemon is connected that hasn't had
+everything for a quarter of the ring waits 10 microseconds or more for each kilobyte.
 
 The ring lives in POSIX shared memory by default: what a program prints includes secrets, and a terminal that
 quietly writes its scrollback to disk is not what anyone expects. It survives the daemon, not a reboot.
@@ -313,6 +315,11 @@ soon as it has caught up (`behind.rs`). Outrun, of 24 times each, on a machine w
 | 47 MB of pictures | 9 | 24 | 7 |
 | 10 MB with 20 colours in each line | 0 | 12 | 0 |
 | 10 MB of a build's log, 5 MB of colours, a picture of 4 MB | 0 | 0 | 0 |
+
+Those numbers are from before the keeper slowed such a program down. A Mac's terminal holds one kilobyte, and the keeper slept
+until the next one was there. That limited a program to 100 to 150 MB/s, by chance about what the daemon can draw: of eight times
+200 MB of coloured text in blocks of 64 KiB, two were outrun. Now the keeper reads on without sleeping while the daemon keeps up,
+which makes large plain output about twice as fast, and is slower on purpose while it doesn't. Of eight times, none was outrun.
 
 The daemon that was outrun all the same goes on from the middle of the
 ring, not from its oldest byte, which would be gone before it could be read.

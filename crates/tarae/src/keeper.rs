@@ -25,6 +25,13 @@ use crate::wire::{self, Parsed, Spec, to_daemon, to_keeper};
 /// doesn't.
 const INPUT_QUEUE_MAX: usize = wire::INPUT_ROOM;
 const READ_CHUNK: usize = 64 << 10;
+/// A read of this much took all that a Mac's terminal holds, so the program is waiting to write more.
+const TERMINAL_FULL: usize = 1024;
+/// How often the terminal is asked again after such a read. The program needs a few microseconds to write the next part.
+/// Going to sleep and being woken for each took longer than all the rest.
+const ASK_AGAIN: usize = 20;
+/// How long the program has to wait instead after such a read if the daemon is behind, see `is_outrun`.
+const BREATH: std::time::Duration = std::time::Duration::from_micros(10);
 /// How often a daemon is read from, at most, when the next one is there.
 const LAST_READS: usize = 64;
 
@@ -114,6 +121,8 @@ struct Keeper {
     child_gone: bool,
     listener: Listener,
     daemon: Option<Daemon>,
+    /// Up to where the ring was written when the daemon last waited for more, and so had read all before.
+    daemon_had: u64,
     signals: OwnedFd,
     /// Bytes for the program.
     input: Held,
@@ -211,6 +220,7 @@ impl Keeper {
             child_gone: false,
             listener,
             daemon: None,
+            daemon_had: 0,
             signals,
             input: Held::default(),
             resume_token: spec
@@ -287,8 +297,12 @@ impl Keeper {
         }
     }
 
+    /// Copies what is there, and after that also what a program in the middle of writing much adds at once. No more than a
+    /// chunk, as the daemon is woken only afterwards, and its input has to get its turn.
     fn copy_output(&mut self, chunk: &mut [u8]) {
-        loop {
+        let is_outrun = self.is_outrun();
+        let (mut copied, mut asks) = (0, 0);
+        while copied < chunk.len() {
             // SAFETY: the buffer is valid for its length.
             let n = unsafe {
                 c::read(
@@ -305,9 +319,15 @@ impl Keeper {
                     self.modes = modes.bits();
                     self.ring.set_modes(modes);
                 }
-                if (n as usize) < chunk.len() {
+                if bytes.len() < TERMINAL_FULL {
                     return;
                 }
+                if is_outrun {
+                    std::thread::sleep(BREATH);
+                    return;
+                }
+                copied += bytes.len();
+                asks = ASK_AGAIN;
                 continue;
             }
             let err = c::last_error();
@@ -317,7 +337,11 @@ impl Keeper {
                     io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
                 )
             {
-                return;
+                if asks == 0 {
+                    return;
+                }
+                asks -= 1;
+                continue;
             }
             // Zero bytes, or EIO: the last process holding the terminal let go of it.
             self.master_open = false;
@@ -325,6 +349,14 @@ impl Keeper {
             self.say_taken(said);
             return;
         }
+    }
+
+    /// Whether there is a daemon that hasn't had everything for a while. A program can write faster than a screen is drawn, and
+    /// what is overwritten in the ring before the daemon has read it is lost. So such a program is slowed down, by half or
+    /// more, until the daemon has caught up. It is never stopped, whatever the daemon does.
+    fn is_outrun(&self) -> bool {
+        let quarter = self.ring.layout().ring_bytes as u64 / 4;
+        self.daemon.is_some() && self.ring.head() - self.daemon_had > quarter
     }
 
     fn type_input(&mut self) {
@@ -493,6 +525,7 @@ impl Keeper {
     /// One wake-up frame per time the reader parked, sent only when there is something new for it.
     fn wake_reader(&mut self) {
         if self.daemon.is_some() && self.ring.take_reader_waiting() {
+            self.daemon_had = self.ring.head();
             self.say(to_daemon::WAKE, &[]);
         }
     }
