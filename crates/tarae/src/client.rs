@@ -11,6 +11,8 @@ use crate::sys::start;
 pub struct Client {
     stream: BufReader<UnixStream>,
     next: u64,
+    /// Whether it may start a daemon in place of one that dies.
+    starts: bool,
 }
 
 /// What the daemon refused, with the code a program can match on.
@@ -42,15 +44,17 @@ impl Client {
         Ok(Client {
             stream: BufReader::new(stream),
             next: 1,
+            starts: true,
         })
     }
 
-    /// Connects only if a daemon is already running.
+    /// Connects only if a daemon is already running, and never starts one later either.
     pub fn connect_existing() -> io::Result<Client> {
         let stream = UnixStream::connect(home::socket(&home::dir()?))?;
         Ok(Client {
             stream: BufReader::new(stream),
             next: 1,
+            starts: false,
         })
     }
 
@@ -82,7 +86,11 @@ impl Client {
                 Err(_) if tries > 0 => {
                     tries -= 1;
                     std::thread::sleep(Duration::from_millis(20));
-                    *self = Client::connect()?;
+                    *self = if self.starts {
+                        Client::connect()?
+                    } else {
+                        Client::connect_existing()?
+                    };
                 }
                 answer => return answer,
             }
