@@ -5,10 +5,39 @@
 
 use std::collections::VecDeque;
 
+mod wire {
+    // item tarae/src/wire.rs FRAME_HEADER
+    // item tarae/src/wire.rs FRAME_MAX
+    // item tarae/src/wire.rs INPUT_ROOM
+
+    pub fn frame(kind: u8, payload: &[u8], out: &mut Vec<u8>)
+        requires { length payload.now ≤ types.wire-FRAME_MAX }
+        ensures { out.new ≡ out.old ++ specs.framed kind payload.now }
+    // body tarae/src/wire.rs
+}
+
 mod to_keeper {
+    // item tarae/src/wire.rs to_keeper::INPUT
     // item tarae/src/wire.rs to_keeper::RESIZE
     // item tarae/src/wire.rs to_keeper::RESIZE_PIXELS
 }
+
+// item tarae/src/queue.rs INPUT_MAX
+// item tarae/src/queue.rs FOR_KEYS
+// item tarae/src/queue.rs KEYS_MAX
+// item tarae/src/queue.rs PART_MAX
+
+pub fn limit(count: usize) -> usize
+    ensures { result ≡ specs.limit count }
+// body tarae/src/queue.rs
+
+pub fn has_room(waiting: usize, count: usize) -> bool
+    ensures says { result ≡ ltb (waiting + count) (specs.limit count) }
+    ensures keys {
+        (keys : ℕ) → result ≡ true → 1024 < count → keys ≤ 1024
+        → waiting + count + keys < specs.limit keys
+    }
+// body tarae/src/queue.rs
 
 #[derive(Drop)]
 // item tarae/src/queue.rs Queue
@@ -30,6 +59,21 @@ impl Queue {
         requires fits { length (specs.waiting self.old) + length frame < 2 ^ 64 }
         ensures sound { specs.IsSound self.new }
         ensures adds { specs.waiting self.new ≡ specs.waiting self.old ++ frame }
+    // body tarae/src/queue.rs
+
+    pub fn push_framed(&mut self, kind: u8, payload: &[u8])
+        requires { specs.IsSound self.old }
+        requires small { length payload.now ≤ types.wire-FRAME_MAX }
+        requires fits { length (specs.waiting self.old) + 5 + length payload.now < 2 ^ 64 }
+        ensures sound { specs.IsSound self.new }
+        ensures adds { specs.waiting self.new ≡ specs.waiting self.old ++ specs.framed kind payload.now }
+    // body tarae/src/queue.rs
+
+    pub fn push_input(&mut self, bytes: &[u8])
+        requires { specs.IsSound self.old }
+        requires fits { length (specs.waiting self.old) + 6 * length bytes.now < 2 ^ 64 }
+        ensures sound { specs.IsSound self.new }
+        ensures adds { specs.Adds (specs.waiting self.old) bytes.now (specs.waiting self.new) }
     // body tarae/src/queue.rs
 
     pub fn next(&self) -> Option<&[u8]>

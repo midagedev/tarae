@@ -1,0 +1,18 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.queue.crate.given use impl-Queue-push_input-given
+from Rattle.queue.specs use IsSound, Small, inputs, joined, waiting
+from RattleGenerated.Prelude use List, length, ◌++◌, ◌+◌, ◌*◌, ◌≡◌, ◌≤◌
+from Prim.Native.Nat use ℕ
+
+-- Some parts are in the queue, and `rest` is what of `bytes` comes after them.
+abbrev pub impl-Queue-push_input {𝓁} : impl-Queue-push_input-given {𝓁, _}
+impl-Queue-push_input = record {
+  loop-rest = λ now. IsSound now.self.old
+      × (length (waiting now.self.old) + 6 * length now.rest.now
+          ≤ length (waiting now.args.self.old) + 6 * length now.args.bytes.now)
+      × (parts : List (List ℕ)) × (joined parts ++ now.rest.now ≡ now.args.bytes.now) × Small parts
+      × (waiting now.self.old ≡ waiting now.args.self.old ++ inputs parts);
+  loop-rest-measure = λ now. length now.rest;
+}

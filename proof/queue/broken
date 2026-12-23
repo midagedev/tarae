@@ -14,3 +14,10 @@ take_back_size: kind == to_keeper::RESIZE_PIXELS @@ kind != to_keeper::RESIZE_PI
 take_back_size: self.left -= last.len(); @@ self.left -= 1;
 clear: self.sent = 0; @@ self.sent = 1;
 clear: self.left = 0; @@ self.left += 0;
+frame: out.push(kind); @@ out.push(0); let _ = kind;
+limit: INPUT_MAX - FOR_KEYS @@ INPUT_MAX
+limit: count <= KEYS_MAX @@ count < KEYS_MAX
+has_room: < limit(count) @@ <= limit(count)
+push_framed: wire::frame(kind, payload, &mut framed); @@ wire::frame(0, payload, &mut framed); let _ = kind;
+push_input: self.push_framed(to_keeper::INPUT, part); @@ self.push_framed(to_keeper::RESIZE, part);
+push_input: rest.split_at(count) @@ rest.split_at(count - 1)

@@ -11,16 +11,9 @@ use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use crate::queue::Queue;
+use crate::queue::{self, INPUT_MAX, Queue};
 use crate::sys::{c, proc};
 use crate::wire::{self, Parsed, to_daemon, to_keeper};
-
-/// Input that the program hasn't read, past which more is refused.
-pub const INPUT_MAX: usize = wire::INPUT_ROOM;
-/// The last of it is for keys and for answers to the program's questions, so that the Enter after a paste that was
-/// taken is taken too.
-const FOR_KEYS: usize = 64 << 10;
-const KEYS_MAX: usize = 1 << 10;
 
 pub struct Link {
     out: Mutex<Out>,
@@ -90,14 +83,9 @@ impl Link {
     /// Takes all of `bytes` for the program or, with `WouldBlock`, none of them.
     pub fn input(self: &Arc<Self>, bytes: &[u8]) -> io::Result<()> {
         let mut out = self.open()?;
-        let max = if bytes.len() <= KEYS_MAX {
-            INPUT_MAX
-        } else {
-            INPUT_MAX - FOR_KEYS
-        };
         let waiting = out.waiting();
-        // Less than, because a keeper with that much stops reading.
-        if waiting + bytes.len() >= max {
+        if !queue::has_room(waiting, bytes.len()) {
+            let max = queue::limit(bytes.len());
             return Err(io::Error::new(
                 io::ErrorKind::WouldBlock,
                 format!(
@@ -107,10 +95,7 @@ impl Link {
             ));
         }
         out.unread += bytes.len();
-        // Large input goes as several frames so no single one exceeds what a keeper accepts.
-        for part in bytes.chunks(wire::FRAME_MAX / 2) {
-            out.push(to_keeper::INPUT, part);
-        }
+        out.queue.push_input(bytes);
         self.write(out)
     }
 
@@ -146,7 +131,8 @@ impl Link {
         {
             return Ok(());
         }
-        out.push(to_keeper::SIGNAL, &signal.to_le_bytes());
+        out.queue
+            .push_framed(to_keeper::SIGNAL, &signal.to_le_bytes());
         self.write(out)
     }
 
@@ -211,12 +197,6 @@ impl Out {
         } else {
             self.queue.left()
         }
-    }
-
-    fn push(&mut self, kind: u8, payload: &[u8]) {
-        let mut framed = Vec::with_capacity(payload.len() + wire::FRAME_HEADER);
-        wire::frame(kind, payload, &mut framed);
-        self.queue.push(framed);
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -416,7 +396,11 @@ mod tests {
         let link = Link::new(Some(ours)).unwrap();
         let mut ears = link.ears().unwrap();
         // From an earlier daemon.
-        say(&mut keeper, to_daemon::HOLDS, INPUT_MAX - FOR_KEYS - 5_000);
+        say(
+            &mut keeper,
+            to_daemon::HOLDS,
+            INPUT_MAX - queue::FOR_KEYS - 5_000,
+        );
         say(&mut keeper, to_daemon::WAKE, 0);
         assert!(matches!(ears.listen(), Heard::Something));
         link.input(&[b'x'; 4_000]).unwrap();

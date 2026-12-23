@@ -2,22 +2,31 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Frames
+pub mod Parts
 
 from Prim.Native.Nat use ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
 from Rattle.queue.crate.needs use
     impl-Queue-advance-returns-clause-sends-goal, impl-Queue-next-returns-goal, impl-Queue-push-returns-clause-adds-goal,
-    impl-Queue-push-returns-clause-sound-goal, impl-Queue-take_back_size-in_bounds-value-goal,
+    impl-Queue-push-returns-clause-sound-goal, impl-Queue-push_input-loop-rest-init-goal,
+    impl-Queue-push_input-loop-rest-preserved-goal, impl-Queue-push_input-returns-clause-adds-goal, impl-Queue-take_back_size-in_bounds-value-goal,
     impl-Queue-take_back_size-overflow_sub-left-goal, impl-Queue-take_back_size-returns-clause-sound-goal,
-    impl-Queue-take_back_size-returns-clause-takes-goal
+    impl-Queue-take_back_size-returns-clause-takes-goal, wire-frame-returns-goal
+from Rattle.queue.crate.proofs.Parts use one_more
 from Rattle.queue.crate.proofs.Frames use
     next_part, got, front_is, next_part, kind_is_size, last_some, pushed, sent_part, sent_whole, size_fits, split_last, taken_back, unchanged
-from Rattle.queue.specs use IsSize
-from RattleGenerated.Prelude use drop, inl, inr, length, take, ◌∷◌, ◌≡◌
-from native.List use get_elem?
+from Rattle.queue.specs use IsSize, joined, waiting
+from RattleGenerated.Prelude use [], drop, inl, inr, length, refl, take, ◌++◌, ◌∷◌, ◌≡◌
+from native.List use get_elem?, length-take
+from std.List use append-nil, append_assoc
 from std.Path use ap, subst, sym, ◌∙◌
 
 pub ruleset default_tactic = (auto)
+
+pub wire-frame-returns {𝓁} : wire-frame-returns-goal {𝓁}
+wire-frame-returns known = grind (append_assoc, equal_appends known.extend_from_slice.ensures.value,
+  equal_appends known.extend_from_slice-2.ensures.value)
 
 pub impl-Queue-push-returns-clause-sound {𝓁} : impl-Queue-push-returns-clause-sound-goal {𝓁}
 impl-Queue-push-returns-clause-sound known =
@@ -30,6 +39,31 @@ impl-Queue-push-returns-clause-adds known =
     (pushed known.args.self.old known.args.self.new known.args.frame known.requires.unnamed-1 known.requires.some
       (ap (λ it. it.frames) known.end-self ∙ known.push_back.ensures.value) (ap (λ it. it.sent) known.end-self)
       (ap (λ it. it.left) known.end-self ∙ ap (λ n. known.args.self.old.left + n) known.len.ensures.value)).1
+
+pub impl-Queue-push_input-loop-rest-init {𝓁} : impl-Queue-push_input-loop-rest-init-goal {𝓁}
+impl-Queue-push_input-loop-rest-init known =
+    (known.requires.unnamed-1, omega, [], refl, tt, sym (append-nil _))
+
+pub impl-Queue-push_input-loop-rest-preserved {𝓁} : impl-Queue-push_input-loop-rest-preserved-goal {𝓁}
+impl-Queue-push_input-loop-rest-preserved known =
+    let rest = known.loop-rest.rest.now in
+    let part = known.split_at-part.result.0.now in
+    let some : ¬ (length rest ≡ 0) = grind only (known.is_empty.ensures.value, known.loop-rest-test.is) in
+    let long : (1 ≤ length part) × (length part ≤ 1048576) =
+      omega only (some, known.min-count.ensures.value, known.len.ensures.value, ap length known.split_at-part.ensures.front,
+        length-take known.min-count.result rest) in
+    let (_, bound, parts, whole, small, so_far) = known.loop-rest.invariant in
+    one_more known.args.self.old known.loop-rest.self known.borrow-push_framed.new known.args.bytes.now rest part
+      known.split_at-part.result.1.now known.min-count.result parts known.push_framed.ensures.sound
+      known.split_at-part.ensures.front known.split_at-part.ensures.rest long.0 long.1 known.push_framed.ensures.adds
+      bound whole small so_far
+
+pub impl-Queue-push_input-returns-clause-adds {𝓁} : impl-Queue-push_input-returns-clause-adds-goal {𝓁}
+impl-Queue-push_input-returns-clause-adds known =
+    let (_, _, parts, whole, small, so_far) = known.loop-rest.invariant in
+    let done : known.loop-rest.rest.now ≡ [] = grind (known.is_empty.ensures.value, known.loop-rest-test.is) in
+    (parts, sym (append-nil (joined parts)) ∙ ap (λ it. joined parts ++ it) (sym done) ∙ whole, small,
+      ap waiting known.end-self ∙ so_far)
 
 pub impl-Queue-next-returns {𝓁} : impl-Queue-next-returns-goal {𝓁}
 impl-Queue-next-returns known =
