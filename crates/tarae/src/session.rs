@@ -33,7 +33,7 @@ const SCROLLBACK_LINES: usize = 10_000;
 /// does.
 const CHECKPOINT_HISTORY: [usize; 6] = [2_000, 1_000, 500, 250, 125, 0];
 /// How many bytes of pictures an attaching client gets, the newest first. As base64 they are a third more.
-const CLIENT_IMAGES: usize = 16 << 20;
+pub const CLIENT_IMAGES: usize = 16 << 20;
 /// The same for a checkpoint, which has half a megabyte for everything.
 const CHECKPOINT_IMAGES: usize = 192 << 10;
 
@@ -753,10 +753,10 @@ impl Session {
         self.lock().draft.present()
     }
 
-    /// What paints the current screen, with up to `history_lines` of what scrolled off it, and with its pictures for a
-    /// client that draws those.
-    pub fn picture(&self, history_lines: usize, images: bool) -> Picture {
-        let image_bytes = if images { CLIENT_IMAGES } else { 0 };
+    /// What paints the current screen, with up to `history_lines` of what scrolled off it, and with up to
+    /// `image_bytes` of its pictures, the newest first.
+    pub fn picture(&self, history_lines: usize, image_bytes: usize) -> Picture {
+        let image_bytes = image_bytes.min(CLIENT_IMAGES);
         let take = |state: &State| {
             let (cols, rows) = state.term.size();
             let opts = SnapshotOpts { history_lines };
@@ -1005,6 +1005,11 @@ impl Session {
     /// See `loan::whose`.
     pub fn whose_size(&self, client: u64) -> u8 {
         self.loan().whose(client)
+    }
+
+    /// The size of a cell in pixels that the program was told.
+    pub fn cell(&self) -> Option<(u16, u16)> {
+        self.viewers().now.cell
     }
 
     /// Whether the size is another one now.

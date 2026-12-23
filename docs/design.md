@@ -129,12 +129,13 @@ program that hears yes sends pictures instead of its text fallback:
 - Pictures work while every client that types says so. Then the device attributes have the `4` of sixel, and commands of
   kitty's protocol and XTSMGRAPHICS are answered. Otherwise neither is: that is how a terminal without them behaves.
   `tarae attach` says nothing, as it doesn't know what the terminal around it can do, so there the answer is no.
-- `CSI 14 t` and `CSI 16 t` are answered once a cell's size is known, by the client that spoke last.
+- `CSI 14 t` and `CSI 16 t` are answered once a cell's size is known, by the client that spoke last. `get` has it as `cell`, for a
+  guest, whose own cells the program never hears of: it needs this one to lay pictures out as the session does.
 - When everybody has left, what was last true stays so, also for the next daemon, which reads it from the file `view`. So a
   program that was told yes can get a client later that draws nothing. It isn't told, as no protocol has a message for that.
 - A client with `images` gets the pictures in its snapshot, the newest 16 MiB of each screen, as commands of kitty's
   protocol. One of them has a key of the core's own (`B=1`, a picture that is the content of its cells), so such a client
-  has to have the same core. A checkpoint has room for 192 KiB. After a daemon's restart larger ones come back only if the
+  has to have the same core. With `image_bytes` it gets no more than that, as for a slow line. A checkpoint has room for 192 KiB. After a daemon's restart larger ones come back only if the
   ring still has them.
 - A new size in pixels is a frame of its own, before the older one with columns and rows: whoever doesn't know it skips it,
   and whoever does ignores the second. The program gets one SIGWINCH.

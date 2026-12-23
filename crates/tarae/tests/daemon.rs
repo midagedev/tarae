@@ -1054,6 +1054,21 @@ fn a_picture_is_there_for_the_next_window() {
     assert!(seen.contains("m=0;/wAA\x1b\\"), "{seen:?}");
     let mut without = Window::attach(&home, &id, serde_json::json!({}));
     assert!(!without.sees("two").contains("/wAA"));
+    // One on a slow line, which has no room for it.
+    let small = serde_json::json!({"images": true, "image_bytes": 2, "guest": true, "cell_width": 7, "cell_height": 9});
+    assert!(
+        !Window::attach(&home, &id, small)
+            .sees("two")
+            .contains("/wAA")
+    );
+    let cell = |home: &Home| {
+        request(home, "get", serde_json::json!({"session": id}))["result"]["cell"].clone()
+    };
+    assert_eq!(cell(&home), serde_json::Value::Null);
+    let sized = serde_json::json!({"images": true, "cell_width": 8, "cell_height": 17});
+    let mut sized = Window::attach(&home, &id, sized);
+    sized.sees("two");
+    assert_eq!(cell(&home), serde_json::json!([8, 17]));
     // SAFETY: kills the daemon this test started.
     unsafe { libc::kill(home.daemon_pid(), libc::SIGKILL) };
     std::thread::sleep(Duration::from_millis(100));

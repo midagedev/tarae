@@ -816,6 +816,12 @@ fn attach(
     let again = Arc::new(AtomicBool::new(false));
     // How many lines from above the screen the caller wants in its pictures.
     let history = p.get("history").and_then(Value::as_u64);
+    // And how much of pictures, if a slow line leads to it.
+    let image_bytes = match (view.images, uint(p, "image_bytes", 0)) {
+        (false, _) => 0,
+        (true, 0) => crate::session::CLIENT_IMAGES,
+        (true, most) => most as usize,
+    };
     let answer = json!({"id": &session.id, "label": session.label()});
     json::write_line(&mut out, &json!({"id": id, "result": answer}))?;
 
@@ -884,7 +890,7 @@ fn attach(
         out.write_all(&framed)
     };
     let repaint = |send: &mut dyn FnMut(u8, &[u8]) -> io::Result<()>| {
-        let picture = session.picture(history.unwrap_or(0) as usize, view.images);
+        let picture = session.picture(history.unwrap_or(0) as usize, image_bytes);
         if history.is_some() {
             let size = [picture.cols, picture.rows].map(u16::to_le_bytes).concat();
             let whose = session.whose_size(me);
@@ -998,6 +1004,7 @@ fn describe(session: &Arc<Session>, processes: &mut Option<Processes>) -> Value 
         "status": status_json(&status),
         "attached": session.attached.load(Ordering::Relaxed),
         "used": session.last_used(),
+        "cell": session.cell().map(|(width, height)| vec![u64::from(width), u64::from(height)]),
         "output_bytes": session.head(),
         "resume": session.resumes_with(),
     })
