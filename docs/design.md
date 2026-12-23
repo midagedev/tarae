@@ -60,7 +60,9 @@ Beside the bytes the mapping carries three small things that make recovery exact
   The latch can.
 - **checkpoints.** The daemon stores a snapshot (the escape sequences that repaint screen and modes), the status,
   and the ring position they describe, in two alternating slots, at least once per half ring. A restarted daemon
-  feeds the newest snapshot to a fresh emulator and replays from its position. If no checkpoint covers the bytes
+  feeds the newest snapshot to a fresh emulator and replays from its position. A snapshot has 512 KiB and takes as many
+  of the last 2,000, 1,000, 500, 250 or 125 lines above the screen as fit; after a restart those and what came since are
+  the scrollback. If no checkpoint covers the bytes
   still in the ring, the screen is reported as `unknown` until the program repaints; tarae does not guess.
 - **`answered`**, the position up to which terminal queries have been replied to (see below).
 
@@ -129,7 +131,8 @@ compare these with.
 ## Status: say only what is known, and say how it is known
 
 ```json
-{"state":"working","source":"osc7501","tasks":{"":"idle","build/1":"working"},"since_ms":1840}
+{"state":"working","source":"osc7501","tasks":1}
+{"state":"blocked","source":"osc7501","blocked_kind":"permission","message":"approve Bash: make","tasks":0}
 {"state":"working","source":"children","detail":"1 child process","since_ms":420}
 {"state":"quiet","source":"output","quiet_ms":1500,"ready":true}
 ```
@@ -139,8 +142,10 @@ Sources, strongest first:
 0. **Reported**: the program, or a hook of it, ran `tarae report <state>` (the session is in its environment as
    `TARAE_SESSION`). Agents that have hooks but no 7501 can be exact this way. It is kept in a file beside the
    session, since the ring cannot bring back what was never in the output.
-1. **OSC 7501**, kept per task id. The session is `working` while *any* id is working — the root saying `done`
-   while a background task still runs does not make the session idle. `blocked` carries its `kind`.
+1. **OSC 7501**, kept per task id. The session is `blocked` while *any* id is blocked, since nothing but an answer
+   ends that, and a background task running beside the question must not hide it. Otherwise it is `working` while
+   any id is working: the root saying `done` while a background task still runs does not make the session idle.
+   `blocked` carries its `kind`, and `message` what is asked. `tasks` counts the ids below the root that work or wait.
 2. **OSC 133** for shells: a command is running between `C` and `D`.
 3. **The process tree** under the program, against a baseline: an agent with MCP or language servers always has
    descendants, so what counts is descendants born after the last submit (or after `ready` was first seen). A
@@ -183,11 +188,33 @@ Methods: `session.run`, `list`, `get`, `read`, `paste`, `send`, `keys`, `signal`
 `remove`, `label`, `events`, `attach`. The CLI is a thin client of the same socket; there is no second
 way in.
 
-`attach` answers with a snapshot — the escape sequences that paint the current screen and modes — and the ring
-position it corresponds to, then streams from there. Attaching costs the size of the screen, not of the history.
-A client that falls so far behind that the ring has moved past it gets a new snapshot instead of a gap. The client
-drops the questions a program asks its terminal, because the daemon has answered them already; a second answer
-would arrive as typed text. When the daemon dies the client attaches again through the next one.
+`attach` answers with a snapshot — the escape sequences that paint the current screen and modes — and then streams from
+the ring position it corresponds to. If it comes with a size, the session is resized before the picture is made.
+Attaching costs the size of the screen, not of the history. A client that falls so far behind that the ring has moved past
+it gets a new snapshot instead of a gap. The client drops the questions a program asks its terminal, because the daemon has
+answered them already; a second answer would arrive as typed text. When the daemon dies the client attaches again through
+the next one.
+
+A client that keeps a terminal of its own, such as an app, passes `history`, a number of lines. Each snapshot then has up to
+that many lines from above the screen, and a `PICTURE` frame before it says the size it was made at and its length: it may
+take several frames, one `REPAINT` and then `OUTPUT`. The client builds a new terminal of that size out of sight and puts it
+in the place of the old one, so nothing is seen half painted and no line is in the scrollback twice. Without `history`
+nothing changes, and a daemon that doesn't know it sends no `PICTURE`. The daemon keeps 10,000 lines.
+
+What is left above the screen, measured on a Mac with 200 columns, asking for 10,000 lines (release build of rustc):
+
+| The program wrote | Picture | First frame after | Lines | Lines after `kill -9` of the daemon |
+|---|---|---|---|---|
+| 60,000 short lines, 0.7 MB | 0.12 MB | 1 ms | 10,048 | 10,048 |
+| 3,000 lines of 180 columns, 0.5 MB | 0.54 MB | 1 ms | 3,000 | 3,000 |
+| 60,000 lines of 180 columns, 11 MB | 1.84 MB | 2 ms | 10,048 | 4,627 |
+| 60,000 lines with 20 colours in each, 28 MB | 5.06 MB | 12 ms | 10,048 | 1,706 |
+
+The last column depends on when the last checkpoint was made, which is every 2 MB of output. The worst is right after one:
+2,000 lines, or as few as 500 of the most colourful.
+
+A program can write faster than the daemon reads. The daemon that was outrun by a whole ring goes on from the middle of the
+ring, not from its oldest byte, which would be gone before it could be read.
 
 ## Layout
 

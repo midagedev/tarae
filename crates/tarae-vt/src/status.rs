@@ -149,11 +149,12 @@ pub struct ProgramStatus {
 
 impl ProgramStatus {
     /// The states a program stated in the byte stream, as the sequences that would state them again: fed after
-    /// a snapshot they put back what the bytes before it had said. Titles, messages and progress are left out,
-    /// and so is what [`crate::Terminal::report`] was told, which never was in the stream.
+    /// a snapshot they put back what the bytes before it had said. Of the messages only that of the first
+    /// blocked task is there, the one a person has to read; titles and progress are left out, and so is what [`crate::Terminal::report`] was told, which never was in the stream.
     #[must_use]
     pub fn replay(&self) -> Vec<u8> {
         let mut out = String::new();
+        let mut asks = false;
         for (id, task) in &self.tasks {
             out.push_str("\x1b]7501;");
             if !id.is_empty() {
@@ -166,6 +167,13 @@ impl ProgramStatus {
             if let Some(kind) = task.kind {
                 out.push_str(":kind=");
                 out.push_str(kind.as_str());
+            }
+            if task.state == TaskState::Blocked && !asks {
+                asks = true;
+                if let Some(message) = &task.message {
+                    out.push_str(":msg=");
+                    to_base64(message.as_bytes(), &mut out);
+                }
             }
             out.push_str("\x1b\\");
         }
@@ -256,6 +264,22 @@ fn base64(text: &str) -> Option<Vec<u8>> {
         }
     }
     Some(out)
+}
+
+fn to_base64(bytes: &[u8], out: &mut String) {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    for part in bytes.chunks(3) {
+        let at = |i: usize| u32::from(part.get(i).copied().unwrap_or(0));
+        let bits = (at(0) << 16) | (at(1) << 8) | at(2);
+        for i in 0..4 {
+            let letter = LETTERS[(bits >> (18 - 6 * i)) as usize & 63];
+            out.push(if i > part.len() {
+                '='
+            } else {
+                char::from(letter)
+            });
+        }
+    }
 }
 
 /// A base64 text field. `Err` means the whole report is to be discarded.
@@ -508,9 +532,10 @@ impl StatusTable {
                 ..ProgramStatus::default()
             };
         }
-        // Any task working makes the session working, whatever the root says; then blocked, then error. The map
+        // A task that waits for a person makes the session blocked, whatever else runs beside it: nothing but an
+        // answer ends that. Then any task working makes it working, whatever the root says; then error. The map
         // is ordered, so the root (`""`) is the first candidate and ties are decided the same way every time.
-        let decider = [TaskState::Working, TaskState::Blocked, TaskState::Error]
+        let decider = [TaskState::Blocked, TaskState::Working, TaskState::Error]
             .iter()
             .find_map(|state| {
                 self.records

@@ -17,7 +17,7 @@ use tarae_vt::TaskStatus;
 
 use crate::home;
 use crate::json::{self, Value, json};
-use crate::session::{Follow, Session, View, blocked_kind, task_state};
+use crate::session::{Follow, LABEL_FILE, Session, View, blocked_kind, task_state};
 use crate::sys::listener::Listener;
 use crate::sys::{c, pty, start};
 use crate::wire::{self, Spec, from_client, to_client};
@@ -329,6 +329,12 @@ impl Daemon {
                 let _ = std::fs::remove_dir_all(&session.dir);
                 Ok(json!({"removed": &session.id}))
             }
+            "label" => {
+                let session = self.find(p)?;
+                let label = p.get("label").and_then(Value::as_str);
+                session.set_label(label.filter(|l| !l.is_empty()).map(str::to_owned))?;
+                Ok(json!({"id": &session.id, "label": session.label()}))
+            }
             "report" => {
                 let session = self.find(p)?;
                 let state =
@@ -406,9 +412,10 @@ impl Daemon {
                     resting.remove(&s.id);
                 }
                 let now = json!({
-                    "event": "status", "session": &s.id, "label": s.label.as_ref(),
+                    "event": "status", "session": &s.id, "label": s.label(),
                     "state": status.state, "source": status.source,
-                    "blocked_kind": status.blocked_kind, "settled": status.is_settled(quiet),
+                    "blocked_kind": status.blocked_kind, "message": status.message.as_ref(),
+                    "tasks": status.tasks, "settled": status.is_settled(quiet),
                 });
                 if told.get(&s.id) != Some(&now) {
                     lines.push(now.clone());
@@ -453,7 +460,7 @@ impl Daemon {
         }
         let mut labelled = sessions
             .values()
-            .filter(|s| s.label.as_deref() == Some(&wanted));
+            .filter(|s| s.label().as_deref() == Some(&wanted));
         match (labelled.next(), labelled.next()) {
             (Some(one), None) => Ok(Arc::clone(one)),
             (Some(_), Some(_)) => Err(refuse(
@@ -691,7 +698,9 @@ fn attach(
     if !read_only && cols > 1 && rows > 0 {
         let _ = session.resize(cols, rows);
     }
-    let answer = json!({"id": &session.id, "label": session.label.as_ref()});
+    // How many lines from above the screen the caller wants in its pictures.
+    let history = p.get("history").and_then(Value::as_u64);
+    let answer = json!({"id": &session.id, "label": session.label()});
     json::write_line(&mut out, &json!({"id": id, "result": answer}))?;
 
     let left = Arc::new(AtomicBool::new(false));
@@ -750,8 +759,19 @@ fn attach(
         }
         out.write_all(&framed)
     };
-    let (picture, mut pos) = session.picture(view.images);
-    send(to_client::REPAINT, &picture)?;
+    let repaint = |send: &mut dyn FnMut(u8, &[u8]) -> io::Result<()>| {
+        let picture = session.picture(history.unwrap_or(0) as usize, view.images);
+        if history.is_some() {
+            let mut about = Vec::with_capacity(8);
+            about.extend_from_slice(&picture.cols.to_le_bytes());
+            about.extend_from_slice(&picture.rows.to_le_bytes());
+            about.extend_from_slice(&(picture.bytes.len() as u32).to_le_bytes());
+            send(to_client::PICTURE, &about)?;
+        }
+        send(to_client::REPAINT, &picture.bytes)?;
+        io::Result::Ok(picture.pos)
+    };
+    let mut pos = repaint(&mut send)?;
     let mut buf = vec![0u8; 64 << 10];
     while !left.load(Ordering::Acquire) {
         match session.follow(pos, &mut buf, Duration::from_millis(500)) {
@@ -760,11 +780,7 @@ fn attach(
                 pos += n as u64;
             }
             Follow::Nothing => {}
-            Follow::Behind => {
-                let (picture, at) = session.picture(view.images);
-                send(to_client::REPAINT, &picture)?;
-                pos = at;
-            }
+            Follow::Behind => pos = repaint(&mut send)?,
             Follow::Ended => {
                 send(to_client::ENDED, describe(session).to_string().as_bytes())?;
                 break;
@@ -808,6 +824,8 @@ fn status_json(status: &crate::session::Status) -> Value {
         "state": status.state,
         "source": status.source,
         "blocked_kind": status.blocked_kind,
+        "message": status.message.as_ref(),
+        "tasks": status.tasks,
         "busy_children": status.busy_children,
         "quiet_ms": status.quiet_ms,
         "ready": status.ready,
@@ -826,7 +844,7 @@ fn describe(session: &Session) -> Value {
     };
     json!({
         "id": &session.id,
-        "label": session.label.as_ref(),
+        "label": session.label(),
         "pid": pid,
         "exit": exit,
         "cwd": session.spec.cwd.to_string_lossy().into_owned(),
@@ -865,14 +883,14 @@ fn start_keeper(spec: &Spec) -> io::Result<u32> {
 fn write_meta(dir: &Path, spec: &Spec, label: Option<&str>) -> io::Result<()> {
     std::fs::write(dir.join("spec"), spec.encode())?;
     if let Some(label) = label {
-        std::fs::write(dir.join("label"), label)?;
+        std::fs::write(dir.join(LABEL_FILE), label)?;
     }
     Ok(())
 }
 
 fn read_meta(dir: &Path) -> Option<(Spec, Option<String>)> {
     let spec = Spec::decode(&std::fs::read(dir.join("spec")).ok()?)?;
-    Some((spec, std::fs::read_to_string(dir.join("label")).ok()))
+    Some((spec, std::fs::read_to_string(dir.join(LABEL_FILE)).ok()))
 }
 
 fn signal_number(name: &str) -> Option<i32> {

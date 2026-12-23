@@ -494,6 +494,12 @@ impl Terminal {
         self.snapshot_with_images(opts, 0)
     }
 
+    /// Whether the program has sent any pictures that are still kept.
+    #[must_use]
+    pub fn has_images(&self) -> bool {
+        self.core.has_images()
+    }
+
     /// The same with pictures, at most `image_bytes` of them for each screen, those that were placed last first. It is
     /// for a client with the core of this crate, as it has a key of that in kitty's commands.
     ///

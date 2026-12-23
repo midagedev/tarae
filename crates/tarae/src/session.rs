@@ -22,8 +22,9 @@ use crate::sys::proc;
 use crate::wire::{self, Spec, to_daemon, to_keeper};
 
 const SCROLLBACK_LINES: usize = 10_000;
-/// How much scrollback a checkpoint tries to carry; it falls back to the screen alone when that does not fit.
-const CHECKPOINT_HISTORY: usize = 2_000;
+/// How many lines above the screen a checkpoint carries: the first of these that fits, and the screen alone if none
+/// does.
+const CHECKPOINT_HISTORY: [usize; 6] = [2_000, 1_000, 500, 250, 125, 0];
 /// How many bytes of pictures an attaching client gets, the newest first. As base64 they are a third more.
 const CLIENT_IMAGES: usize = 16 << 20;
 /// The same for a checkpoint, which has half a megabyte for everything.
@@ -31,12 +32,18 @@ const CHECKPOINT_IMAGES: usize = 192 << 10;
 
 pub struct Session {
     pub id: String,
-    pub label: Option<String>,
+    label: Mutex<Option<String>>,
     pub dir: PathBuf,
     pub backing: Backing,
     pub spec: Spec,
     reader: Reader,
     state: Mutex<State>,
+    /// Held only while waiting for `state`, by everyone who takes it.
+    turn: Mutex<()>,
+    /// What those who follow the output have to know, so that they don't wait for the screen of a busy program.
+    fed: Mutex<Fed>,
+    /// Signalled whenever that changed.
+    arrived: Condvar,
     /// Signalled whenever the screen, the status or the life of the session changed.
     changed: Condvar,
     /// The way to the keeper; `None` once it is gone.
@@ -76,6 +83,13 @@ impl Viewers {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Fed {
+    /// `State::pos` and `State::ended`.
+    pos: u64,
+    ended: bool,
+}
+
 struct State {
     term: Terminal,
     /// Ring position the terminal has been fed up to.
@@ -96,6 +110,8 @@ struct State {
     baseline: Option<HashSet<i32>>,
     /// Counts what was put into the program, from anyone.
     inputs: u64,
+    /// Counts what the daemon was told about the session: reports and labels.
+    told: u64,
     last_checkpoint: u64,
     draft: Draft,
 }
@@ -108,6 +124,10 @@ pub struct Status {
     /// `reported`, `osc7501`, `osc133`, `children`, `output` or `keeper`.
     pub source: &'static str,
     pub blocked_kind: Option<&'static str>,
+    /// What the program said along with its state: for `blocked`, what it asks.
+    pub message: Option<String>,
+    /// Tasks under the program that it says are running or waiting, such as background commands and subagents.
+    pub tasks: usize,
     /// Descendants of the program that the last submit, or the program's start-up, cannot account for.
     pub busy_children: usize,
     pub quiet_ms: u64,
@@ -198,10 +218,9 @@ impl Session {
                     term = new_term(cols, rows);
                     term.feed(snapshot, false, 0);
                     pos = at;
-                    // A checkpoint has at most this many lines above the screen, or none if they did not fit.
-                    let kept = term.history_len();
-                    history_cut =
-                        !term.modes().alt_screen && (kept == 0 || kept >= CHECKPOINT_HISTORY);
+                    // As many lines above the screen as one could have: there may have been more.
+                    history_cut = !term.modes().alt_screen
+                        && CHECKPOINT_HISTORY.contains(&term.history_len());
                 }
                 _ if oldest > 0 => {
                     // Bytes the screen was built from are gone and nothing summarises them. Say so rather
@@ -218,7 +237,7 @@ impl Session {
         }
         let session = Arc::new(Session {
             id,
-            label,
+            label: Mutex::new(label),
             dir,
             backing,
             spec,
@@ -234,9 +253,13 @@ impl Session {
                 ended: false,
                 baseline: None,
                 inputs: 0,
+                told: 0,
                 last_checkpoint: pos,
                 draft: Draft::default(),
             }),
+            turn: Mutex::new(()),
+            fed: Mutex::new(Fed { pos, ended: false }),
+            arrived: Condvar::new(),
             changed: Condvar::new(),
             keeper: Mutex::new(keeper),
             epoch: Instant::now(),
@@ -254,9 +277,22 @@ impl Session {
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
+        // A mutex promises no turns, and the thread that follows the ring wants this one again as soon as it lets
+        // go: with Rattle's, callers waited half a second behind a program that writes without pause. Whoever has
+        // the turn is the next to have the state.
+        let _turn = self
+            .turn
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // A panic while holding the lock leaves a screen that is at worst stale; serving it beats taking the
         // whole daemon down with every later caller.
         self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn fed(&self) -> MutexGuard<'_, Fed> {
+        self.fed
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
@@ -291,6 +327,8 @@ impl Session {
         self.drain(&mut buf);
         *self.keeper() = None;
         self.lock().ended = true;
+        self.fed().ended = true;
+        self.arrived.notify_all();
         self.changed.notify_all();
     }
 
@@ -305,9 +343,15 @@ impl Session {
                 Ok(n) => self.feed(&mut state, &buf[..n]),
                 Err(lapped) => {
                     // The program outran this reader by a whole ring. The screen is now a guess until the
-                    // program repaints; the modes are not, the keeper latches those.
-                    state.pos = lapped.oldest;
+                    // program repaints; the modes are not, the keeper latches those. Go on from the middle of the
+                    // ring: the oldest byte is overwritten before it can be read, and the next oldest too, for as
+                    // long as the program writes.
+                    let middle = self.reader.head().saturating_sub(self.spec.ring_bytes / 2);
+                    state.pos = middle.max(lapped.oldest);
                     state.partial = true;
+                    state.history_cut = true;
+                    self.fed().pos = state.pos;
+                    self.arrived.notify_all();
                 }
             }
         }
@@ -330,6 +374,8 @@ impl Session {
             }
         }
         state.pos = end;
+        self.fed().pos = end;
+        self.arrived.notify_all();
         state.output_seq += 1;
         state.last_output = Instant::now();
 
@@ -360,11 +406,19 @@ impl Session {
             return;
         }
         let (cols, rows) = state.term.size();
-        for (history_lines, images) in [
-            (CHECKPOINT_HISTORY, CHECKPOINT_IMAGES),
-            (CHECKPOINT_HISTORY, 0),
-            (0, 0),
-        ] {
+        let room = self.spec.checkpoint_bytes as usize;
+        // With its pictures, if there are any and that fits, and otherwise without.
+        let pictures = state.term.has_images();
+        let with_them = pictures.then_some((CHECKPOINT_HISTORY[0], CHECKPOINT_IMAGES));
+        let without = CHECKPOINT_HISTORY.into_iter().map(|lines| (lines, 0));
+        // Lines and bytes of the last one that was too large.
+        let mut refused: Option<(usize, usize)> = None;
+        for (history_lines, images) in with_them.into_iter().chain(without) {
+            // Not made only to be refused as well: making one takes milliseconds that the program's output waits.
+            let expected = refused.map_or(0, |(lines, bytes)| bytes / lines * history_lines);
+            if history_lines > 0 && expected > room {
+                continue;
+            }
             let mut payload = Vec::new();
             payload.extend_from_slice(&cols.to_le_bytes());
             payload.extend_from_slice(&rows.to_le_bytes());
@@ -374,6 +428,10 @@ impl Session {
             payload.extend_from_slice(&state.term.status().replay());
             if self.reader.write_checkpoint(state.pos, &payload).is_ok() {
                 break;
+            }
+            // How large it was because of its pictures says nothing about the lines.
+            if images == 0 {
+                refused = Some((history_lines.max(1), payload.len()));
             }
         }
         state.last_checkpoint = state.pos;
@@ -413,6 +471,8 @@ impl Session {
             state: "quiet",
             source: "output",
             blocked_kind: None,
+            message: None,
+            tasks: 0,
             busy_children: 0,
             quiet_ms,
             ready: false,
@@ -444,6 +504,10 @@ impl Session {
                 _ => "idle",
             };
             status.blocked_kind = said.blocked_kind.map(|k| k.as_str());
+            status.message = said.message;
+            let busy = |t: &TaskStatus| matches!(t.state, TaskState::Working | TaskState::Blocked);
+            let under = said.tasks.iter().filter(|(id, _)| !id.is_empty());
+            status.tasks = under.filter(|(_, task)| busy(task)).count();
         } else if status.busy_children > 0 {
             status.state = "working";
             status.source = "children";
@@ -505,48 +569,54 @@ impl Session {
         self.lock().draft.present()
     }
 
-    /// The escape sequences that paint the current screen, and the ring position they stand for. With the pictures on it
-    /// for a client that draws those.
-    pub fn picture(&self, images: bool) -> (Vec<u8>, u64) {
-        let images = if images { CLIENT_IMAGES } else { 0 };
+    /// What paints the current screen, with up to `history_lines` of what scrolled off it, and with its pictures for a
+    /// client that draws those.
+    pub fn picture(&self, history_lines: usize, images: bool) -> Picture {
+        let image_bytes = if images { CLIENT_IMAGES } else { 0 };
+        let take = |state: &State| {
+            let (cols, rows) = state.term.size();
+            let opts = SnapshotOpts { history_lines };
+            Picture {
+                bytes: state.term.snapshot_with_images(opts, image_bytes),
+                cols,
+                rows,
+                pos: state.pos,
+            }
+        };
         // Taken inside an escape sequence, the picture would be followed by the rest of it as text. Programs
         // write sequences whole, so the next few bytes end it.
-        let whole = |state: &State| {
-            (state.ended || !state.term.mid_sequence()).then(|| {
-                let opts = SnapshotOpts { history_lines: 0 };
-                (state.term.snapshot_with_images(opts, images), state.pos)
-            })
-        };
+        let whole =
+            |state: &State| (state.ended || !state.term.mid_sequence()).then(|| take(state));
         let deadline = Instant::now() + Duration::from_millis(200);
         self.until(deadline, Duration::from_millis(20), whole)
-            .unwrap_or_else(|| {
-                let state = self.lock();
-                let opts = SnapshotOpts { history_lines: 0 };
-                (state.term.snapshot_with_images(opts, images), state.pos)
-            })
+            .unwrap_or_else(|| take(&self.lock()))
     }
 
     /// Reads the program's output from `pos` on, waiting up to `patience` for some.
     pub fn follow(&self, pos: u64, buf: &mut [u8], patience: Duration) -> Follow {
-        let deadline = Instant::now() + patience;
-        let more = self.until(deadline, patience, |state| {
-            if state.pos > pos {
-                Some(state.pos)
+        let mut fed = self.fed();
+        if fed.pos <= pos && !fed.ended {
+            // Once: whoever nudged has something to say that is not output.
+            fed = self
+                .arrived
+                .wait_timeout(fed, patience)
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
+        }
+        let Fed { pos: end, ended } = *fed;
+        drop(fed);
+        if end <= pos {
+            return if ended {
+                Follow::Ended
             } else {
-                state.ended.then_some(pos)
-            }
-        });
-        match more {
-            None => Follow::Nothing,
-            Some(end) if end == pos => Follow::Ended,
-            // Never past what the screen has taken in, so a repaint and the stream agree on where they are.
-            Some(end) => {
-                let want = buf.len().min((end - pos) as usize);
-                match self.reader.read_at(pos, &mut buf[..want]) {
-                    Ok(n) => Follow::Bytes(n),
-                    Err(_) => Follow::Behind,
-                }
-            }
+                Follow::Nothing
+            };
+        }
+        // Never past what the screen has taken in, so a repaint and the stream agree on where they are.
+        let want = buf.len().min((end - pos) as usize);
+        match self.reader.read_at(pos, &mut buf[..want]) {
+            Ok(n) => Follow::Bytes(n),
+            Err(_) => Follow::Behind,
         }
     }
 
@@ -559,15 +629,18 @@ impl Session {
 
     /// Changes whenever the program writes something, is given something, or states another status. Cheap, unlike `status`, which
     /// asks the system about the program's children.
-    pub fn revision(&self) -> (u64, u64, SessionState, bool) {
+    pub fn revision(&self) -> (u64, u64, u64, SessionState, bool) {
         let state = self.lock();
         let stated = state.term.status().state;
-        (state.pos, state.inputs, stated, state.ended)
+        (state.pos, state.inputs, state.told, stated, state.ended)
     }
 
     /// Wakes everyone waiting on this session, to look again.
     pub fn nudge(&self) {
         self.changed.notify_all();
+        // With the lock, or it could fall between a follower's look and its sleep.
+        drop(self.fed());
+        self.arrived.notify_all();
     }
 
     fn viewers(&self) -> MutexGuard<'_, Viewers> {
@@ -646,8 +719,43 @@ impl Session {
             Some(status) => std::fs::write(path, write_report(status)),
             None => std::fs::remove_file(path),
         };
-        self.lock().term.report(status);
+        let mut state = self.lock();
+        state.term.report(status);
+        state.told += 1;
+        drop(state);
         self.changed.notify_all();
+    }
+
+    pub fn label(&self) -> Option<String> {
+        self.label
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Gives the session another label, or none. The file is what a later daemon reads, so it comes first.
+    pub fn set_label(&self, label: Option<String>) -> io::Result<()> {
+        let mut now = self
+            .label
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let path = self.dir.join(LABEL_FILE);
+        match &label {
+            Some(label) => {
+                let new = self.dir.join("label.new");
+                std::fs::write(&new, label)?;
+                std::fs::rename(new, path)?;
+            }
+            None => match std::fs::remove_file(path) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            },
+        }
+        *now = label;
+        drop(now);
+        self.lock().told += 1;
+        self.changed.notify_all();
+        Ok(())
     }
 
     /// Blocks until `done` answers, the session changes being what re-evaluates it; at most `tick` passes
@@ -810,6 +918,15 @@ impl Session {
     }
 }
 
+pub struct Picture {
+    /// Escape sequences for a terminal of this size with nothing on it.
+    pub bytes: Vec<u8>,
+    pub cols: u16,
+    pub rows: u16,
+    /// The ring position it stands for.
+    pub pos: u64,
+}
+
 pub struct Screen {
     pub text: String,
     pub cols: u16,
@@ -923,6 +1040,8 @@ fn read_view(dir: &std::path::Path) -> Option<View> {
 }
 
 const REPORT_FILE: &str = "report";
+/// The label, as text; no file is no label.
+pub const LABEL_FILE: &str = "label";
 
 fn write_report(status: &TaskStatus) -> String {
     let kind = status.kind.map_or("", |k| k.as_str());
