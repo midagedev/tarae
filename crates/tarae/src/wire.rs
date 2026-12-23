@@ -54,17 +54,25 @@ pub mod to_client {
     /// bytes it has together with the `OUTPUT` frames that carry the rest of it. Only for a client that asked for
     /// `history`, so that it can build the terminal out of sight and knows where the live output begins.
     pub const PICTURE: u8 = 4;
+    /// `cols: u16, rows: u16, whose: u8`, little-endian: the size the session has now, and whether it is that of its window
+    /// (0), borrowed by another client (1) or by this one (2). Before each `PICTURE`. One comes also when another client has
+    /// changed the size, as what follows is drawn for that.
+    pub const SIZE: u8 = 5;
 }
 
 /// Frame kinds, attached client to daemon. Closing the connection detaches.
 pub mod from_client {
     /// Bytes a person typed.
     pub const INPUT: u8 = 1;
-    /// `cols: u16, rows: u16`, little-endian.
+    /// `cols: u16, rows: u16`, little-endian. From a guest it borrows the size, and 0, 0 returns it.
     pub const RESIZE: u8 = 2;
     /// `cols: u16, rows: u16, width: u16, height: u16`, the last two of one cell in pixels, 0 if not known. A client sends
     /// a `RESIZE` with the same `cols` and `rows` after it, for a daemon that does not know this frame.
     pub const RESIZE_PIXELS: u8 = 3;
+    /// Paint everything again. A client that let output go by, because it could not keep up, goes on from there.
+    pub const REPAINT: u8 = 4;
+    /// A person went to this session in the client's window. A size that was lent is returned, as when they type there.
+    pub const HERE: u8 = 5;
 }
 
 /// Input a keeper holds before it stops reading its socket, and with it signals. The daemon never sends it so much.

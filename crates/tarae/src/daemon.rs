@@ -19,6 +19,7 @@ use tarae_vt::TaskStatus;
 use crate::home;
 use crate::host::{self, Host};
 use crate::json::{self, Value, json};
+use crate::loan::{self, whose};
 use crate::resume;
 use crate::session::{Follow, LABEL_FILE, Revision, Session, View, blocked_kind, task_state};
 use crate::sys::listener::Listener;
@@ -256,7 +257,7 @@ impl Daemon {
     fn call(&self, method: &str, p: &Value) -> Result<Value, Refusal> {
         match method {
             "daemon.info" => Ok(
-                json!({"version": VERSION, "pid": std::process::id(), "sessions": self.sessions().len()}),
+                json!({"version": VERSION, "pid": std::process::id(), "sessions": self.sessions().len(), "guests": true}),
             ),
             "daemon.stop" => Ok(json!({"stopping": true})),
             "run" => self.run_session(p),
@@ -322,7 +323,7 @@ impl Daemon {
                 if cols == 0 || rows == 0 {
                     return Err(refuse("bad_request", "cols and rows must be at least 1"));
                 }
-                session.resize(cols, rows)?;
+                session.resize((cols, rows), None)?;
                 Ok(json!({"cols": cols, "rows": rows}))
             }
             "signal" => {
@@ -332,6 +333,17 @@ impl Daemon {
                     .ok_or_else(|| refuse("bad_request", format!("unknown signal {name:?}")))?;
                 session.signal(number)?;
                 Ok(json!({"signal": name}))
+            }
+            "wheel" => {
+                let session = self.find(p)?;
+                let rows = uint(p, "rows", 0).min(32) as usize;
+                if rows == 0 {
+                    return Err(refuse("bad_request", "rows must be at least 1"));
+                }
+                let up = p.get("up").and_then(Value::as_bool) == Some(true);
+                let place = |key| uint(p, key, 0).min(u64::from(u16::MAX)) as u16;
+                let how = session.wheel(up, rows, (place("col"), place("row")))?;
+                Ok(json!({"as": how}))
             }
             "kill" => {
                 let session = self.find(p)?;
@@ -648,7 +660,7 @@ impl Daemon {
             let session =
                 Session::adopt_new(id.clone(), label, dir.clone(), spec, host, resume_token)?;
             if view.cell.is_some() {
-                let _ = session.resize(cols, rows);
+                let _ = session.resize((cols, rows), None);
             }
             Ok((pid, session))
         });
@@ -762,9 +774,10 @@ fn attach(
     id: &Value,
     p: &Value,
 ) -> io::Result<()> {
-    struct Joined<'a>(&'a Session, Option<u64>, Arc<AtomicBool>);
+    struct Joined<'a>(&'a Arc<Session>, Option<u64>, Arc<AtomicBool>, u64);
     impl Drop for Joined<'_> {
         fn drop(&mut self) {
+            self.0.unfollow(self.3);
             if let Some(client) = self.1 {
                 self.0.leaves(client);
             }
@@ -777,12 +790,30 @@ fn attach(
     let read_only = p.get("read_only").and_then(Value::as_bool) == Some(true);
     let view = view(p);
     // One that only looks does not change what the program is told, but gets the pictures if it draws them.
-    let client = (!read_only).then(|| session.joins(view));
-    let _joined = Joined(session, client, Arc::clone(&left));
+    // Nor does a guest, who borrows the size of the session and leaves everything else to its window.
+    let guest = p.get("guest").and_then(Value::as_bool) == Some(true);
+    let client = (!read_only && !guest).then(|| session.joins(view));
+    let (me, resized) = session.follower();
+    let _joined = Joined(session, client, Arc::clone(&left), me);
+    let resize = move |session: &Session, cols: u16, rows: u16| {
+        if guest && (cols, rows) == (0, 0) {
+            if session.whose_size(me) == whose::YOURS {
+                session.return_size();
+            }
+            Ok(())
+        } else if cols < 2 || rows == 0 {
+            Ok(())
+        } else if guest {
+            session.borrow_size(me, (cols, rows))
+        } else {
+            session.resize((cols, rows), Some(me))
+        }
+    };
     let (cols, rows) = (uint(p, "cols", 0) as u16, uint(p, "rows", 0) as u16);
-    if !read_only && cols > 1 && rows > 0 {
-        let _ = session.resize(cols, rows);
+    if !read_only && cols > 1 {
+        let _ = resize(session, cols, rows);
     }
+    let again = Arc::new(AtomicBool::new(false));
     // How many lines from above the screen the caller wants in its pictures.
     let history = p.get("history").and_then(Value::as_u64);
     let answer = json!({"id": &session.id, "label": session.label()});
@@ -790,23 +821,34 @@ fn attach(
 
     {
         let (session, left) = (Arc::clone(session), Arc::clone(&left));
+        let again = Arc::clone(&again);
         std::thread::Builder::new()
             .name("attached".into())
             .spawn(move || {
                 while let Ok((kind, payload)) = crate::attach::read_frame(&mut requests) {
                     let done = match (kind, payload.as_slice()) {
+                        (from_client::REPAINT, _) => {
+                            again.store(true, Ordering::Release);
+                            session.nudge();
+                            Ok(())
+                        }
                         _ if read_only => Ok(()),
+                        (from_client::HERE, _) => {
+                            if !guest {
+                                session.is_used();
+                            }
+                            Ok(())
+                        }
                         (from_client::INPUT, bytes) => {
+                            if !guest && loan::is_use(bytes) {
+                                session.is_used();
+                            }
                             session.typed_by_person(bytes, || left.load(Ordering::Acquire))
                         }
                         (from_client::RESIZE, &[a, b, c, d]) => {
                             let (cols, rows) =
                                 (u16::from_le_bytes([a, b]), u16::from_le_bytes([c, d]));
-                            if cols > 1 && rows > 0 {
-                                session.resize(cols, rows)
-                            } else {
-                                Ok(())
-                            }
+                            resize(&session, cols, rows)
                         }
                         (from_client::RESIZE_PIXELS, &[a, b, c, d, w0, w1, h0, h1]) => {
                             let cell = (u16::from_le_bytes([w0, w1]), u16::from_le_bytes([h0, h1]));
@@ -815,11 +857,7 @@ fn attach(
                             }
                             let (cols, rows) =
                                 (u16::from_le_bytes([a, b]), u16::from_le_bytes([c, d]));
-                            if cols > 1 && rows > 0 {
-                                session.resize(cols, rows)
-                            } else {
-                                Ok(())
-                            }
+                            resize(&session, cols, rows)
                         }
                         _ => Ok(()),
                     };
@@ -848,6 +886,9 @@ fn attach(
     let repaint = |send: &mut dyn FnMut(u8, &[u8]) -> io::Result<()>| {
         let picture = session.picture(history.unwrap_or(0) as usize, view.images);
         if history.is_some() {
+            let size = [picture.cols, picture.rows].map(u16::to_le_bytes).concat();
+            let whose = session.whose_size(me);
+            send(to_client::SIZE, &[&size[..], &[whose]].concat())?;
             let mut about = Vec::with_capacity(8);
             about.extend_from_slice(&picture.cols.to_le_bytes());
             about.extend_from_slice(&picture.rows.to_le_bytes());
@@ -862,10 +903,21 @@ fn attach(
         }
         io::Result::Ok(pos)
     };
+    // What it did itself is in its first picture.
+    resized.store(false, Ordering::Release);
     let mut pos = repaint(&mut send)?;
     let mut buf = vec![0u8; 64 << 10];
+    // A client without `history` can't tell a new picture from more output, so it is not sent one for another size.
+    let is_due =
+        || history.is_some() && resized.load(Ordering::Acquire) || again.load(Ordering::Acquire);
     while !left.load(Ordering::Acquire) {
-        match session.follow(pos, &mut buf, &left) {
+        if is_due() {
+            resized.store(false, Ordering::Release);
+            again.store(false, Ordering::Release);
+            pos = repaint(&mut send)?;
+            continue;
+        }
+        match session.follow(pos, &mut buf, || left.load(Ordering::Acquire) || is_due()) {
             Follow::Bytes(n) => {
                 send(to_client::OUTPUT, &buf[..n])?;
                 pos += n as u64;
@@ -945,6 +997,7 @@ fn describe(session: &Arc<Session>, processes: &mut Option<Processes>) -> Value 
         "argv": session.spec.argv.iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>(),
         "status": status_json(&status),
         "attached": session.attached.load(Ordering::Relaxed),
+        "used": session.last_used(),
         "output_bytes": session.head(),
         "resume": session.resumes_with(),
     })

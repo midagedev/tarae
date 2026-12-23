@@ -718,6 +718,30 @@ impl Window {
         self.stream.get_mut().write_all(&frame).unwrap();
     }
 
+    /// The next word about the size, with nothing drawn for another one after it: columns, rows, and whose it is.
+    fn size(&mut self) -> [u16; 3] {
+        use std::io::Read;
+        loop {
+            let mut header = [0u8; 5];
+            self.stream.read_exact(&mut header).unwrap();
+            let length = u32::from_le_bytes([header[1], header[2], header[3], header[4]]);
+            let mut payload = vec![0; length as usize];
+            self.stream.read_exact(&mut payload).unwrap();
+            if header[0] == 5 {
+                let number = |at: usize| u16::from_le_bytes([payload[at], payload[at + 1]]);
+                return [number(0), number(2), payload[4].into()];
+            }
+        }
+    }
+
+    fn types(&mut self, bytes: &[u8]) {
+        use std::io::Write;
+        let mut frame = vec![1];
+        frame.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+        frame.extend_from_slice(bytes);
+        self.stream.get_mut().write_all(&frame).unwrap();
+    }
+
     fn sees(&mut self, what: &str) -> String {
         use std::io::Read;
         while !text(&self.seen).contains(what) {
@@ -1458,6 +1482,10 @@ fn frames(home: &Home, params: &str, last: impl Fn(u8, &[u8]) -> bool) -> Vec<(u
         assert!(length <= 1 << 20, "a frame of {length} bytes");
         let mut payload = vec![0; length as usize];
         stream.read_exact(&mut payload).unwrap();
+        // The size, which `Window` looks at.
+        if header[0] == 5 {
+            continue;
+        }
         let done = last(header[0], &payload);
         all.push((header[0], payload));
         if done {
@@ -1943,4 +1971,133 @@ fn a_program_that_ended_in_a_shell_is_not_brought_back_but_one_that_ended_with_i
     std::thread::sleep(Duration::from_millis(2_500));
     assert_ne!(home.json(&["get", &it.id])["exit"], Value::Null);
     assert_eq!(it.resume(), told);
+}
+
+fn parsed(text: &str) -> Value {
+    serde_json::from_str(text).unwrap()
+}
+
+/// Says how large its terminal is whenever that changes.
+const SAYS_ITS_SIZE: &str = "trap 'stty size' WINCH; stty size; while :; do sleep 0.05; done";
+
+#[test]
+fn a_guest_has_the_size_until_it_leaves_or_somebody_uses_the_window() {
+    const RESIZE: u8 = 2;
+    let home = Home::new();
+    let id = home.run(SAYS_ITS_SIZE);
+    let ends = |size: &str| {
+        home.until(&id, size, |s| s.trim_end().ends_with(size));
+    };
+    let mut window = Window::attach(&home, &id, parsed(r#"{"cols":90,"rows":28,"history":100}"#));
+    assert_eq!(window.size(), [90, 28, 0]);
+    ends("28 90");
+    let as_guest = |params: &str| Window::attach(&home, &id, parsed(params));
+    let mut phone = as_guest(r#"{"guest":true,"cols":46,"rows":33,"history":100}"#);
+    assert_eq!(phone.size(), [46, 33, 2]);
+    assert_eq!(window.size(), [46, 33, 1]);
+    ends("33 46");
+
+    // What the window does by itself takes nothing back, and its new size waits.
+    window.types(b"\x1b[O");
+    window.types(b"\x1b[<35;3;3M");
+    window.frame(RESIZE, &[95, 29]);
+    phone.frame(RESIZE, &[50, 33]);
+    assert_eq!(phone.size(), [50, 33, 2]);
+    assert_eq!(window.size(), [50, 33, 1]);
+    ends("33 50");
+    window.types(b"x");
+    assert_eq!(window.size(), [95, 29, 0]);
+    assert_eq!(phone.size(), [95, 29, 0]);
+    ends("29 95");
+    // Somebody who only looks hears of a window that changes.
+    window.frame(RESIZE, &[96, 29]);
+    assert_eq!(phone.size(), [96, 29, 0]);
+
+    // So does going to it there, without a key.
+    phone.frame(RESIZE, &[46, 33]);
+    assert_eq!(phone.size(), [46, 33, 2]);
+    assert_eq!(window.size(), [46, 33, 1]);
+    window.frame(5, &[]);
+    assert_eq!(window.size(), [96, 29, 0]);
+    assert_eq!(phone.size(), [96, 29, 0]);
+    assert!(home.json(&["get", &id])["used"].as_u64() > Some(1_700_000_000_000));
+
+    // By its own wish, and by leaving. A short break is none.
+    phone.frame(RESIZE, &[46, 33]);
+    assert_eq!(phone.size(), [46, 33, 2]);
+    ends("33 46");
+    phone.frame(RESIZE, &[0, 0]);
+    assert_eq!(phone.size(), [96, 29, 0]);
+    phone.frame(RESIZE, &[46, 33]);
+    ends("33 46");
+    drop(phone);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut phone = as_guest(r#"{"guest":true,"cols":46,"rows":33,"history":100}"#);
+    assert_eq!(phone.size(), [46, 33, 2]);
+    std::thread::sleep(Duration::from_millis(3500));
+    ends("33 46");
+    drop(phone);
+    drop(window);
+    ends("29 96");
+}
+
+#[test]
+fn a_size_that_was_lent_is_returned_by_the_next_daemon() {
+    let home = Home::new();
+    let id = home.run(SAYS_ITS_SIZE);
+    let mut phone = Window::attach(
+        &home,
+        &id,
+        parsed(r#"{"guest":true,"cols":46,"rows":33,"history":100}"#),
+    );
+    assert_eq!(phone.size(), [46, 33, 2]);
+    home.until(&id, "the guest's size", |s| s.trim_end().ends_with("33 46"));
+    // SAFETY: the daemon of this test.
+    unsafe { libc::kill(home.daemon_pid(), libc::SIGKILL) };
+    drop(phone);
+    home.until(&id, "the size it had", |s| s.trim_end().ends_with("30 100"));
+}
+
+#[test]
+fn a_client_that_fell_behind_can_ask_for_the_picture_again() {
+    let home = Home::new();
+    let id = home.run("echo here; sleep 30");
+    home.until(&id, "its line", |s| s.contains("here"));
+    let mut window = Window::attach(&home, &id, parsed(r#"{"history":10}"#));
+    window.sees("here");
+    window.seen.clear();
+    window.frame(4, &[]);
+    window.sees("here");
+}
+
+#[test]
+fn the_wheel_goes_to_a_program_the_way_it_asked_for() {
+    let home = Home::new();
+    let turn = |script: &str| {
+        let id = home.run(&format!("stty raw -echo; printf '{script}ok'; exec cat -v"));
+        home.until(&id, "its start", |s| s.contains("ok"));
+        let params = format!(r#"{{"session":"{id}","rows":2,"up":true,"col":4,"row":300}}"#);
+        let answer = &request(&home, "wheel", parsed(&params))["result"];
+        (id, answer["as"].as_str().map(str::to_owned))
+    };
+    let (_, how) = turn("");
+    assert_eq!(how, None);
+    for (script, how, what) in [
+        (
+            r"\033[?1000h\033[?1006h",
+            "mouse",
+            "^[[<64;5;30M^[[<64;5;30M",
+        ),
+        (r"\033[?1002h", "mouse", "^[[M`%>^[[M`%>"),
+        (r"\033[?1049h", "keys", "^[[A^[[A"),
+        (r"\033[?1049h\033[?1h", "keys", "^[OA^[OA"),
+    ] {
+        let (id, got) = turn(script);
+        assert_eq!(got.as_deref(), Some(how));
+        home.until(&id, what, |s| s.contains(what));
+    }
+    // There the arrows would choose another answer.
+    let (id, how) = turn(r"\033[?1049h\033]7501;state=blocked:kind=question\007");
+    assert_eq!(how.as_deref(), Some("held"));
+    assert!(!home.screen(&id).contains('^'));
 }

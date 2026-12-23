@@ -8,14 +8,14 @@ use std::collections::HashSet;
 use std::io;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tarae_ring::{Backing, ChildState, Lapped, Modes as LatchedModes, Reader};
 use tarae_vt::{
-    BlockedKind, Effect, SessionState, SnapshotOpts, StatusSource, TaskState, TaskStatus, Terminal,
-    TextOpts,
+    BlockedKind, Effect, MouseMode, SessionState, SnapshotOpts, StatusSource, TaskState,
+    TaskStatus, Terminal, TextOpts,
 };
 
 use crate::behind::Behind;
@@ -23,6 +23,7 @@ use crate::draft::Draft;
 use crate::host::Host;
 use crate::json::Value;
 use crate::link::{Heard, Link};
+use crate::loan::{self, Loan, Size};
 use crate::resume::Resume;
 use crate::sys::{self, proc::Processes};
 use crate::wire::Spec;
@@ -63,6 +64,9 @@ pub struct Session {
     /// People attached right now.
     pub attached: AtomicUsize,
     viewers: Mutex<Viewers>,
+    loan: Mutex<Loan>,
+    /// When somebody last used it in a window, in milliseconds since 1970. 0 is never, as far as this daemon knows.
+    used: AtomicU64,
     resume: Mutex<Resume>,
 }
 
@@ -284,6 +288,8 @@ impl Session {
             id,
             label: Mutex::new(label),
             resume: Mutex::new(Resume::open(dir.clone(), resume_token)),
+            loan: Mutex::new(Loan::read(&dir)),
+            used: AtomicU64::new(0),
             dir,
             backing,
             spec,
@@ -324,6 +330,8 @@ impl Session {
         std::thread::Builder::new()
             .name(format!("session-{}", session.id))
             .spawn(move || pump.pump())?;
+        // The guest of the daemon before this one may come back, and nobody else would return its size.
+        session.return_size_later();
         Ok(session)
     }
 
@@ -769,9 +777,9 @@ impl Session {
     }
 
     /// Reads the program's output from `pos` on. Waits for some until `left`; whoever sets that calls `nudge` after it.
-    pub fn follow(&self, pos: u64, buf: &mut [u8], left: &AtomicBool) -> Follow {
+    pub fn follow(&self, pos: u64, buf: &mut [u8], stop: impl Fn() -> bool) -> Follow {
         let mut fed = self.fed();
-        while fed.pos <= pos && !fed.ended && !left.load(Ordering::Acquire) {
+        while fed.pos <= pos && !fed.ended && !stop() {
             fed = self
                 .arrived
                 .wait(fed)
@@ -887,13 +895,190 @@ impl Session {
         state.heard_dark = Some(dark);
     }
 
-    pub fn resize(&self, cols: u16, rows: u16) -> io::Result<()> {
+    /// The window has this size now. While a guest has another, that is what to return to.
+    pub fn resize(&self, size: Size, by: Option<u64>) -> io::Result<()> {
+        let mut loan = self.loan();
+        if loan.home.is_some() {
+            loan.home = Some(size);
+            loan.save(&self.dir);
+            return Ok(());
+        }
+        if self.set_size(size)? {
+            loan.tell(by);
+            drop(loan);
+            self.nudge();
+        }
+        Ok(())
+    }
+
+    /// `guest` has the session in this size until it leaves, or somebody uses the window.
+    pub fn borrow_size(&self, guest: u64, size: Size) -> io::Result<()> {
+        let mut loan = self.loan();
+        let before = self.lock().term.size();
+        let is_new = loan.guest != Some(guest) || loan.home.is_none();
+        if !self.set_size(size)? && !is_new {
+            return Ok(());
+        }
+        if loan.home.is_none() {
+            loan.home = Some(before);
+            loan.save(&self.dir);
+        }
+        loan.guest = Some(guest);
+        loan.turn += 1;
+        loan.tell(None);
+        drop(loan);
+        self.nudge();
+        Ok(())
+    }
+
+    /// Somebody uses it in a window, which so has its size again.
+    pub fn is_used(&self) {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let now = now.map_or(0, |it| it.as_millis() as u64);
+        self.used.store(now, Ordering::Relaxed);
+        self.return_size();
+    }
+
+    pub fn last_used(&self) -> Option<u64> {
+        Some(self.used.load(Ordering::Relaxed)).filter(|at| *at > 0)
+    }
+
+    /// The size of the window again, if it was lent.
+    pub fn return_size(&self) {
+        self.return_size_of(self.loan());
+    }
+
+    fn return_size_of(&self, mut loan: MutexGuard<'_, Loan>) {
+        let Some(home) = loan.home.take() else { return };
+        let _ = self.set_size(home);
+        loan.guest = None;
+        loan.turn += 1;
+        loan.save(&self.dir);
+        loan.tell(None);
+        drop(loan);
+        self.nudge();
+    }
+
+    /// Unless a guest comes meanwhile.
+    fn return_size_later(self: &Arc<Self>) {
+        let turn = {
+            let loan = self.loan();
+            if loan.home.is_none() || loan.guest.is_some() {
+                return;
+            }
+            loan.turn
+        };
+        let session = Arc::clone(self);
+        let waits = std::thread::Builder::new().spawn(move || {
+            std::thread::sleep(loan::GRACE);
+            let loan = session.loan();
+            if loan.turn == turn {
+                session.return_size_of(loan);
+            }
+        });
+        if waits.is_err() {
+            self.return_size();
+        }
+    }
+
+    fn loan(&self) -> MutexGuard<'_, Loan> {
+        self.loan
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Somebody follows the output from now on. Gives a number for them, and what becomes true when others change the size.
+    pub fn follower(&self) -> (u64, Arc<AtomicBool>) {
+        self.loan().joins()
+    }
+
+    pub fn unfollow(self: &Arc<Self>, client: u64) {
+        let mut loan = self.loan();
+        loan.leaves(client);
+        if loan.guest == Some(client) {
+            loan.guest = None;
+            drop(loan);
+            self.return_size_later();
+        }
+    }
+
+    /// See `loan::whose`.
+    pub fn whose_size(&self, client: u64) -> u8 {
+        self.loan().whose(client)
+    }
+
+    /// Whether the size is another one now.
+    fn set_size(&self, (cols, rows): Size) -> io::Result<bool> {
         let cell = self.viewers().now.cell;
         let all = |cell: u16, count: u16| cell.saturating_mul(count);
         let pixels = cell.map(|(width, height)| (all(width, cols), all(height, rows)));
         self.keeper.resize(cols, rows, pixels)?;
-        self.lock().term.resize(cols, rows);
-        Ok(())
+        let mut state = self.lock();
+        let before = state.term.size();
+        state.term.resize(cols, rows);
+        Ok(before != (cols, rows))
+    }
+
+    /// Turns the wheel for whoever has no mouse, with the pointer on a cell counted from 0. It goes to
+    /// the program the way it asked for: as a wheel, or as arrow keys if it has the whole screen and no mouse. `None`: nobody
+    /// but the terminal itself has something to scroll. An arrow at a question would choose another answer, so there it is not
+    /// sent.
+    pub fn wheel(
+        &self,
+        up: bool,
+        count: usize,
+        at: (u16, u16),
+    ) -> io::Result<Option<&'static str>> {
+        let (modes, blocked, (cols, high)) = {
+            let state = self.lock();
+            let blocked = state.term.status().state == SessionState::Blocked;
+            (state.term.modes(), blocked, state.term.size())
+        };
+        let (button, col, row) = (
+            if up { 64u8 } else { 65 },
+            at.0.min(cols - 1),
+            at.1.min(high - 1),
+        );
+        let (how, one) = if modes.mouse != MouseMode::Off {
+            let one = if modes.mouse_sgr {
+                format!("\x1b[<{button};{};{}M", col + 1, row + 1).into_bytes()
+            } else {
+                // Without SGR a place is one byte, or one character of UTF-8.
+                let place = |at: u16| {
+                    if modes.mouse_utf8 {
+                        at + 33
+                    } else {
+                        at.min(222) + 33
+                    }
+                };
+                let mut out = vec![0x1b, b'[', b'M', button + 32];
+                for at in [col, row] {
+                    let at = place(at);
+                    if modes.mouse_utf8 {
+                        let mut some = [0; 4];
+                        let c = char::from_u32(u32::from(at)).unwrap_or('!');
+                        out.extend_from_slice(c.encode_utf8(&mut some).as_bytes());
+                    } else {
+                        out.push(at as u8);
+                    }
+                }
+                out
+            };
+            ("mouse", one)
+        } else if modes.alt_screen && modes.alternate_scroll {
+            if blocked {
+                return Ok(Some("held"));
+            }
+            let start = if modes.application_cursor { 'O' } else { '[' };
+            (
+                "keys",
+                format!("\x1b{start}{}", if up { 'A' } else { 'B' }).into_bytes(),
+            )
+        } else {
+            return Ok(None);
+        };
+        self.input(&one.repeat(count))?;
+        Ok(Some(how))
     }
 
     pub fn signal(&self, signal: i32) -> io::Result<()> {

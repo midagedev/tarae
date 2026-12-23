@@ -247,7 +247,7 @@ in `ps`. Records from before this had everything; a daemon that finds one writes
 matter: see the ring's file above.
 
 Methods: `session.run`, `list`, `get`, `read`, `paste`, `send`, `keys`, `signal`, `resize`, `wait`, `kill`,
-`remove`, `label`, `colors`, `events`, `attach`. The CLI is a thin client of the same socket; there is no second
+`remove`, `label`, `colors`, `wheel`, `events`, `attach`. The CLI is a thin client of the same socket; there is no second
 way in.
 
 `attach` answers with a snapshot — the escape sequences that paint the current screen and modes — and then streams from
@@ -262,6 +262,14 @@ that many lines from above the screen, and a `PICTURE` frame before it says the 
 take several frames, one `REPAINT` and then `OUTPUT`. The client builds a new terminal of that size out of sight and puts it
 in the place of the old one, so nothing is seen half painted and no line is in the scrollback twice. Without `history`
 nothing changes, and a daemon that doesn't know it sends no `PICTURE`. The daemon keeps 10,000 lines.
+
+A session has one size, that of its window. A client that attaches with `guest`, such as a phone, borrows it: the program draws
+for the guest's columns, and every client with `history` gets a `SIZE` frame, which says whose size it is, and a new picture.
+The daemon returns the size, and not the guest, because a guest can be carried away, crash or lose its network: three seconds
+after its connection has closed, or at once when somebody types in a window or goes to the session there (`HERE`). What a window
+says by itself, such as its focus, its pointer or its own new size, takes nothing back; the new size is kept for the return. The
+size to return to is in a file, so a daemon that is killed meanwhile has the next one return it. `daemon.info` has `guests` if a
+daemon can do this. An older one would leave the session narrow, so ask before attaching.
 
 What is left above the screen, measured on a Mac with 200 columns, asking for 10,000 lines (release build of rustc):
 
