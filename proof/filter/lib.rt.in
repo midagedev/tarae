@@ -1,0 +1,77 @@
+//! What a person who attached sees of a program's output.
+
+#![total]
+#![targets("aarch64-macos", "x86_64-linux")]
+
+// item tarae/src/filter.rs HOLD_MAX
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+// item tarae/src/filter.rs At
+
+#[derive(Drop)]
+// item tarae/src/filter.rs QueryFilter
+
+impl Default for QueryFilter {
+    ghost is_default = { λ filter. specs.Holds filter × (filter.held ≡ []) };
+
+    fn default() -> Self
+    // body tarae/src/filter.rs
+}
+
+impl QueryFilter {
+    pub fn alt_screen(&self) -> bool
+        ensures { result ≡ self.now.alt_screen }
+    // body tarae/src/filter.rs
+
+    pub fn feed(&mut self, bytes: &[u8], out: &mut Vec<u8>)
+        requires { specs.Holds self.old }
+        ensures holds { specs.Holds self.new }
+        ensures flows { specs.Flows (self.old.held ++ bytes.now) self.new.held out.old out.new }
+    // body tarae/src/filter.rs
+
+    fn pass(&mut self, out: &mut Vec<u8>)
+        ensures filter { self.new ≡ record self.old { at = types.Ground; held = [] } }
+        ensures out { out.new ≡ out.old ++ self.old.held }
+    // body tarae/src/filter.rs
+
+    fn begin(&mut self, cut: bool)
+        ensures { self.new ≡ record self.old { at = types.Esc; held = self.old.held ++ 27 ∷ []; cut = cut } }
+    // body tarae/src/filter.rs
+
+    fn drop_held(&mut self, out: &mut Vec<u8>)
+        ensures filter { self.new ≡ record self.old { held = [] } }
+        ensures out { specs.Ends out.old out.new }
+    // body tarae/src/filter.rs
+
+    fn byte(&mut self, b: u8, out: &mut Vec<u8>)
+        requires { specs.Holds self.old }
+        ensures holds { specs.Holds self.new }
+        ensures flows { specs.Flows (self.old.held ++ b ∷ []) self.new.held out.old out.new }
+    // body tarae/src/filter.rs
+
+    fn after_esc(&mut self, b: u8, out: &mut Vec<u8>)
+        requires { self.old.held ≡ 27 ∷ [] }
+        ensures holds { specs.Holds self.new }
+        ensures flows { specs.Flows (27 ∷ b ∷ []) self.new.held out.old out.new }
+    // body tarae/src/filter.rs
+
+    fn end_string(&mut self, end: usize, out: &mut Vec<u8>) -> bool
+        requires { 2 + end ≤ length self.old.held }
+        ensures at { self.new.at ≡ self.old.at }
+        ensures takes {
+            ((self.new.held ≡ self.old.held) × (out.new ≡ out.old))
+                ⊎ ((self.new.held ≡ []) × specs.Ends out.old out.new)
+        }
+    // body tarae/src/filter.rs
+
+    fn note_screen(&mut self)
+        requires { 2 ≤ length self.old.held }
+        ensures { (self.new.at ≡ self.old.at) × (self.new.held ≡ self.old.held) }
+    // body tarae/src/filter.rs
+}
+
+fn csi_asks(body: &[u8]) -> bool
+// body tarae/src/filter.rs
+
+fn string_asks(kind: u8, body: &[u8]) -> bool
+// body tarae/src/filter.rs

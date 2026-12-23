@@ -2,7 +2,8 @@
 //!
 //! A program asks its terminal questions: device attributes, cursor position, colours. tarae has already
 //! answered them. If the person's terminal saw them too it would answer again, and the second answer would arrive
-//! as keystrokes. So the questions are taken out of the stream; everything else passes byte for byte.
+//! as keystrokes. So the questions are taken out of the stream; everything else passes byte for byte. Where a question
+//! came in the middle of something, an end is left in its place, or what is on both sides of it would become one.
 
 /// A string sequence longer than this (an image, say) is not a question. It stops being held back.
 const HOLD_MAX: usize = 4096;
@@ -11,18 +12,22 @@ const HOLD_MAX: usize = 4096;
 enum At {
     Ground,
     Esc,
-    /// ESC with an intermediate, e.g. `ESC ( 0`.
+    /// After an ESC and an intermediate, e.g. `ESC ( 0`. That is never a question: passing through until it ends.
     EscMore,
     Csi,
-    /// OSC, DCS, APC, PM or SOS; `true` once an ESC inside it may be opening the terminator.
-    Str(bool),
+    /// OSC, DCS, APC, PM or SOS.
+    Str,
+    /// An ESC in one. It ends the string, be it the first half of the terminator or of something else.
+    StrEsc,
     /// A string too long to be a question: passing through until it ends.
-    LongStr(bool),
+    LongStr,
 }
 
 pub struct QueryFilter {
     at: At,
     held: Vec<u8>,
+    /// Whether what passed before the held bytes was in the middle of something, which their ESC ends.
+    cut: bool,
     alt_screen: bool,
 }
 
@@ -31,6 +36,7 @@ impl Default for QueryFilter {
         QueryFilter {
             at: At::Ground,
             held: Vec::new(),
+            cut: false,
             alt_screen: false,
         }
     }
@@ -53,47 +59,45 @@ impl QueryFilter {
         self.at = At::Ground;
     }
 
+    /// An ESC came: something begins.
+    fn begin(&mut self, cut: bool) {
+        self.held.push(0x1b);
+        self.at = At::Esc;
+        self.cut = cut;
+    }
+
+    /// Takes out what is held.
+    fn drop_held(&mut self, out: &mut Vec<u8>) {
+        self.held.clear();
+        if self.cut {
+            out.push(0x1b);
+            out.push(b'\\');
+        }
+    }
+
     fn byte(&mut self, b: u8, out: &mut Vec<u8>) {
         match self.at {
             At::Ground => match b {
-                0x1b => {
-                    self.held.push(b);
-                    self.at = At::Esc;
-                }
+                0x1b => self.begin(false),
                 // ENQ asks for the answerback string.
                 0x05 => {}
                 _ => out.push(b),
             },
-            At::Esc => {
+            At::Esc => self.after_esc(b, out),
+            At::EscMore => {
                 if b == 0x1b {
-                    out.append(&mut self.held);
-                    self.held.push(b);
-                    return;
-                }
-                self.held.push(b);
-                match b {
-                    b'[' => self.at = At::Csi,
-                    b']' | b'P' | b'_' | b'^' | b'X' => self.at = At::Str(false),
-                    0x20..=0x2f => self.at = At::EscMore,
-                    // DECID, the oldest way to ask what the terminal is.
-                    b'Z' => {
-                        self.held.clear();
+                    self.begin(true);
+                } else {
+                    out.push(b);
+                    if !(0x20..=0x2f).contains(&b) {
                         self.at = At::Ground;
                     }
-                    _ => self.pass(out),
-                }
-            }
-            At::EscMore => {
-                self.held.push(b);
-                if !(0x20..=0x2f).contains(&b) {
-                    self.pass(out);
                 }
             }
             At::Csi => match b {
                 0x1b => {
                     self.pass(out);
-                    self.held.push(b);
-                    self.at = At::Esc;
+                    self.begin(true);
                 }
                 0x18 | 0x1a => {
                     self.held.push(b);
@@ -102,7 +106,7 @@ impl QueryFilter {
                 0x40..=0x7e => {
                     self.held.push(b);
                     if csi_asks(&self.held[2..]) {
-                        self.held.clear();
+                        self.drop_held(out);
                     } else {
                         self.note_screen();
                     }
@@ -115,33 +119,79 @@ impl QueryFilter {
                     }
                 }
             },
-            At::Str(esc) => {
+            At::Str => {
                 self.held.push(b);
-                let bel = b == 0x07 && self.held[1] == b']';
-                if bel || (esc && b == b'\\') {
-                    let end = self.held.len() - if bel { 1 } else { 2 };
-                    if string_asks(self.held[1], &self.held[2..end]) {
-                        self.held.clear();
-                    }
+                if b == 0x1b {
+                    self.at = At::StrEsc;
+                } else if b == 0x07 && self.held[1] == b']' {
+                    self.end_string(1, out);
                     self.pass(out);
                 } else if matches!(b, 0x18 | 0x1a) {
                     self.pass(out);
                 } else if self.held.len() > HOLD_MAX {
-                    out.append(&mut self.held);
-                    self.at = At::LongStr(b == 0x1b);
-                } else {
-                    self.at = At::Str(b == 0x1b);
+                    self.pass(out);
+                    self.at = At::LongStr;
                 }
             }
-            At::LongStr(esc) => {
-                out.push(b);
-                self.at = if b == 0x07 || (esc && b == b'\\') || matches!(b, 0x18 | 0x1a) {
-                    At::Ground
+            At::StrEsc => {
+                if b == b'\\' {
+                    self.held.push(b);
+                    self.end_string(2, out);
+                    self.pass(out);
                 } else {
-                    At::LongStr(b == 0x1b)
-                };
+                    // A string that was cut off, and the beginning of what came after it.
+                    let asked = self.end_string(1, out);
+                    self.held.pop();
+                    self.pass(out);
+                    self.begin(!asked);
+                    self.after_esc(b, out);
+                }
+            }
+            At::LongStr => {
+                if b == 0x1b {
+                    self.begin(true);
+                } else {
+                    out.push(b);
+                    if matches!(b, 0x07 | 0x18 | 0x1a) {
+                        self.at = At::Ground;
+                    }
+                }
             }
         }
+    }
+
+    /// The byte after an ESC, which is all that is held.
+    fn after_esc(&mut self, b: u8, out: &mut Vec<u8>) {
+        if b == 0x1b {
+            self.pass(out);
+            self.begin(true);
+            return;
+        }
+        self.held.push(b);
+        match b {
+            b'[' => self.at = At::Csi,
+            b']' | b'P' | b'_' | b'^' | b'X' => self.at = At::Str,
+            0x20..=0x2f => {
+                self.pass(out);
+                self.at = At::EscMore;
+            }
+            // DECID, the oldest way to ask what the terminal is.
+            b'Z' => {
+                self.drop_held(out);
+                self.at = At::Ground;
+            }
+            _ => self.pass(out),
+        }
+    }
+
+    /// The string that is held has ended, with this many bytes for its end. A question is taken out; says whether
+    /// it was one.
+    fn end_string(&mut self, end: usize, out: &mut Vec<u8>) -> bool {
+        let asked = string_asks(self.held[1], &self.held[2..self.held.len() - end]);
+        if asked {
+            self.drop_held(out);
+        }
+        asked
     }
 
     fn note_screen(&mut self) {
@@ -289,6 +339,111 @@ mod tests {
         }
         let long = [b"\x1bPq", vec![b'?'; 20_000].as_slice(), b"\x1b\\after"].concat();
         assert_eq!(through(&[&long]), long);
+    }
+
+    /// A program that was killed in the middle of one, say. For a terminal, any ESC ends a string.
+    #[test]
+    fn a_string_that_was_cut_off_hides_no_question_and_holds_nothing_back() {
+        let long = [b"\x1b]0;".as_slice(), &[b'x'; 5000]].concat();
+        for (stream, passed) in [
+            (&b"\x1b]0;tit\x1b[6n$ "[..], &b"\x1b]0;tit\x1b\\$ "[..]),
+            (b"\x1b]0;tit\x1b[31m$ ", b"\x1b]0;tit\x1b[31m$ "),
+            (b"\x1b]11;?\x1b[31m$ ", b"\x1b[31m$ "),
+            (b"\x1b]0;tit\x1b\x1b[c$ ", b"\x1b]0;tit\x1b\x1b\\$ "),
+            (b"\x1bPq\x1b]11;?\x07$ ", b"\x1bPq\x1b\\$ "),
+            (b"\x1b(\x1b[c$ ", b"\x1b(\x1b\\$ "),
+            // Not `ESC [ c`, which is a question.
+            (b"\x1b\x1b[6n[c", b"\x1b\x1b\\[c"),
+            (b"\x1b[\x1b[6nc", b"\x1b[\x1b\\c"),
+            (b"\x1b    ", b"\x1b    "),
+            (
+                &[&long, &b"\x1b[6n$ "[..]].concat(),
+                &[&long, &b"\x1b\\$ "[..]].concat(),
+            ),
+        ] {
+            assert_eq!(through(&[stream]), passed, "{}", stream.escape_ascii());
+            let cut: Vec<&[u8]> = stream.chunks(1).collect();
+            assert_eq!(through(&cut), passed);
+        }
+    }
+
+    /// Whole questions and pieces of them, in any order and however they are cut on the way: tarae's own emulator,
+    /// which answers what it is asked, finds nothing to answer in what has passed. Not so for control characters
+    /// in the middle of `ESC [ 6 n`: the emulator reads on, and the filter lets the pieces through as they are.
+    #[test]
+    fn nothing_that_tarae_answers_gets_through() {
+        const PARTS: &[&[u8]] = &[
+            b"\x1b",
+            b"[",
+            b"]",
+            b"P",
+            b"_G",
+            b"(",
+            b"\\",
+            b"\x18",
+            b"?",
+            b">",
+            b"$",
+            b" ",
+            b";",
+            b"0",
+            b"1",
+            b"c",
+            b"n",
+            b"m",
+            b"6n",
+            b"5n",
+            b"u",
+            b"q",
+            b"$p",
+            b"x",
+            b"t",
+            b"14",
+            b"18",
+            b"10;?",
+            b"4;1;?",
+            b"7501;?",
+            b"$qm",
+            b"+q544e",
+            b"a=q",
+            b"i=1",
+            b"\x1b[6n",
+            b"\x1b]11;?\x07",
+            b"\x1b\\",
+            b"\x1b[?2026$p",
+            b"text",
+        ];
+        let mut state = 1u64;
+        let mut random = |below: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 20) as usize % below
+        };
+        let (mut asked, mut wrong) = (0, Vec::new());
+        for _ in 0..200_000 {
+            let mut stream = Vec::new();
+            for _ in 0..1 + random(9) {
+                stream.extend_from_slice(PARTS[random(PARTS.len())]);
+            }
+            let at = random(stream.len() + 1);
+            let passed = through(&[&stream]);
+            assert_eq!(through(&[&stream[..at], &stream[at..]]), passed);
+            let answers = |bytes: &[u8]| {
+                tarae_vt::Terminal::new(20, 5, 0)
+                    .feed(bytes, true, 0)
+                    .iter()
+                    .any(|effect| matches!(effect, tarae_vt::Effect::Reply(_)))
+            };
+            asked += usize::from(answers(&stream));
+            if answers(&passed) {
+                wrong.push(passed.escape_ascii().to_string());
+            }
+        }
+        wrong.sort_by_key(String::len);
+        wrong.truncate(20);
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        assert!(asked > 10_000, "{asked}");
     }
 
     #[test]

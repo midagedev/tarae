@@ -26,6 +26,7 @@ A proof of a function also means that it doesn't panic: no index out of range, n
 | `place::readable` | how much may be read at a position, and `Lapped` exactly when it was overwritten |
 | `place::place` | the one or two pieces of a write or a read lie inside the ring; after the write the ring holds the last bytes of the history; a read gives that slice of the history, in order |
 | `place::newer_slot`, `slot_to_write` | a checkpoint is never written over the slot that a reader takes; a write that dies half way leaves the older one in force, and a complete one is the newest |
+| `QueryFilter`, all of it: what a person who attached sees of the output | everything passes, each byte once and in order, except what may be a question to the terminal: ENQ, `ESC Z`, and whole control sequences and strings. In the place of one of those there is nothing or `ESC \`. What is held back until it is known is never more than 4 KiB and an ESC. Which sequences are questions is not part of the contract. That none gets through which tarae answers itself is tested with random output, not proved, and does not hold if a program writes control characters or bytes that aren't ASCII into the middle of the question |
 | `ModeLatch::feed` and what it calls | the modes after any bytes are those of the table in `proof/modes/specs/Lib.antt`, applied byte by byte: so it makes no difference where the output is cut into pieces |
 | `Tokenizer::next` and what it calls, in tarae-vt | no output of a program makes it panic, and it keeps at most 16 KiB of an OSC. It gives the first token of the table in `proof/token/specs/Lib.antt`, applied byte by byte, and says how many bytes that took: so it makes no difference where the output is cut into pieces |
 | `StatusTable::stated`, `decider` and what they call, in tarae-vt | what a hook reported counts before what the program says, and that before the shell's marks. Of the program's tasks the first that is blocked decides, then the first that works, then the first that failed, then the root, then the first that is done. That `aggregate` puts the two together is tested, not proved |
@@ -36,7 +37,7 @@ A proof of a function also means that it doesn't panic: no index out of range, n
 | `Parser::number` and what it calls | what it accepts is a number of JSON, and what it gives is worth what the text says: an integer from -2^63 to 2^64 - 1 is exact, but for -0, and anything else is the finite `f64` that is nearest. That it refuses only what is none is tested, not proved |
 | `resume::read` and what it calls | no report of OSC 7577 makes it panic, whatever is in it, and neither does the hash over it. That it refuses what the protocol wants refused, and that the hash is SHA-256, is tested, not proved |
 
-Each of them was also broken on purpose, in 195 places altogether that `proof/*/broken` lists, and the proof of the
+Each of them was also broken on purpose, in 225 places altogether that `proof/*/broken` lists, and the proof of the
 broken code was refused each time: a contract that says nothing would have let it pass.
 
 ## Assumed
@@ -65,11 +66,24 @@ broken code was refused each time: a contract that says nothing would have let i
 What the JSON parser makes of arrays and objects, and what the writer gives (against `serde_json`, with random and broken input), what the scanner makes of
 the tokens, how a report of OSC 7501 is read and kept, the snapshots, and the decisions of the keeper, the daemon and the link between them.
 
+## What stands in the way
+
+- **The values of JSON's arrays and objects.** Rattle's specs can't look into a type that contains itself through a
+  `BTreeMap`, as `Value` does. In the first of these a spec can name `Leaf`, in the second it is not there:
+
+  ```rust
+  pub enum Tree { Leaf(u8), Node(Vec<Tree>) }
+  pub enum Tree { Leaf(u8), Node(BTreeMap<u8, Tree>) }
+  ```
+
+- **That the JSON parser ends.** It drops what it has read when the text turns out wrong, and for a type that contains
+  itself through a `Vec` Rattle derives no drop that is known to end. The parser is `#[partial]` for that.
+
 ## Running it
 
 ```sh
 python3 tools/prove.py              # everything in proof/
-python3 tools/prove.py ring         # one of wire, ring, modes, json, token, resume, status, queue, held
+python3 tools/prove.py ring         # one of wire, ring, modes, json, token, resume, status, queue, held, filter
 python3 tools/prove.py --broken     # breaks the code and expects a refusal
 ```
 
