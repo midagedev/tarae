@@ -22,7 +22,7 @@ use crate::behind::Behind;
 use crate::bell::Bell;
 use crate::draft::Draft;
 use crate::link::{Heard, Link};
-use crate::sys::proc::Processes;
+use crate::sys::{self, proc::Processes};
 use crate::wire::Spec;
 
 const SCROLLBACK_LINES: usize = 10_000;
@@ -502,6 +502,7 @@ impl Session {
             }
         }
         state.last_checkpoint = state.pos;
+        sys::release_kept();
     }
 
     fn descendant_pids(&self) -> HashSet<i32> {

@@ -8,3 +8,11 @@ pub mod listener;
 pub mod proc;
 pub mod pty;
 pub mod start;
+
+/// Gives the memory that the allocator keeps for later back to the system. To be called after something large that isn't
+/// needed all the time. Rattle's allocator keeps up to 64 MiB of each freed block, and can be told. For the others there is
+/// nothing to do.
+pub fn release_kept() {
+    #[cfg(feature = "rattle")]
+    std::alloc::release_kept();
+}

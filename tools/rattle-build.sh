@@ -71,7 +71,8 @@ case $program in
   tarae | same)
     ring
     screen
-    compile tarae "$here/crates/tarae/src/lib.rs" "${environment[@]}"
+    # The feature: its library can be asked to give memory back.
+    compile tarae "$here/crates/tarae/src/lib.rs" "${environment[@]}" --feature tarae/rattle
     if [ "$program" = tarae ]; then main tarae/src/main.rs; else main tarae/examples/same.rs; fi
     ;;
   peer) ring; main tarae-ring/examples/peer.rs ;;

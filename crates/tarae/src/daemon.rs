@@ -22,7 +22,7 @@ use crate::json::{self, Value, json};
 use crate::session::{Follow, LABEL_FILE, Revision, Session, View, blocked_kind, task_state};
 use crate::sys::listener::Listener;
 use crate::sys::proc::Processes;
-use crate::sys::{c, pty, start};
+use crate::sys::{self, c, pty, start};
 use crate::wire::{self, Spec, from_client, to_client};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -31,6 +31,9 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// comes back after a daemon's death depends on the checkpoints.
 const RING_BYTES: u64 = 2 << 20;
 const CHECKPOINT_BYTES: u64 = 512 << 10;
+/// A picture from here on is worth giving its memory back for: sessions are attached to one after the other, each on a
+/// thread of its own.
+const LARGE: usize = 256 << 10;
 
 struct Daemon {
     home: PathBuf,
@@ -828,7 +831,12 @@ fn attach(
             send(to_client::PICTURE, &about)?;
         }
         send(to_client::REPAINT, &picture.bytes)?;
-        io::Result::Ok(picture.pos)
+        let (pos, large) = (picture.pos, picture.bytes.len() >= LARGE);
+        drop(picture);
+        if large {
+            sys::release_kept();
+        }
+        io::Result::Ok(pos)
     };
     let mut pos = repaint(&mut send)?;
     let mut buf = vec![0u8; 64 << 10];
