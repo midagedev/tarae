@@ -105,6 +105,19 @@ advances `answered` in the shared mapping before it writes a reply, never answer
 answers one it meets while replaying history: a query the program asked while the daemon was away stays
 unanswered, which a program handles, rather than arriving late in its input box, which it does not.
 
+### Colours
+
+Agents ask for the background (OSC 11) as they start and choose their colours by the answer. The daemon answers, often
+with nobody attached, so whoever draws the sessions says once for all of them what they look like: `colors` with
+`foreground`, `background` and `cursor` as `#rrggbb`, and `dark`, true or false. What was said last counts. It is kept in the
+file `colors` of the runtime directory for the next daemon. Until somebody has said it, the answer is light grey on nearly black, and
+`CSI ? 996 n` (is it dark?) gets none.
+
+A program that turned mode 2031 on is told when dark becomes light or back: once, by the daemon, attached or not. Another
+theme that is as dark isn't told, as the mode has no words for that. A client whose terminal reports the change by itself, as
+the one around `tarae attach` does, still may; the daemon passes on whichever comes first and drops the same said again. The mode is
+part of a checkpoint, so the next daemon knows who wants to hear. Only if it finds no checkpoint in the ring does it not.
+
 ### Pictures
 
 The core keeps what a program shows with kitty's graphics protocol, sixel or iTerm2's `File=`, up to 32 MiB for a session,
@@ -234,7 +247,7 @@ in `ps`. Records from before this had everything; a daemon that finds one writes
 matter: see the ring's file above.
 
 Methods: `session.run`, `list`, `get`, `read`, `paste`, `send`, `keys`, `signal`, `resize`, `wait`, `kill`,
-`remove`, `label`, `events`, `attach`. The CLI is a thin client of the same socket; there is no second
+`remove`, `label`, `colors`, `events`, `attach`. The CLI is a thin client of the same socket; there is no second
 way in.
 
 `attach` answers with a snapshot — the escape sequences that paint the current screen and modes — and then streams from

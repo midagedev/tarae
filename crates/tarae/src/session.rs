@@ -19,8 +19,8 @@ use tarae_vt::{
 };
 
 use crate::behind::Behind;
-use crate::bell::Bell;
 use crate::draft::Draft;
+use crate::host::Host;
 use crate::json::Value;
 use crate::link::{Heard, Link};
 use crate::resume::Resume;
@@ -56,8 +56,8 @@ pub struct Session {
     arrived: Condvar,
     /// Signalled whenever the screen, the status or the life of the session changed.
     changed: Condvar,
-    /// The same for whoever follows all sessions.
-    bell: Arc<Bell>,
+    /// Its bell is the same for whoever follows all sessions.
+    host: Arc<Host>,
     keeper: Arc<Link>,
     epoch: Instant,
     /// People attached right now.
@@ -130,6 +130,8 @@ struct State {
     told: u64,
     last_checkpoint: u64,
     draft: Draft,
+    /// Whether the terminal is dark, as the program heard it last or could have asked. `None` if nobody has said it.
+    heard_dark: Option<bool>,
 }
 
 impl State {
@@ -190,10 +192,10 @@ impl Session {
         label: Option<String>,
         dir: PathBuf,
         spec: Spec,
-        bell: Arc<Bell>,
+        host: Arc<Host>,
         resume_token: Option<String>,
     ) -> io::Result<Arc<Session>> {
-        Self::open(id, label, dir, spec, bell, true, resume_token)
+        Self::open(id, label, dir, spec, host, true, resume_token)
     }
 
     /// Attaches to a session found on disk after a daemon start: what the ring already holds is history.
@@ -202,9 +204,9 @@ impl Session {
         label: Option<String>,
         dir: PathBuf,
         spec: Spec,
-        bell: Arc<Bell>,
+        host: Arc<Host>,
     ) -> io::Result<Arc<Session>> {
-        Self::open(id, label, dir, spec, bell, false, None)
+        Self::open(id, label, dir, spec, host, false, None)
     }
 
     fn open(
@@ -212,7 +214,7 @@ impl Session {
         label: Option<String>,
         dir: PathBuf,
         spec: Spec,
-        bell: Arc<Bell>,
+        host: Arc<Host>,
         fresh: bool,
         resume_token: Option<String>,
     ) -> io::Result<Arc<Session>> {
@@ -229,10 +231,12 @@ impl Session {
         let keeper = Link::new(UnixStream::connect(&spec.socket).ok())?;
 
         let view = read_view(&dir).unwrap_or_default();
+        let colors = *host.colors();
         let new_term = |cols, rows| {
             let mut term = Terminal::new(cols, rows, SCROLLBACK_LINES);
             term.set_images(view.images);
             term.set_cell_size(view.cell);
+            term.set_default_colors(colors.unwrap_or_default());
             term
         };
         let mut term = new_term(spec.cols, spec.rows);
@@ -301,12 +305,13 @@ impl Session {
                 told: 0,
                 last_checkpoint: last_checkpoint.unwrap_or(pos),
                 draft: Draft::default(),
+                heard_dark: colors.and_then(|colors| colors.dark),
             }),
             turn: Mutex::new(()),
             fed: Mutex::new(Fed { pos, ended: false }),
             arrived: Condvar::new(),
             changed: Condvar::new(),
-            bell,
+            host,
             keeper,
             epoch: Instant::now(),
             attached: AtomicUsize::new(0),
@@ -369,7 +374,7 @@ impl Session {
     /// Tells whoever waits for the screen, the status or the life of the session.
     fn has_changed(&self) {
         self.changed.notify_all();
-        self.bell.ring();
+        self.host.bell.ring();
     }
 
     /// Follows the ring for the life of the session.
@@ -695,7 +700,7 @@ impl Session {
     pub fn input(&self, bytes: &[u8]) -> io::Result<()> {
         let stuck = self.keeper.is_backed_up();
         self.has_input();
-        self.bell.ring();
+        self.host.bell.ring();
         self.keeper.input(bytes)?;
         if !stuck {
             // What the keeper has outlives this daemon. It takes it at once, unless it is an old one whose program
@@ -712,13 +717,20 @@ impl Session {
     pub fn typed_by_person(&self, bytes: &[u8], left: impl Fn() -> bool) -> io::Result<()> {
         {
             let mut state = self.lock();
+            // A terminal around `tarae attach` says by itself when it turns dark or light. If the daemon has said the same
+            // already, the program doesn't get it twice.
+            if let Some(dark) = tarae_vt::dark_in_report(bytes)
+                && state.heard_dark.replace(dark) == Some(dark)
+            {
+                return Ok(());
+            }
             // A key pressed at a permission prompt picks an answer; it is not the start of a message.
             if state.term.status().state != SessionState::Blocked {
                 state.draft.typed(bytes);
             }
         }
         self.has_input();
-        self.bell.ring();
+        self.host.bell.ring();
         loop {
             match self.keeper.input(bytes) {
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock && !left() => {
@@ -850,6 +862,29 @@ impl Session {
             now.save(&self.dir);
         }
         out
+    }
+
+    /// Takes over the colours that the host has now. A program that wants to know (mode 2031) is told if they turned from
+    /// dark to light or back.
+    pub fn recolor(&self) {
+        let colors = self.host.colors();
+        let Some(now) = *colors else {
+            return;
+        };
+        let mut state = self.lock();
+        // First, as the program asks for them once it is told.
+        state.term.set_default_colors(now);
+        let Some(dark) = now.dark else {
+            return;
+        };
+        // Until somebody said them, programs were answered with colours that are dark.
+        if state.heard_dark.unwrap_or(true) != dark
+            && state.term.modes().color_scheme_reports
+            && self.keeper.input(tarae_vt::dark_report(dark)).is_err()
+        {
+            return;
+        }
+        state.heard_dark = Some(dark);
     }
 
     pub fn resize(&self, cols: u16, rows: u16) -> io::Result<()> {

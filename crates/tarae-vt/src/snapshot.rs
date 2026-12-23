@@ -362,6 +362,7 @@ pub(crate) fn build(dump: &ScreenDump, modes: &Modes, title: &str) -> Vec<u8> {
     writer.private_mode(1007, modes.alternate_scroll, true);
     writer.private_mode(1004, modes.focus_reporting, false);
     writer.private_mode(2004, modes.bracketed_paste, false);
+    writer.private_mode(2031, modes.color_scheme_reports, false);
     writer.kitty_keyboard(&dump.kitty_stack);
     if !title.is_empty() {
         let _ = write!(writer.out, "\x1b]2;{title}\x1b\\");
@@ -412,6 +413,7 @@ mod tests {
             bracketed_paste: false,
             alt_screen: false,
             focus_reporting: false,
+            color_scheme_reports: false,
             cursor_visible: true,
             mouse: MouseMode::Off,
             mouse_sgr: false,

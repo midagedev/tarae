@@ -61,6 +61,8 @@ pub struct Modes {
     pub alt_screen: bool,
     /// Mode 1004.
     pub focus_reporting: bool,
+    /// Mode 2031: the program wants to be told when the colours turn from dark to light or back. Doing that is the caller's.
+    pub color_scheme_reports: bool,
     /// Mode 25.
     pub cursor_visible: bool,
     pub mouse: MouseMode,
@@ -95,6 +97,7 @@ impl Default for Modes {
             bracketed_paste: false,
             alt_screen: false,
             focus_reporting: false,
+            color_scheme_reports: false,
             cursor_visible: true,
             mouse: MouseMode::Off,
             mouse_sgr: false,
@@ -144,6 +147,8 @@ pub struct DefaultColors {
     pub foreground: (u8, u8, u8),
     pub background: (u8, u8, u8),
     pub cursor: (u8, u8, u8),
+    /// Whether they are light on dark, answered to `CSI ? 996 n`. While it is `None` there is no answer.
+    pub dark: Option<bool>,
 }
 
 impl Default for DefaultColors {
@@ -153,8 +158,27 @@ impl Default for DefaultColors {
             foreground: (0xd8, 0xd8, 0xd8),
             background: (0x18, 0x18, 0x18),
             cursor: (0xd8, 0xd8, 0xd8),
+            dark: None,
         }
     }
+}
+
+/// What a program is told of the colours when it asks, and by itself under mode 2031.
+#[must_use]
+pub fn dark_report(dark: bool) -> &'static [u8] {
+    if dark {
+        b"\x1b[?997;1n"
+    } else {
+        b"\x1b[?997;2n"
+    }
+}
+
+/// What such a report says, if `bytes` are one and nothing else.
+#[must_use]
+pub fn dark_in_report(bytes: &[u8]) -> Option<bool> {
+    [true, false]
+        .into_iter()
+        .find(|dark| dark_report(*dark) == bytes)
 }
 
 /// How [`Terminal::text`] renders.
@@ -445,7 +469,7 @@ impl Terminal {
         self.tokens.is_inside() || incomplete_utf8_tail(&self.tail) > 0
     }
 
-    /// Sets the colours answered to OSC 10/11/12 queries.
+    /// Sets the colours answered to OSC 10/11/12 and `CSI ? 996 n` queries.
     pub fn set_default_colors(&mut self, colors: DefaultColors) {
         self.scan.colors = colors;
     }
@@ -557,6 +581,7 @@ fn mode_value(modes: &Modes, private: bool, mode: u16) -> Option<bool> {
         1049 => modes.alt_screen,
         2004 => modes.bracketed_paste,
         2026 => modes.synchronized_output,
+        2031 => modes.color_scheme_reports,
         _ => return None,
     })
 }

@@ -193,7 +193,7 @@ fn state(rows_floor: u16) -> impl Strategy<Value = Vec<u8>> {
         1 => Just(b"\x1b[r".to_vec()),
         3 => prop::sample::select(vec!["\x1b7", "\x1b8", "\x1b[s", "\x1b[u"]).prop_map(|text| text.as_bytes().to_vec()),
         3 => prop::sample::select(vec!["\x1b[?1049h", "\x1b[?1049l"]).prop_map(|text| text.as_bytes().to_vec()),
-        6 => (prop::sample::select(vec![1u16, 7, 25, 1000, 1002, 1003, 1004, 1005, 1006, 1007, 2004, 2026, 2027, 1048]), any::<bool>())
+        6 => (prop::sample::select(vec![1u16, 7, 25, 1000, 1002, 1003, 1004, 1005, 1006, 1007, 2004, 2026, 2027, 2031, 1048]), any::<bool>())
             .prop_map(|(mode, on)| format!("\x1b[?{mode}{}", if on { 'h' } else { 'l' }).into_bytes()),
         1 => (prop::sample::select(vec![4u16, 20]), any::<bool>()).prop_map(|(mode, on)| format!("\x1b[{mode}{}", if on { 'h' } else { 'l' }).into_bytes()),
         1 => prop::sample::select(vec!["\x1b=", "\x1b>", "\x1b(0", "\x1b(B", "\x1b(A", "\x1b)0", "\x1b*0", "\x1b+A", "\x1b[!p", "\x1b[<u", "\x1b[<2u"]).prop_map(|text| text.as_bytes().to_vec()),

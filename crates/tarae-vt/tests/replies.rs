@@ -190,6 +190,7 @@ fn configured_colours_are_the_ones_reported() {
         foreground: (0x01, 0x23, 0x45),
         background: (0xff, 0xff, 0xff),
         cursor: (0xab, 0xcd, 0xef),
+        dark: Some(false),
     });
     let got = replies(&term.feed(b"\x1b]10;?\x07\x1b]11;?\x07\x1b]12;?\x07", true, 0));
     assert_eq!(
@@ -200,6 +201,25 @@ fn configured_colours_are_the_ones_reported() {
             "\x1b]12;rgb:abab/cdcd/efef\x07"
         ]
     );
+}
+
+#[test]
+fn whether_it_is_dark_is_answered_only_once_it_is_known() {
+    let mut term = Terminal::new(80, 24, 0);
+    let ask = b"\x1b[?996n";
+    assert!(replies(&term.feed(ask, true, 0)).is_empty());
+    for (dark, want) in [(true, "\x1b[?997;1n"), (false, "\x1b[?997;2n")] {
+        term.set_default_colors(DefaultColors {
+            dark: Some(dark),
+            ..DefaultColors::default()
+        });
+        assert_eq!(replies(&term.feed(ask, true, 0)), [want]);
+        assert!(replies(&term.feed(ask, false, 0)).is_empty(), "history");
+        assert_eq!(tarae_vt::dark_in_report(want.as_bytes()), Some(dark));
+    }
+    // Without the question mark it is no such question, and a report with more around it is no report.
+    assert!(replies(&term.feed(b"\x1b[996n", true, 0)).is_empty());
+    assert_eq!(tarae_vt::dark_in_report(b"\x1b[?997;1nx"), None);
 }
 
 /// A stream with every query tarae answers.
