@@ -101,6 +101,27 @@ advances `answered` in the shared mapping before it writes a reply, never answer
 answers one it meets while replaying history: a query the program asked while the daemon was away stays
 unanswered, which a program handles, rather than arriving late in its input box, which it does not.
 
+### Pictures
+
+The core keeps what a program shows with kitty's graphics protocol, sixel or iTerm2's `File=`, up to 32 MiB for a session,
+whether anybody can see it or not: the next client may. What a program is *told* depends on who is attached, because a
+program that hears yes sends pictures instead of its text fallback:
+
+- A client says in `attach` that it draws pictures (`images: true`) and how large a cell is (`cell_width`, `cell_height`, in
+  pixels). `session.run` takes the same, for a program that asks before anybody has attached.
+- Pictures work while every client that types says so. Then the device attributes have the `4` of sixel, and commands of
+  kitty's protocol and XTSMGRAPHICS are answered. Otherwise neither is: that is how a terminal without them behaves.
+  `tarae attach` says nothing, as it doesn't know what the terminal around it can do, so there the answer is no.
+- `CSI 14 t` and `CSI 16 t` are answered once a cell's size is known, by the client that spoke last.
+- When everybody has left, what was last true stays so, also for the next daemon, which reads it from the file `view`. So a
+  program that was told yes can get a client later that draws nothing. It isn't told, as no protocol has a message for that.
+- A client with `images` gets the pictures in its snapshot, the newest 16 MiB of each screen, as commands of kitty's
+  protocol. One of them has a key of the core's own (`B=1`, a picture that is the content of its cells), so such a client
+  has to have the same core. A checkpoint has room for 192 KiB. After a daemon's restart larger ones come back only if the
+  ring still has them.
+- A new size in pixels is a frame of its own, before the older one with columns and rows: whoever doesn't know it skips it,
+  and whoever does ignores the second. The program gets one SIGWINCH.
+
 The emulator is touched by one file (`core.rs`), so the core can be replaced without touching the rest.
 
 The emulator core, yeoul, is the binary's only dependency from outside this repository: the C library's functions it calls are declared in `sys/c.rs` and in

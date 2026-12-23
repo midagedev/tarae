@@ -24,6 +24,7 @@
 
 mod cell;
 mod core;
+mod picture;
 mod scan;
 mod snapshot;
 mod status;
@@ -237,7 +238,11 @@ impl Terminal {
             let Some(deferred) = self.scan.token(token, &mut sink) else {
                 continue;
             };
-            if deferred == Deferred::KittyPush {
+            if deferred == Deferred::Graphics {
+                for reply in self.core.feed_graphics(&bytes[fed..at]) {
+                    out.push(Effect::Reply(reply.into_bytes()));
+                }
+            } else if deferred == Deferred::KittyPush {
                 // Programs that push and never pop are cut off here: a push too many reaches the core as a
                 // cancelled sequence.
                 self.core.feed(&bytes[fed..at - 1]);
@@ -265,6 +270,20 @@ impl Terminal {
                     out.push(Effect::ModesChanged(modes));
                 }
                 return;
+            }
+            Deferred::Graphics => return,
+            Deferred::PixelSize { cell } => {
+                let Some((width, height)) = self.core.cell_size() else {
+                    return;
+                };
+                let (cols, rows) = self.core.size();
+                let (width, height) = (u32::from(width), u32::from(height));
+                if cell {
+                    format!("\x1b[6;{height};{width}t")
+                } else {
+                    let (width, height) = (width * u32::from(cols), height * u32::from(rows));
+                    format!("\x1b[4;{height};{width}t")
+                }
             }
             Deferred::CursorPosition { private } => {
                 let (col, row) = self.core.cursor();
@@ -428,6 +447,19 @@ impl Terminal {
         self.scan.colors = colors;
     }
 
+    /// Whether programs are told that they can show pictures (kitty's graphics protocol, sixel): in the device
+    /// attributes and by an answer to graphics commands. Not at first. The pictures themselves are kept either way.
+    pub fn set_images(&mut self, images: bool) {
+        self.scan.images = images;
+    }
+
+    /// Sets the size of a cell in pixels, `None` for one that is not known. Pictures take as many cells as it says, and
+    /// programs that ask for sizes in pixels get no answer without it.
+    pub fn set_cell_size(&mut self, cell: Option<(u16, u16)>) {
+        self.core
+            .set_cell_size(cell.filter(|(width, height)| *width > 0 && *height > 0));
+    }
+
     /// Escape sequences that rebuild this terminal's screen in another one.
     ///
     /// Fed to a fresh [`Terminal`] of the same size (`live == false`), or written to a real terminal, they
@@ -455,11 +487,28 @@ impl Terminal {
     ///   next one, which only a restored cursor (DECRC) can be. The snapshot then sends a wide character to the
     ///   last column with autowrap off, which this core drops and another terminal may draw;
     /// * a sequence the stream stands in the middle of — see [`Terminal::mid_sequence`];
+    /// * pictures, which [`Terminal::snapshot_with_images`] has;
     /// * the program status: it is not screen state, see [`Terminal::restore_status`].
     #[must_use]
     pub fn snapshot(&self, opts: SnapshotOpts) -> Vec<u8> {
+        self.snapshot_with_images(opts, 0)
+    }
+
+    /// Whether the program has sent any pictures that are still kept.
+    #[must_use]
+    pub fn has_images(&self) -> bool {
+        self.core.has_images()
+    }
+
+    /// The same with pictures, at most `image_bytes` of them for each screen, those that were placed last first. It is
+    /// for a client with the core of this crate, as it has a key of that in kitty's commands.
+    ///
+    /// Not reproduced: a picture on the alternate screen while the main one is active; one that has not come whole; and to
+    /// the pixel, a piece of a scaled one that something else has overwritten a part of.
+    #[must_use]
+    pub fn snapshot_with_images(&self, opts: SnapshotOpts, image_bytes: usize) -> Vec<u8> {
         snapshot::build(
-            &self.core.dump(opts.history_lines),
+            &self.core.dump(opts.history_lines, image_bytes),
             &self.modes(),
             &self.scan.title,
         )

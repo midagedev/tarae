@@ -22,6 +22,10 @@ pub(crate) enum Deferred {
     KittyKeyboard,
     /// `CSI 18 t`.
     TextAreaSize,
+    /// `CSI 14 t` for the text area, `CSI 16 t` for a cell.
+    PixelSize { cell: bool },
+    /// A command of kitty's graphics protocol, which the core answers.
+    Graphics,
     /// `CSI > flags u`: a push onto the kitty keyboard stack. The one sequence the core is not handed whole:
     /// `Terminal::feed` holds its final byte back until it has decided whether the stack may grow.
     KittyPush,
@@ -38,6 +42,8 @@ pub(crate) struct ScanState {
     /// The status last announced, so an [`Effect::Status`] is emitted only on change.
     pub announced: ProgramStatus,
     pub colors: DefaultColors,
+    /// Whether programs are told that they can show pictures.
+    pub images: bool,
 }
 
 impl ScanState {
@@ -49,6 +55,7 @@ impl ScanState {
             status: StatusTable::default(),
             announced: ProgramStatus::default(),
             colors: DefaultColors::default(),
+            images: false,
         }
     }
 
@@ -142,6 +149,7 @@ impl ScanState {
                 sink.out.push(Effect::Bell);
                 None
             }
+            Token::Graphics => (sink.live && self.images).then_some(Deferred::Graphics),
             Token::Osc { text, bell } => {
                 self.osc(text, bell, sink);
                 None
@@ -159,6 +167,7 @@ impl ScanState {
                         | Deferred::ModeReport { .. }
                         | Deferred::KittyKeyboard
                         | Deferred::TextAreaSize
+                        | Deferred::PixelSize { .. }
                 );
                 // Nothing to work out for a query that gets no reply.
                 (sink.live || !query).then_some(deferred)
@@ -256,6 +265,10 @@ impl ScanState {
     ) -> Option<Deferred> {
         let first = params.get(0);
         match (private, intermediates, last) {
+            // A VT220 with colour, and with sixel.
+            (0, [], b'c') if first == 0 && self.images => {
+                sink.reply(b"\x1b[?62;4;22c".to_vec());
+            }
             (0, [], b'c') if first == 0 => sink.reply(b"\x1b[?62;22c".to_vec()),
             (b'>', [], b'c') if first == 0 => sink.reply(b"\x1b[>1;0;0c".to_vec()),
             (0, [], b'n') if first == 5 => sink.reply(b"\x1b[0n".to_vec()),
@@ -268,6 +281,14 @@ impl ScanState {
                 return Some(Deferred::ModeReport {
                     private: private != 0,
                     mode: first,
+                });
+            }
+            // XTSMGRAPHICS: how many colours a sixel picture can have, and how large it can be, to be read only.
+            (b'?', [], b'S') if self.images && matches!(first, 1 | 2) => {
+                let most = if first == 1 { "1024" } else { "10000;10000" };
+                sink.reply(match params.get(1) {
+                    1 | 4 => format!("\x1b[?{first};0;{most}S").into_bytes(),
+                    _ => format!("\x1b[?{first};3S").into_bytes(),
                 });
             }
             (b'>', [], b'q') if first == 0 => {
@@ -284,6 +305,7 @@ impl ScanState {
             | (b'?', [], b'r')
             | (0, [b'!'], b'p') => return Some(Deferred::ModesMayHaveChanged),
             (0, [], b't') => match first {
+                14 | 16 => return Some(Deferred::PixelSize { cell: first == 16 }),
                 18 => return Some(Deferred::TextAreaSize),
                 22 if matches!(params.get(1), 0 | 2) => {
                     if self.title_stack.len() == MAX_TITLE_STACK {

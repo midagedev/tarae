@@ -26,6 +26,10 @@ const SCROLLBACK_LINES: usize = 10_000;
 /// How many lines above the screen a checkpoint carries: the first of these that fits, and the screen alone if none
 /// does.
 const CHECKPOINT_HISTORY: [usize; 6] = [2_000, 1_000, 500, 250, 125, 0];
+/// How many bytes of pictures an attaching client gets, the newest first. As base64 they are a third more.
+const CLIENT_IMAGES: usize = 16 << 20;
+/// The same for a checkpoint, which has half a megabyte for everything.
+const CHECKPOINT_IMAGES: usize = 192 << 10;
 
 pub struct Session {
     pub id: String,
@@ -47,6 +51,36 @@ pub struct Session {
     epoch: Instant,
     /// People attached right now.
     pub attached: AtomicUsize,
+    viewers: Mutex<Viewers>,
+}
+
+/// What a client says about how it draws. Programs are told that pictures work only by its word.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct View {
+    /// It draws pictures: kitty's, sixel and iTerm2's.
+    pub images: bool,
+    /// The size of a cell in pixels.
+    pub cell: Option<(u16, u16)>,
+}
+
+/// The clients that type and give the session its size.
+#[derive(Default)]
+struct Viewers {
+    here: Vec<(u64, View)>,
+    next: u64,
+    /// What holds for the program. Once all have left it stays, as the program was told so.
+    now: View,
+}
+
+impl Viewers {
+    fn settle(&mut self) {
+        if let Some((_, last)) = self.here.last() {
+            self.now = View {
+                images: self.here.iter().all(|(_, view)| view.images),
+                cell: last.cell,
+            };
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -163,7 +197,14 @@ impl Session {
         let reader = Reader::open(&backing)?;
         let keeper = Link::new(UnixStream::connect(&spec.socket).ok())?;
 
-        let mut term = Terminal::new(spec.cols, spec.rows, SCROLLBACK_LINES);
+        let view = read_view(&dir).unwrap_or_default();
+        let new_term = |cols, rows| {
+            let mut term = Terminal::new(cols, rows, SCROLLBACK_LINES);
+            term.set_images(view.images);
+            term.set_cell_size(view.cell);
+            term
+        };
+        let mut term = new_term(spec.cols, spec.rows);
         let head = reader.head();
         let oldest = reader.oldest();
         let (mut pos, mut partial, mut history_cut) = (0, false, false);
@@ -174,7 +215,7 @@ impl Session {
                 .and_then(|(at, payload)| Some((*at, decode_checkpoint(payload)?)));
             match restored {
                 Some((at, (cols, rows, snapshot))) if at >= oldest && at <= head => {
-                    term = Terminal::new(cols, rows, SCROLLBACK_LINES);
+                    term = new_term(cols, rows);
                     term.feed(snapshot, false, 0);
                     pos = at;
                     // As many lines above the screen as one could have: there may have been more.
@@ -223,6 +264,10 @@ impl Session {
             keeper,
             epoch: Instant::now(),
             attached: AtomicUsize::new(0),
+            viewers: Mutex::new(Viewers {
+                now: view,
+                ..Viewers::default()
+            }),
         });
         let pump = Arc::clone(&session);
         std::thread::Builder::new()
@@ -351,9 +396,13 @@ impl Session {
         }
         let (cols, rows) = state.term.size();
         let room = self.spec.checkpoint_bytes as usize;
+        // With its pictures, if there are any and that fits, and otherwise without.
+        let pictures = state.term.has_images();
+        let with_them = pictures.then_some((CHECKPOINT_HISTORY[0], CHECKPOINT_IMAGES));
+        let without = CHECKPOINT_HISTORY.into_iter().map(|lines| (lines, 0));
         // Lines and bytes of the last one that was too large.
         let mut refused: Option<(usize, usize)> = None;
-        for history_lines in CHECKPOINT_HISTORY {
+        for (history_lines, images) in with_them.into_iter().chain(without) {
             // Not made only to be refused as well: making one takes milliseconds that the program's output waits.
             let expected = refused.map_or(0, |(lines, bytes)| bytes / lines * history_lines);
             if history_lines > 0 && expected > room {
@@ -362,13 +411,17 @@ impl Session {
             let mut payload = Vec::new();
             payload.extend_from_slice(&cols.to_le_bytes());
             payload.extend_from_slice(&rows.to_le_bytes());
-            payload.extend_from_slice(&state.term.snapshot(SnapshotOpts { history_lines }));
+            let opts = SnapshotOpts { history_lines };
+            payload.extend_from_slice(&state.term.snapshot_with_images(opts, images));
             // A daemon that comes back must still know the program is at a question.
             payload.extend_from_slice(&state.term.status().replay());
             if self.reader.write_checkpoint(state.pos, &payload).is_ok() {
                 break;
             }
-            refused = Some((history_lines.max(1), payload.len()));
+            // How large it was because of its pictures says nothing about the lines.
+            if images == 0 {
+                refused = Some((history_lines.max(1), payload.len()));
+            }
         }
         state.last_checkpoint = state.pos;
     }
@@ -507,12 +560,15 @@ impl Session {
         self.lock().draft.present()
     }
 
-    /// What paints the current screen, with up to `history_lines` of what scrolled off it.
-    pub fn picture(&self, history_lines: usize) -> Picture {
+    /// What paints the current screen, with up to `history_lines` of what scrolled off it, and with its pictures for a
+    /// client that draws those.
+    pub fn picture(&self, history_lines: usize, images: bool) -> Picture {
+        let image_bytes = if images { CLIENT_IMAGES } else { 0 };
         let take = |state: &State| {
             let (cols, rows) = state.term.size();
+            let opts = SnapshotOpts { history_lines };
             Picture {
-                bytes: state.term.snapshot(SnapshotOpts { history_lines }),
+                bytes: state.term.snapshot_with_images(opts, image_bytes),
                 cols,
                 rows,
                 pos: state.pos,
@@ -578,8 +634,58 @@ impl Session {
         self.arrived.notify_all();
     }
 
+    fn viewers(&self) -> MutexGuard<'_, Viewers> {
+        self.viewers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// A client that types has joined. Returns its number for [`Session::looks`] and [`Session::leaves`].
+    pub fn joins(&self, view: View) -> u64 {
+        self.change_view(|viewers| {
+            viewers.next += 1;
+            viewers.here.push((viewers.next, view));
+            viewers.next
+        })
+    }
+
+    /// The size of a cell in a client's window is now this one.
+    pub fn looks(&self, client: u64, cell: Option<(u16, u16)>) {
+        self.change_view(|viewers| {
+            // What was said last counts, as with the size of the session.
+            if let Some(at) = viewers.here.iter().position(|(it, _)| *it == client) {
+                let (_, view) = viewers.here.remove(at);
+                viewers.here.push((client, View { cell, ..view }));
+            }
+        });
+    }
+
+    pub fn leaves(&self, client: u64) {
+        self.change_view(|viewers| viewers.here.retain(|(it, _)| *it != client));
+    }
+
+    fn change_view<T>(&self, change: impl FnOnce(&mut Viewers) -> T) -> T {
+        let mut viewers = self.viewers();
+        let before = viewers.now;
+        let out = change(&mut viewers);
+        viewers.settle();
+        let now = viewers.now;
+        if now != before {
+            let mut state = self.lock();
+            state.term.set_images(now.images);
+            state.term.set_cell_size(now.cell);
+            drop(state);
+            // The next daemon must not tell the program something else.
+            now.save(&self.dir);
+        }
+        out
+    }
+
     pub fn resize(&self, cols: u16, rows: u16) -> io::Result<()> {
-        self.keeper.resize(cols, rows)?;
+        let cell = self.viewers().now.cell;
+        let all = |cell: u16, count: u16| cell.saturating_mul(count);
+        let pixels = cell.map(|(width, height)| (all(width, cols), all(height, rows)));
+        self.keeper.resize(cols, rows, pixels)?;
         self.lock().term.resize(cols, rows);
         Ok(())
     }
@@ -896,6 +1002,28 @@ pub fn bracketed(text: &str) -> Vec<u8> {
     }
     out.extend_from_slice(CLOSE);
     out
+}
+
+const VIEW_FILE: &str = "view";
+
+impl View {
+    /// Keeps it for whoever opens the session next.
+    pub fn save(self, dir: &std::path::Path) {
+        let (width, height) = self.cell.unwrap_or((0, 0));
+        let text = format!("{} {width} {height}", u8::from(self.images));
+        let _ = std::fs::write(dir.join(VIEW_FILE), text);
+    }
+}
+
+fn read_view(dir: &std::path::Path) -> Option<View> {
+    let text = std::fs::read_to_string(dir.join(VIEW_FILE)).ok()?;
+    let mut fields = text.split(' ').map(|field| field.trim().parse::<u16>());
+    let images = fields.next()?.ok()? != 0;
+    let cell = (fields.next()?.ok()?, fields.next()?.ok()?);
+    Some(View {
+        images,
+        cell: (cell.0 > 0 && cell.1 > 0).then_some(cell),
+    })
 }
 
 const REPORT_FILE: &str = "report";

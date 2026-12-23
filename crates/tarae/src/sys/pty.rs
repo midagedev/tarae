@@ -269,12 +269,13 @@ pub(super) fn set_cloexec(fd: RawFd) -> io::Result<()> {
 }
 
 /// Tells the terminal, and through it the program (SIGWINCH), its new size.
-pub fn resize(master: &OwnedFd, cols: u16, rows: u16) -> io::Result<()> {
+/// `pixels` is its width and height in those, 0 if not known.
+pub fn resize(master: &OwnedFd, cols: u16, rows: u16, pixels: (u16, u16)) -> io::Result<()> {
     let mut size = c::winsize {
         ws_row: rows,
         ws_col: cols,
-        ws_xpixel: 0,
-        ws_ypixel: 0,
+        ws_xpixel: pixels.0,
+        ws_ypixel: pixels.1,
     };
     // SAFETY: TIOCSWINSZ reads one winsize from a valid pointer.
     if unsafe { c::ioctl_winsize(master.as_raw_fd(), c::TIOCSWINSZ, &mut size) } < 0 {

@@ -117,20 +117,30 @@ impl Link {
         self.write(out)
     }
 
-    pub fn resize(self: &Arc<Self>, cols: u16, rows: u16) -> io::Result<()> {
-        let mut payload = [0u8; 4];
-        payload[..2].copy_from_slice(&cols.to_le_bytes());
-        payload[2..].copy_from_slice(&rows.to_le_bytes());
+    /// `pixels` is the size of the whole terminal, if it is known.
+    pub fn resize(
+        self: &Arc<Self>,
+        cols: u16,
+        rows: u16,
+        pixels: Option<(u16, u16)>,
+    ) -> io::Result<()> {
+        // Both frames as one entry of the queue, as they belong together.
+        let mut framed = Vec::new();
+        if let Some((width, height)) = pixels {
+            let size = [cols, rows, width, height].map(u16::to_le_bytes);
+            wire::frame(to_keeper::RESIZE_PIXELS, &size.concat(), &mut framed);
+        }
+        let size = [cols, rows].map(u16::to_le_bytes);
+        wire::frame(to_keeper::RESIZE, &size.concat(), &mut framed);
         let mut out = self.open()?;
         // Somebody who drags a window's edge doesn't fill the queue: a size still to be sent is replaced.
         let untouched = out.frames.len() > 1 || out.sent == 0;
-        match out.frames.back_mut() {
-            Some(last) if untouched && last[0] == to_keeper::RESIZE => {
-                last.clear();
-                wire::frame(to_keeper::RESIZE, &payload, last);
-            }
-            _ => out.push(to_keeper::RESIZE, &payload),
+        let is_size = |kind| matches!(kind, to_keeper::RESIZE | to_keeper::RESIZE_PIXELS);
+        if untouched && out.frames.back().is_some_and(|last| is_size(last[0])) {
+            let last = out.frames.pop_back().map_or(0, |last| last.len());
+            out.left -= last;
         }
+        out.push_framed(framed);
         self.write(out)
     }
 
@@ -209,6 +219,10 @@ impl Out {
     fn push(&mut self, kind: u8, payload: &[u8]) {
         let mut framed = Vec::with_capacity(payload.len() + wire::FRAME_HEADER);
         wire::frame(kind, payload, &mut framed);
+        self.push_framed(framed);
+    }
+
+    fn push_framed(&mut self, framed: Vec<u8>) {
         self.left += framed.len();
         self.frames.push_back(framed);
     }
@@ -387,7 +401,8 @@ mod tests {
                     refused += 1;
                 }
             }
-            link.resize(80, 24 + u16::from(n)).unwrap();
+            let pixels = (n % 3 != 0).then_some((800, 600));
+            link.resize(80, 24 + u16::from(n), pixels).unwrap();
         }
         assert!(refused > 0 && expected.len() > INPUT_MAX - 1_000_000);
         link.input(b"\r").unwrap();

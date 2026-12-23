@@ -105,6 +105,8 @@ struct Keeper {
     master: OwnedFd,
     /// False once the terminal reported end of output.
     master_open: bool,
+    /// The columns and rows of the last size that came with one in pixels, unless another came since.
+    sized_in_pixels: Option<(u16, u16)>,
     child_pid: c::pid_t,
     child_gone: bool,
     listener: Listener,
@@ -176,6 +178,7 @@ impl Keeper {
             modes: 0,
             master: child.master,
             master_open: true,
+            sized_in_pixels: None,
             child_pid: child.pid,
             child_gone: false,
             listener,
@@ -431,7 +434,17 @@ impl Keeper {
             to_keeper::RESIZE if payload.len() == 4 => {
                 let cols = u16::from_le_bytes([payload[0], payload[1]]);
                 let rows = u16::from_le_bytes([payload[2], payload[3]]);
-                let _ = pty::resize(&self.master, cols, rows);
+                // The size in pixels came just before, and setting it to 0 would be another change for the program.
+                if self.sized_in_pixels != Some((cols, rows)) {
+                    self.sized_in_pixels = None;
+                    let _ = pty::resize(&self.master, cols, rows, (0, 0));
+                }
+            }
+            to_keeper::RESIZE_PIXELS if payload.len() == 8 => {
+                let at = |i: usize| u16::from_le_bytes([payload[i], payload[i + 1]]);
+                let (cols, rows) = (at(0), at(2));
+                self.sized_in_pixels = Some((cols, rows));
+                let _ = pty::resize(&self.master, cols, rows, (at(4), at(6)));
             }
             to_keeper::SIGNAL if payload.len() == 4 => {
                 self.signal_program(i32::from_le_bytes([

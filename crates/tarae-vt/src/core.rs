@@ -1,8 +1,9 @@
 //! The emulator core, `yeoul`, as the rest of the crate sees it: bytes in, plain data out.
 
-use yeoul::{Attrs, Charset, Cursor, Grid, Row, Term, char_width};
+use yeoul::{Attrs, Charset, Cursor, Event, Grid, Row, Term, char_width};
 
 use crate::cell::{Cell, Pen};
+use crate::picture::PicturesDump;
 use crate::{Modes, MouseMode};
 
 /// One row of a grid and whether it continues on the next row (soft wrap).
@@ -40,7 +41,7 @@ pub(crate) struct CursorDump {
 }
 
 /// What a snapshot needs of one grid, main or alternate.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(crate) struct GridDump {
     /// Scrollback rows first (oldest first), then the visible rows.
     pub rows: Vec<RowDump>,
@@ -48,9 +49,10 @@ pub(crate) struct GridDump {
     pub saved_cursor: CursorDump,
     /// Origin mode as it was saved with the cursor.
     pub saved_origin: bool,
+    pub pictures: PicturesDump,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(crate) struct ScreenDump {
     /// How many of a grid's rows are visible: the last ones.
     pub screen_rows: usize,
@@ -67,8 +69,14 @@ pub(crate) struct ScreenDump {
     pub grapheme_clusters: bool,
 }
 
+/// The most bytes of pictures that a session keeps.
+const MAX_IMAGE_BYTES: usize = 32 << 20;
+/// The size of a cell in pixels while nobody has said it.
+const CELL: (u16, u16) = (10, 20);
+
 pub(crate) struct Core {
     term: Term,
+    cell: Option<(u16, u16)>,
 }
 
 fn clamp(value: usize) -> u16 {
@@ -170,9 +178,11 @@ fn cursor_dump(cursor: &Cursor) -> CursorDump {
 
 impl Core {
     pub(crate) fn new(cols: u16, rows: u16, scrollback_lines: usize) -> Core {
-        Core {
-            term: Term::new(usize::from(cols), usize::from(rows), scrollback_lines),
-        }
+        let mut term = Term::new(usize::from(cols), usize::from(rows), scrollback_lines);
+        // Also while nobody can see them: the next client may.
+        term.set_image_limit(MAX_IMAGE_BYTES);
+        term.set_cell_size(CELL.0, CELL.1);
+        Core { term, cell: None }
     }
 
     /// Applies `bytes`, which may end anywhere in a sequence.
@@ -180,6 +190,32 @@ impl Core {
         // The core reports titles, bells and replies. The scanner derives all of those from the same bytes: one
         // owner per reply is what makes "exactly one reply per query" true by construction.
         drop(self.term.feed(bytes));
+    }
+
+    /// The same for the end of a graphics command. What the program is told about that, only the core knows: whether the
+    /// picture was good, and is still there.
+    pub(crate) fn feed_graphics(&mut self, bytes: &[u8]) -> Vec<String> {
+        let replies = self.term.feed(bytes).into_iter();
+        let graphics = replies.filter_map(|event| match event {
+            Event::Reply(text) if text.starts_with("\x1b_G") => Some(text),
+            _ => None,
+        });
+        graphics.collect()
+    }
+
+    /// The size of a cell in pixels, if it is known.
+    pub(crate) fn cell_size(&self) -> Option<(u16, u16)> {
+        self.cell
+    }
+
+    pub(crate) fn set_cell_size(&mut self, cell: Option<(u16, u16)>) {
+        self.cell = cell;
+        let (width, height) = cell.unwrap_or(CELL);
+        self.term.set_cell_size(width, height);
+    }
+
+    pub(crate) fn has_images(&self) -> bool {
+        self.term.image_bytes() > 0
     }
 
     pub(crate) fn resize(&mut self, cols: u16, rows: u16) {
@@ -247,10 +283,11 @@ impl Core {
         self.term.grid().kitty_stack().len()
     }
 
-    fn grid_dump(&self, grid: &Grid, history_lines: usize) -> GridDump {
+    fn grid_dump(&self, grid: &Grid, history_lines: usize, image_bytes: usize) -> GridDump {
         let history = grid.history_len().min(history_lines);
         let first = 0isize.saturating_sub_unsigned(history);
         let end = 0isize.saturating_add_unsigned(self.term.rows());
+        let (width, height) = self.cell.unwrap_or(CELL);
         GridDump {
             rows: (first..end)
                 .filter_map(|line| Some((line, grid.row(line)?)))
@@ -273,19 +310,27 @@ impl Core {
             cursor: cursor_dump(grid.cursor()),
             saved_cursor: cursor_dump(grid.saved_cursor()),
             saved_origin: grid.saved_origin(),
+            pictures: PicturesDump::new(
+                grid,
+                image_bytes,
+                first,
+                history + self.term.rows(),
+                self.term.rows(),
+                (f64::from(width), f64::from(height)),
+            ),
         }
     }
 
-    /// Both grids, with up to `history_lines` of scrollback for the main one.
-    pub(crate) fn dump(&self, history_lines: usize) -> ScreenDump {
+    /// Both grids, with up to `history_lines` of scrollback for the main one and `image_bytes` of pictures for each.
+    pub(crate) fn dump(&self, history_lines: usize, image_bytes: usize) -> ScreenDump {
         let (main, alt) = (self.term.main_grid(), self.term.alt_grid());
         let on_alt = self.term.modes().alt_screen;
         let (shown, hidden) = if on_alt { (alt, main) } else { (main, alt) };
         let (top, bottom) = self.term.scroll_region();
         ScreenDump {
             screen_rows: self.term.rows(),
-            main_under_alt: on_alt.then(|| self.grid_dump(main, history_lines)),
-            active: self.grid_dump(shown, history_lines),
+            main_under_alt: on_alt.then(|| self.grid_dump(main, history_lines, image_bytes)),
+            active: self.grid_dump(shown, history_lines, image_bytes),
             scroll_region: (top > 0 || bottom < self.term.rows())
                 .then_some((clamp(top), clamp(bottom))),
             kitty_stack: shown.kitty_stack().to_vec(),
