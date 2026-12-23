@@ -1,7 +1,8 @@
-from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌^◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
-from Rattle.wire.types use Frame, NeedMore, Parsed, TooLarge
-from RattleGenerated.Prelude use List, drop, length, take, ◌++◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from Rattle.wire.types use Frame, NeedMore, Parsed, SPEC_VERSION, Spec, TooLarge
+from RattleOwnership.References use RefValue
+from RattleGenerated.Prelude use List, None, Option, Some, [], cond, drop, length, take, ⊤, ◌++◌, ◌∷◌, ◌≡◌, ◌⊎◌
 
 -- A frame's bytes: its kind, the length in four bytes, the lowest first, and the payload.
 abbrev pub framed : ℕ → List ℕ → List ℕ
@@ -25,3 +26,42 @@ IsFront limit buf (Whole kind payload used) =
     (rest : List ℕ) × (buf ≡ framed kind payload ++ rest) × (used ≡ 5 + length payload) × length payload ≤ limit
 IsFront limit buf Part = (length buf < 5) ⊎ ((announced buf ≤ limit) × length buf < 5 + announced buf)
 IsFront limit buf Bad = (5 ≤ length buf) × limit < announced buf
+
+-- ---- What a keeper is started with: the bytes of a `Spec`.
+
+abbrev pub block : List ℕ → List ℕ
+block bytes = little_endian 4 (length bytes) ++ bytes
+
+abbrev pub blocks : List (List ℕ) → List ℕ
+blocks [] = []
+blocks (item ∷ items) = block item ++ blocks items
+
+abbrev pub listed : List (List ℕ) → List ℕ
+listed items = block (little_endian 4 (length items)) ++ blocks items
+
+abbrev pub AllFit : List (List ℕ) → Type 0
+AllFit [] = ⊤
+AllFit (item ∷ items) = (length item < 2 ^ 32) × AllFit items
+
+abbrev pub Gives : (bytes rest : List ℕ) → Option (RefValue (List ℕ)) → List ℕ → Type 0
+Gives bytes rest (Some it) left = (it.now ≡ bytes) × (left ≡ rest)
+Gives _ _ None _ = ⊥
+
+-- A length is written in four bytes. Linux and macOS take no path or argument near that.
+abbrev pub Fits : Spec → Type 0
+Fits it =
+    (length it.socket.bytes < 2 ^ 32) × (length it.ring < 2 ^ 32) × (length it.cwd.bytes < 2 ^ 32)
+    × AllFit it.argv × AllFit it.env × (length it.argv < 2 ^ 32) × (length it.env < 2 ^ 32)
+
+-- What every `Spec` has, since those fields are of 64 and 16 bits.
+abbrev pub IsSized : Spec → Type 0
+IsSized it =
+    (it.ring_bytes < 2 ^ 64) × (it.checkpoint_bytes < 2 ^ 64) × (it.cols < 2 ^ 16) × (it.rows < 2 ^ 16)
+
+abbrev pub encoded : Spec → List ℕ
+encoded it =
+    (SPEC_VERSION ∷ cond it.ring_is_file 1 0 ∷ [])
+      ++ (little_endian 8 it.ring_bytes ++ (little_endian 8 it.checkpoint_bytes
+      ++ (little_endian 2 it.cols ++ (little_endian 2 it.rows
+      ++ (block it.socket.bytes ++ (block it.ring ++ (block it.cwd.bytes
+      ++ (listed it.argv ++ listed it.env))))))))

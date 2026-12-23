@@ -1,0 +1,21 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.wire.crate.given use impl-Rest-a-list-given, put_list-given
+from Rattle.wire.specs use AllFit, blocks, listed
+from Prim.Native.Nat use ℕ, ◌+◌, ◌^◌, ◌<◌
+from RattleGenerated.Prelude use List, length, ◌++◌, ◌≡◌
+
+abbrev pub put_list {𝓁} : put_list-given {𝓁, _}
+put_list = record {
+  loop-item = λ now. AllFit now.item-iterator
+      × (now.out.old ++ blocks now.item-iterator ≡ now.args.out.old ++ listed now.items.now);
+}
+
+abbrev pub impl-Rest-a-list {𝓁} : impl-Rest-a-list-given {𝓁, _}
+impl-Rest-a-list = record {
+  loop-self = λ now. (items : List (List ℕ)) (rest : List ℕ) → AllFit items → length items < 2 ^ 32
+      → now.args.self.old.bytes.now ≡ listed items ++ rest
+      → (left : List (List ℕ)) × (items ≡ now.items ++ left) × (now.self.old.bytes.now ≡ blocks left ++ rest)
+        × AllFit left × (now.for-counter + length left ≡ length items);
+}

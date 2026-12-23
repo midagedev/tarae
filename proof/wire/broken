@@ -8,3 +8,18 @@ parse: [buf[1], buf[2], buf[3], buf[4]] @@ [buf[1], buf[2], buf[4], buf[3]]
 parse: used: FRAME_HEADER + len @@ used: len
 parse: kind: buf[0], @@ kind: buf[0] & 127,
 parse: None => Parsed::NeedMore @@ None => Parsed::TooLarge
+encode: self.checkpoint_bytes.to_le_bytes() @@ self.ring_bytes.to_le_bytes()
+encode: self.rows.to_le_bytes() @@ self.rows.to_be_bytes()
+encode: put_list(&self.env, &mut out) @@ put_list(&self.argv, &mut out)
+decode: ring_is_file != 0, @@ ring_is_file == 0,
+decode: env, @@ env: Vec::new(),
+decode: version != SPEC_VERSION @@ version == SPEC_VERSION
+decode: checkpoint_bytes, @@ checkpoint_bytes: ring_bytes,
+put: (bytes.len() as u32) @@ (bytes.len() as u32 + 1)
+put: out.extend_from_slice(bytes); @@ out.extend_from_slice(&[]);
+put_list: items.len() as u32 @@ items.len() as u8 as u32
+array: self.bytes = rest; @@
+block: self.bytes = rest; @@
+block: split_at_checked(len)? @@ split_at_checked(len + 1)?
+list: count > self.bytes.len() / 4 @@ count > self.bytes.len() / 5
+list: 0..count @@ 1..count

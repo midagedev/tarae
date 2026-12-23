@@ -1,6 +1,11 @@
 //! The frames that the daemon and a keeper send each other.
 
 #![total]
+#![targets("aarch64-macos", "x86_64-linux")]
+
+use std::ffi::OsString;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::PathBuf;
 
 // item tarae/src/wire.rs FRAME_HEADER
 // item tarae/src/wire.rs FRAME_MAX
@@ -21,3 +26,57 @@ pub fn parse(buf: &[u8]) -> Parsed<'_>
         → specs.seen result ≡ specs.Whole kind payload (5 + length payload)
     }
 // body tarae/src/wire.rs
+
+// item tarae/src/wire.rs SPEC_VERSION
+
+#[derive(Drop)]
+// item tarae/src/wire.rs Spec
+
+impl Spec {
+    pub fn encode(&self) -> Vec<u8>
+        requires { specs.Fits self.now }
+        ensures { result ≡ specs.encoded self.now }
+    // body tarae/src/wire.rs
+
+    pub fn decode(buf: &[u8]) -> Option<Spec>
+        ensures { (spec : _) → specs.Fits spec → specs.IsSized spec → buf.now ≡ specs.encoded spec → result ≡ Some spec }
+    // body tarae/src/wire.rs
+}
+
+fn put(bytes: &[u8], out: &mut Vec<u8>)
+    requires { length bytes.now < 2 ^ 32 }
+    ensures { out.new ≡ out.old ++ specs.block bytes.now }
+// body tarae/src/wire.rs
+
+fn put_list(items: &[OsString], out: &mut Vec<u8>)
+    requires { specs.AllFit items.now }
+    requires count { length items.now < 2 ^ 32 }
+    ensures { out.new ≡ out.old ++ specs.listed items.now }
+// body tarae/src/wire.rs
+
+#[derive(Drop)]
+// item tarae/src/wire.rs Rest
+
+impl<'a> Rest<'a> {
+    fn array<const N: usize>(&mut self) -> Option<[u8; N]>
+        ensures {
+            (front rest : List ℕ) → length front ≡ N → self.old.bytes.now ≡ front ++ rest
+                → (result ≡ Some front) × (self.new.bytes.now ≡ rest)
+        }
+    // body tarae/src/wire.rs
+
+    fn block(&mut self) -> Option<&'a [u8]>
+        ensures {
+            (bytes rest : List ℕ) → length bytes < 2 ^ 32 → self.old.bytes.now ≡ specs.block bytes ++ rest
+                → specs.Gives bytes rest result self.new.bytes.now
+        }
+    // body tarae/src/wire.rs
+
+    fn list(&mut self) -> Option<Vec<OsString>>
+        ensures {
+            (items : List (List ℕ)) (rest : List ℕ) → specs.AllFit items → length items < 2 ^ 32
+                → self.old.bytes.now ≡ specs.listed items ++ rest
+                → (result ≡ Some items) × (self.new.bytes.now ≡ rest)
+        }
+    // body tarae/src/wire.rs
+}

@@ -5,8 +5,8 @@ they do what a written contract says for every input. That is not a proof that t
 functions, what the contracts promise, and what is taken for granted.
 
 The proofs are of the code in `crates/`, not of a copy: `tools/prove.py` takes each function's body from there and puts
-the contract from `proof/` in front of it. If the code
-changes so that a contract no longer holds, the next run refuses it. `.github/workflows/proofs.yml` runs all of it.
+the contract from `proof/` in front of it. If the code changes so that a contract no longer holds, the next run refuses
+it. `.github/workflows/proofs.yml` runs all of it on every push that touches the code or the proofs.
 
 ## Proved
 
@@ -16,6 +16,7 @@ A proof of a function also means that it doesn't panic: no index out of range, n
 |---|---|
 | `wire::frame` | appends the kind, the length in four bytes and the payload, and leaves what was in the buffer |
 | `wire::parse` | a buffer that starts with a whole frame gives that frame and its length; one that doesn't is "not yet" or, only for an announced length above 1 MiB, an error; what it returns is always really there |
+| `Spec::encode`, `Spec::decode` | the keeper is started with exactly what the daemon wrote: decoding an encoded `Spec` gives it back, all its fields, arguments and variables. No bytes make `decode` panic. That it refuses every damaged one is tested, not proved |
 | `Layout::geometry` | what it accepts is a valid layout, in which the header, both checkpoint slots and the ring don't overlap and lie inside the mapping; it refuses only invalid ones |
 | `place::floor` | from that position on, no other position up to the claim has the same place in the ring |
 | `place::readable` | how much may be read at a position, and `Lapped` exactly when it was overwritten |
@@ -24,7 +25,7 @@ A proof of a function also means that it doesn't panic: no index out of range, n
 | `ModeLatch::feed` and what it calls | the modes after any bytes are those of the table in `proof/modes/specs/Lib.antt`, applied byte by byte: so it makes no difference where the output is cut into pieces |
 | `json::parse` and what it calls | no text makes it panic: it never cuts a character in two, reads past the end or nests deeper than `MAX_DEPTH`. Its scanners also always end. That the value is the right one, and that the parser itself ends, is not proved |
 
-Each of them was also broken on purpose, in 75 places altogether that `proof/*/broken` lists, and the proof of the
+Each of them was also broken on purpose, in 90 places altogether that `proof/*/broken` lists, and the proof of the
 broken code was refused each time: a contract that says nothing would have let it pass.
 
 ## Assumed
@@ -36,7 +37,7 @@ broken code was refused each time: a contract that says nothing would have let i
 - **The compiler.** What `cargo install` makes comes from rustc, and the builds with Rattle are `--unproved`. The proof is about the
   source.
 - **What a caller has to keep to**, where a contract says `requires`. The callers have no proof yet and were read
-  instead: a payload is at most 1 MiB, the size of the ring is a power of two and its mask one less (which `geometry`
+  instead: a payload is at most 1 MiB, no path, argument or variable of a `Spec` is 4 GiB long, the size of the ring is a power of two and its mask one less (which `geometry`
   establishes), and the two checkpoints' sequence numbers differ and are below 2^63.
 - **That the newest complete checkpoint is also intact.** Which slot to write is decided by the sequence numbers alone,
   while a reader also checks a checksum. If a machine that lost power left the newest slot with a complete number and
@@ -48,7 +49,7 @@ broken code was refused each time: a contract that says nothing would have let i
 
 ## Tested, not proved
 
-What the JSON parser and writer give (against `serde_json`, with random and broken input), `Spec`, the emulator's scanners, the
+What the JSON parser and writer give (against `serde_json`, with random and broken input), the emulator's scanners, the
 status rules, the snapshots, and the decisions of the keeper, the daemon and the link between them.
 
 ## Running it

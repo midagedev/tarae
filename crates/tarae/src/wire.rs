@@ -132,60 +132,33 @@ impl Spec {
         out.extend_from_slice(&self.checkpoint_bytes.to_le_bytes());
         out.extend_from_slice(&self.cols.to_le_bytes());
         out.extend_from_slice(&self.rows.to_le_bytes());
-        let mut put = |b: &[u8]| {
-            out.extend_from_slice(&(b.len() as u32).to_le_bytes());
-            out.extend_from_slice(b);
-        };
-        put(self.socket.as_os_str().as_bytes());
-        put(self.ring.as_bytes());
-        put(self.cwd.as_os_str().as_bytes());
-        for list in [&self.argv, &self.env] {
-            put(&(list.len() as u32).to_le_bytes());
-            for item in list {
-                put(item.as_bytes());
-            }
-        }
+        put(self.socket.as_path().as_os_str().as_bytes(), &mut out);
+        put(self.ring.as_os_str().as_bytes(), &mut out);
+        put(self.cwd.as_path().as_os_str().as_bytes(), &mut out);
+        put_list(&self.argv, &mut out);
+        put_list(&self.env, &mut out);
         out
     }
 
     pub fn decode(buf: &[u8]) -> Option<Spec> {
-        let mut at = 0usize;
-        let mut take = |n: usize| -> Option<&[u8]> {
-            let part = buf.get(at..at.checked_add(n)?)?;
-            at += n;
-            Some(part)
-        };
-        if take(1)? != [SPEC_VERSION] {
+        let mut rest = Rest { bytes: buf };
+        let [version, ring_is_file] = rest.array::<2>()?;
+        if version != SPEC_VERSION {
             return None;
         }
-        let ring_is_file = take(1)?[0] != 0;
-        let ring_bytes = u64::from_le_bytes(take(8)?.try_into().ok()?);
-        let checkpoint_bytes = u64::from_le_bytes(take(8)?.try_into().ok()?);
-        let cols = u16::from_le_bytes(take(2)?.try_into().ok()?);
-        let rows = u16::from_le_bytes(take(2)?.try_into().ok()?);
-        let mut bytes = || -> Option<Vec<u8>> {
-            let len = u32::from_le_bytes(take(4)?.try_into().ok()?) as usize;
-            Some(take(len)?.to_vec())
-        };
-        let socket = PathBuf::from(OsString::from_vec(bytes()?));
-        let ring = OsString::from_vec(bytes()?);
-        let cwd = PathBuf::from(OsString::from_vec(bytes()?));
-        let mut list = || -> Option<Vec<OsString>> {
-            let count = u32::from_le_bytes(bytes()?.try_into().ok()?) as usize;
-            // Every item costs at least its four-byte length; a count beyond that is a lie.
-            if count > buf.len() / 4 {
-                return None;
-            }
-            (0..count)
-                .map(|_| bytes().map(OsString::from_vec))
-                .collect()
-        };
-        let argv = list()?;
-        let env = list()?;
+        let ring_bytes = u64::from_le_bytes(rest.array::<8>()?);
+        let checkpoint_bytes = u64::from_le_bytes(rest.array::<8>()?);
+        let cols = u16::from_le_bytes(rest.array::<2>()?);
+        let rows = u16::from_le_bytes(rest.array::<2>()?);
+        let socket = PathBuf::from(OsString::from_vec(rest.block()?.to_vec()));
+        let ring = OsString::from_vec(rest.block()?.to_vec());
+        let cwd = PathBuf::from(OsString::from_vec(rest.block()?.to_vec()));
+        let argv = rest.list()?;
+        let env = rest.list()?;
         Some(Spec {
             socket,
             ring,
-            ring_is_file,
+            ring_is_file: ring_is_file != 0,
             ring_bytes,
             checkpoint_bytes,
             cols,
@@ -194,6 +167,56 @@ impl Spec {
             argv,
             env,
         })
+    }
+}
+
+/// Bytes with their length before them.
+fn put(bytes: &[u8], out: &mut Vec<u8>) {
+    out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+    out.extend_from_slice(bytes);
+}
+
+/// The number of items, with its length before it as [`put`] writes it, and the items.
+fn put_list(items: &[OsString], out: &mut Vec<u8>) {
+    put(&(items.len() as u32).to_le_bytes(), out);
+    for item in items {
+        put(item.as_os_str().as_bytes(), out);
+    }
+}
+
+/// What is left to read of a spec.
+struct Rest<'a> {
+    bytes: &'a [u8],
+}
+
+impl<'a> Rest<'a> {
+    fn array<const N: usize>(&mut self) -> Option<[u8; N]> {
+        let (front, rest) = self.bytes.split_first_chunk::<N>()?;
+        self.bytes = rest;
+        Some(*front)
+    }
+
+    /// What [`put`] wrote.
+    fn block(&mut self) -> Option<&'a [u8]> {
+        let len = u32::from_le_bytes(self.array::<4>()?) as usize;
+        let (front, rest) = self.bytes.split_at_checked(len)?;
+        self.bytes = rest;
+        Some(front)
+    }
+
+    /// What [`put_list`] wrote.
+    fn list(&mut self) -> Option<Vec<OsString>> {
+        let count = <[u8; 4]>::try_from(self.block()?).ok()?;
+        let count = u32::from_le_bytes(count) as usize;
+        // Every item costs at least its four-byte length; a count beyond that is a lie.
+        if count > self.bytes.len() / 4 {
+            return None;
+        }
+        let mut items = Vec::new();
+        for _ in 0..count {
+            items.push(OsString::from_vec(self.block()?.to_vec()));
+        }
+        Some(items)
     }
 }
 

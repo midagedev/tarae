@@ -2,20 +2,33 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Frames
+pub mod Specs
 
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
-from Rattle.wire.crate.needs use frame-returns-goal, parse-returns-clause-sound-goal, parse-returns-clause-whole-goal
-from Rattle.wire.crate.proofs.Frames use first_five, got, got_none, only_frame, above, whole_frame
-from std.List use append_assoc
-from RattleGenerated.Prelude use List, None, Some, length, ◌++◌, ◌∷◌, ◌≡◌, inl, inr, [], ◌≤◌, ℕ
-from Prim.Native.Nat use ◌+◌
-from Rattle.core.specs.Lemmas.Unsafe.Elements use has_some
-from Rattle.core.specs.Numbers.Bits use little_endian
-from Rattle.wire.specs use IsFront, announced, seen
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends, equal_clones
+from Rattle.wire.crate.needs use frame-returns-goal, impl-Rest-a-array-returns-goal, impl-Rest-a-block-returns-goal,
+    impl-Spec-decode-returns-in_err-block-2-goal, impl-Spec-decode-returns-in_err-block-3-goal,
+    impl-Spec-decode-returns-in_err-argv-goal, impl-Spec-decode-returns-in_err-env-goal, impl-Spec-decode-returns-goal,
+    parse-returns-clause-sound-goal, parse-returns-clause-whole-goal, put-returns-goal, put_list-returns-goal,
+    impl-Rest-a-list-returns-in_err-block-goal, impl-Rest-a-list-returns-in_err-count-goal,
+    impl-Rest-a-list-returns-then-count-len-goal, impl-Rest-a-list-loop-self-init-goal,
+    impl-Rest-a-list-returns-in_err-block-2-goal, impl-Rest-a-list-loop-self-preserved-goal, impl-Rest-a-list-returns-goal
+from Rattle.wire.crate.proofs.Frames use first_five, got, got_none, only_frame, above, read_back, whole_frame
+from std.List use append-nil, append_assoc
+from RattleGenerated.Prelude use List, None, Some, length, ◌++◌, ◌∷◌, ◌≡◌, cond, eqb, inl, inr, not, refl, [], ◌≤◌, ℕ
+from Prim.Native.Nat use suc, ◌+◌, ◌^◌, ◌<◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use has_some, is_nil
+from native.List use length-append
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.wire.specs use IsFront, announced, block, blocks, listed, seen
+from RattleLanguage.Target use address_space
+from native.Nat use mod-eq_of_lt
 from std.Path use subst, ap, sym, ◌∙◌
 
-pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from Rattle.wire.crate.proofs.Specs use
+    counted, cut_after, flag_back, given, given_none, many, next_block, read_eight, read_two, same_some, some_none
+
+pub ruleset default_tactic = (auto, append_assoc)
 
 pub frame-returns {𝓁} : frame-returns-goal {𝓁}
 frame-returns known = grind (append_assoc, equal_appends known.extend_from_slice.ensures.value,
@@ -52,3 +65,217 @@ pub parse-returns-clause-whole {𝓁} : parse-returns-clause-whole-goal {𝓁}
 parse-returns-clause-whole known kind payload rest fits is =
     only_frame 1048576 kind payload rest (seen known.match-get.value) omega fits
       (subst (λ buf. IsFront 1048576 buf (seen known.match-get.value)) is (sound known))
+
+-- ---- The bytes of a spec
+
+pub put-returns {𝓁} : put-returns-goal {𝓁}
+put-returns known =
+    equal_appends known.extend_from_slice-2.ensures.value
+      ∙ ap (λ it. it ++ known.args.bytes.now) (equal_appends known.extend_from_slice.ensures.value 
+        ∙ ap (λ it. known.args.out.old ++ it) (known.to_le_bytes.ensures.value ∙ ap (little_endian 4) known.len.ensures.value))
+      ∙ append_assoc known.args.out.old _ known.args.bytes.now
+
+pub impl-Rest-a-array-returns {𝓁} : impl-Rest-a-array-returns-goal {𝓁}
+impl-Rest-a-array-returns generics known front rest long is =
+    let (fits, (one, two)) = got _ _ known.split_first_chunk-front.ensures.value known.in_ok-front.is in
+    let (_, front_is, rest_is) = cut_after _ front rest _ long is in
+    (ap Some (one ∙ front_is), ap (λ it. it.bytes.now) known.end-self ∙ two ∙ rest_is)
+
+pub impl-Rest-a-block-returns {𝓁} : impl-Rest-a-block-returns-goal {𝓁}
+impl-Rest-a-block-returns known bytes rest small is =
+    let (header, left) = known.array.ensures.value (little_endian 4 (length bytes)) (bytes ++ rest) refl is in
+    let len : known.len.result ≡ length bytes =
+      known.len.is ∙ known.from_le_bytes.ensures.value.0
+        ∙ ap of_little_endian (same_some _ _ known.in_ok-array.is header) ∙ read_back (length bytes) small in
+    let (_, (one, two)) = got _ _ known.split_at_checked-front.ensures.value known.in_ok-front.is in
+    let (_, front_is, rest_is) = cut_after known.len.result bytes rest _ (sym len) left in
+    (one ∙ front_is, ap (λ it. it.bytes.now) known.end-self ∙ two ∙ rest_is)
+
+pub impl-Spec-decode-returns-in_err-block-2 {𝓁} : impl-Spec-decode-returns-in_err-block-2-goal {𝓁}
+impl-Spec-decode-returns-in_err-block-2 known spec fits sized is =
+    let header = known.array-version.ensures.value (1 ∷ cond spec.ring_is_file 1 0 ∷ []) (little_endian 8 spec.ring_bytes ++ (little_endian 8 spec.checkpoint_bytes ++ (little_endian 2 spec.cols ++ (little_endian 2 spec.rows ++ (block spec.socket.bytes ++ (block spec.ring ++ (block spec.cwd.bytes ++ (listed spec.argv ++ listed spec.env)))))))) refl is in
+    let ring = known.array.ensures.value (little_endian 8 spec.ring_bytes) (little_endian 8 spec.checkpoint_bytes ++ (little_endian 2 spec.cols ++ (little_endian 2 spec.rows ++ (block spec.socket.bytes ++ (block spec.ring ++ (block spec.cwd.bytes ++ (listed spec.argv ++ listed spec.env))))))) refl header.1 in
+    let checkpoint = known.array-2.ensures.value (little_endian 8 spec.checkpoint_bytes) (little_endian 2 spec.cols ++ (little_endian 2 spec.rows ++ (block spec.socket.bytes ++ (block spec.ring ++ (block spec.cwd.bytes ++ (listed spec.argv ++ listed spec.env)))))) refl ring.1 in
+    let cols = known.array-3.ensures.value (little_endian 2 spec.cols) (little_endian 2 spec.rows ++ (block spec.socket.bytes ++ (block spec.ring ++ (block spec.cwd.bytes ++ (listed spec.argv ++ listed spec.env))))) refl checkpoint.1 in
+    let rows = known.array-4.ensures.value (little_endian 2 spec.rows) (block spec.socket.bytes ++ (block spec.ring ++ (block spec.cwd.bytes ++ (listed spec.argv ++ listed spec.env)))) refl cols.1 in
+    let socket_gives = known.block.ensures.value spec.socket.bytes (block spec.ring ++ (block spec.cwd.bytes ++ (listed spec.argv ++ listed spec.env))) fits.0 rows.1 in
+    let socket = given _ _ _ _ _ socket_gives known.in_ok-block.is in
+    let name_gives = known.block-2.ensures.value spec.ring (block spec.cwd.bytes ++ (listed spec.argv ++ listed spec.env)) fits.1 socket.1 in
+    absurd (given_none _ _ _ _ name_gives known.in_err-block-2.is)
+
+pub impl-Spec-decode-returns-in_err-block-3 {𝓁} : impl-Spec-decode-returns-in_err-block-3-goal {𝓁}
+impl-Spec-decode-returns-in_err-block-3 known spec fits sized is =
+    let header = known.array-version.ensures.value (1 ∷ cond spec.ring_is_file 1 0 ∷ []) (little_endian 8 spec.ring_bytes ++ (little_endian 8 spec.checkpoint_bytes ++ (little_endian 2 spec.cols ++ (little_endian 2 spec.rows ++ (block spec.socket.bytes ++ (block spec.ring ++ (block spec.cwd.bytes ++ (listed spec.argv ++ listed spec.env)))))))) refl is in
+    let ring = known.array.ensures.value (little_endian 8 spec.ring_bytes) (little_endian 8 spec.checkpoint_bytes ++ (little_endian 2 spec.cols ++ (little_endian 2 spec.rows ++ (block spec.socket.bytes ++ (block spec.ring ++ (block spec.cwd.bytes ++ (listed spec.argv ++ listed spec.env))))))) refl header.1 in
+    let checkpoint = known.array-2.ensures.value (little_endian 8 spec.checkpoint_bytes) (little_endian 2 spec.cols ++ (little_endian 2 spec.rows ++ (block spec.socket.bytes ++ (block spec.ring ++ (block spec.cwd.bytes ++ (listed spec.argv ++ listed spec.env)))))) refl ring.1 in
+    let cols = known.array-3.ensures.value (little_endian 2 spec.cols) (little_endian 2 spec.rows ++ (block spec.socket.bytes ++ (block spec.ring ++ (block spec.cwd.bytes ++ (listed spec.argv ++ listed spec.env))))) refl checkpoint.1 in
+    let rows = known.array-4.ensures.value (little_endian 2 spec.rows) (block spec.socket.bytes ++ (block spec.ring ++ (block spec.cwd.bytes ++ (listed spec.argv ++ listed spec.env)))) refl cols.1 in
+    let socket_gives = known.block.ensures.value spec.socket.bytes (block spec.ring ++ (block spec.cwd.bytes ++ (listed spec.argv ++ listed spec.env))) fits.0 rows.1 in
+    let socket = given _ _ _ _ _ socket_gives known.in_ok-block.is in
+    let name_gives = known.block-2.ensures.value spec.ring (block spec.cwd.bytes ++ (listed spec.argv ++ listed spec.env)) fits.1 socket.1 in
+    let name = given _ _ _ _ _ name_gives known.in_ok-block-2.is in
+    let cwd_gives = known.block-3.ensures.value spec.cwd.bytes (listed spec.argv ++ listed spec.env) fits.2 name.1 in
+    absurd (given_none _ _ _ _ cwd_gives known.in_err-block-3.is)
+
+pub impl-Spec-decode-returns-in_err-argv {𝓁} : impl-Spec-decode-returns-in_err-argv-goal {𝓁}
+impl-Spec-decode-returns-in_err-argv known spec fits sized is =
+    let header = known.array-version.ensures.value (1 ∷ cond spec.ring_is_file 1 0 ∷ []) (little_endian 8 spec.ring_bytes ++ (little_endian 8 spec.checkpoint_bytes ++ (little_endian 2 spec.cols ++ (little_endian 2 spec.rows ++ (block spec.socket.bytes ++ (block spec.ring ++ (block spec.cwd.bytes ++ (listed spec.argv ++ listed spec.env)))))))) refl is in
+    let ring = known.array.ensures.value (little_endian 8 spec.ring_bytes) (little_endian 8 spec.checkpoint_bytes ++ (little_endian 2 spec.cols ++ (little_endian 2 spec.rows ++ (block spec.socket.bytes ++ (block spec.ring ++ (block spec.cwd.bytes ++ (listed spec.argv ++ listed spec.env))))))) refl header.1 in
+    let checkpoint = known.array-2.ensures.value (little_endian 8 spec.checkpoint_bytes) (little_endian 2 spec.cols ++ (little_endian 2 spec.rows ++ (block spec.socket.bytes ++ (block spec.ring ++ (block spec.cwd.bytes ++ (listed spec.argv ++ listed spec.env)))))) refl ring.1 in
+    let cols = known.array-3.ensures.value (little_endian 2 spec.cols) (little_endian 2 spec.rows ++ (block spec.socket.bytes ++ (block spec.ring ++ (block spec.cwd.bytes ++ (listed spec.argv ++ listed spec.env))))) refl checkpoint.1 in
+    let rows = known.array-4.ensures.value (little_endian 2 spec.rows) (block spec.socket.bytes ++ (block spec.ring ++ (block spec.cwd.bytes ++ (listed spec.argv ++ listed spec.env)))) refl cols.1 in
+    let socket_gives = known.block.ensures.value spec.socket.bytes (block spec.ring ++ (block spec.cwd.bytes ++ (listed spec.argv ++ listed spec.env))) fits.0 rows.1 in
+    let socket = given _ _ _ _ _ socket_gives known.in_ok-block.is in
+    let name_gives = known.block-2.ensures.value spec.ring (block spec.cwd.bytes ++ (listed spec.argv ++ listed spec.env)) fits.1 socket.1 in
+    let name = given _ _ _ _ _ name_gives known.in_ok-block-2.is in
+    let cwd_gives = known.block-3.ensures.value spec.cwd.bytes (listed spec.argv ++ listed spec.env) fits.2 name.1 in
+    let cwd = given _ _ _ _ _ cwd_gives known.in_ok-block-3.is in
+    let argv = known.list-argv.ensures.value spec.argv (listed spec.env) fits.3 fits.5 cwd.1 in
+    absurd (some_none argv.0 known.in_err-argv.is)
+
+pub impl-Spec-decode-returns-in_err-env {𝓁} : impl-Spec-decode-returns-in_err-env-goal {𝓁}
+impl-Spec-decode-returns-in_err-env known spec fits sized is =
+    let header = known.array-version.ensures.value (1 ∷ cond spec.ring_is_file 1 0 ∷ []) (little_endian 8 spec.ring_bytes ++ (little_endian 8 spec.checkpoint_bytes ++ (little_endian 2 spec.cols ++ (little_endian 2 spec.rows ++ (block spec.socket.bytes ++ (block spec.ring ++ (block spec.cwd.bytes ++ (listed spec.argv ++ listed spec.env)))))))) refl is in
+    let ring = known.array.ensures.value (little_endian 8 spec.ring_bytes) (little_endian 8 spec.checkpoint_bytes ++ (little_endian 2 spec.cols ++ (little_endian 2 spec.rows ++ (block spec.socket.bytes ++ (block spec.ring ++ (block spec.cwd.bytes ++ (listed spec.argv ++ listed spec.env))))))) refl header.1 in
+    let checkpoint = known.array-2.ensures.value (little_endian 8 spec.checkpoint_bytes) (little_endian 2 spec.cols ++ (little_endian 2 spec.rows ++ (block spec.socket.bytes ++ (block spec.ring ++ (block spec.cwd.bytes ++ (listed spec.argv ++ listed spec.env)))))) refl ring.1 in
+    let cols = known.array-3.ensures.value (little_endian 2 spec.cols) (little_endian 2 spec.rows ++ (block spec.socket.bytes ++ (block spec.ring ++ (block spec.cwd.bytes ++ (listed spec.argv ++ listed spec.env))))) refl checkpoint.1 in
+    let rows = known.array-4.ensures.value (little_endian 2 spec.rows) (block spec.socket.bytes ++ (block spec.ring ++ (block spec.cwd.bytes ++ (listed spec.argv ++ listed spec.env)))) refl cols.1 in
+    let socket_gives = known.block.ensures.value spec.socket.bytes (block spec.ring ++ (block spec.cwd.bytes ++ (listed spec.argv ++ listed spec.env))) fits.0 rows.1 in
+    let socket = given _ _ _ _ _ socket_gives known.in_ok-block.is in
+    let name_gives = known.block-2.ensures.value spec.ring (block spec.cwd.bytes ++ (listed spec.argv ++ listed spec.env)) fits.1 socket.1 in
+    let name = given _ _ _ _ _ name_gives known.in_ok-block-2.is in
+    let cwd_gives = known.block-3.ensures.value spec.cwd.bytes (listed spec.argv ++ listed spec.env) fits.2 name.1 in
+    let cwd = given _ _ _ _ _ cwd_gives known.in_ok-block-3.is in
+    let argv = known.list-argv.ensures.value spec.argv (listed spec.env) fits.3 fits.5 cwd.1 in
+    let env = known.list-env.ensures.value spec.env [] fits.4 fits.6 (argv.1 ∙ sym (append-nil (listed spec.env))) in
+    absurd (some_none env.0 known.in_err-env.is)
+
+pub impl-Spec-decode-returns {𝓁} : impl-Spec-decode-returns-goal {𝓁}
+impl-Spec-decode-returns known spec fits sized is =
+    let header = known.array-version.ensures.value (1 ∷ cond spec.ring_is_file 1 0 ∷ []) (little_endian 8 spec.ring_bytes ++ (little_endian 8 spec.checkpoint_bytes ++ (little_endian 2 spec.cols ++ (little_endian 2 spec.rows ++ (block spec.socket.bytes ++ (block spec.ring ++ (block spec.cwd.bytes ++ (listed spec.argv ++ listed spec.env)))))))) refl is in
+    let ring = known.array.ensures.value (little_endian 8 spec.ring_bytes) (little_endian 8 spec.checkpoint_bytes ++ (little_endian 2 spec.cols ++ (little_endian 2 spec.rows ++ (block spec.socket.bytes ++ (block spec.ring ++ (block spec.cwd.bytes ++ (listed spec.argv ++ listed spec.env))))))) refl header.1 in
+    let checkpoint = known.array-2.ensures.value (little_endian 8 spec.checkpoint_bytes) (little_endian 2 spec.cols ++ (little_endian 2 spec.rows ++ (block spec.socket.bytes ++ (block spec.ring ++ (block spec.cwd.bytes ++ (listed spec.argv ++ listed spec.env)))))) refl ring.1 in
+    let cols = known.array-3.ensures.value (little_endian 2 spec.cols) (little_endian 2 spec.rows ++ (block spec.socket.bytes ++ (block spec.ring ++ (block spec.cwd.bytes ++ (listed spec.argv ++ listed spec.env))))) refl checkpoint.1 in
+    let rows = known.array-4.ensures.value (little_endian 2 spec.rows) (block spec.socket.bytes ++ (block spec.ring ++ (block spec.cwd.bytes ++ (listed spec.argv ++ listed spec.env)))) refl cols.1 in
+    let socket_gives = known.block.ensures.value spec.socket.bytes (block spec.ring ++ (block spec.cwd.bytes ++ (listed spec.argv ++ listed spec.env))) fits.0 rows.1 in
+    let socket = given _ _ _ _ _ socket_gives known.in_ok-block.is in
+    let name_gives = known.block-2.ensures.value spec.ring (block spec.cwd.bytes ++ (listed spec.argv ++ listed spec.env)) fits.1 socket.1 in
+    let name = given _ _ _ _ _ name_gives known.in_ok-block-2.is in
+    let cwd_gives = known.block-3.ensures.value spec.cwd.bytes (listed spec.argv ++ listed spec.env) fits.2 name.1 in
+    let cwd = given _ _ _ _ _ cwd_gives known.in_ok-block-3.is in
+    let argv = known.list-argv.ensures.value spec.argv (listed spec.env) fits.3 fits.5 cwd.1 in
+    let env = known.list-env.ensures.value spec.env [] fits.4 fits.6 (argv.1 ∙ sym (append-nil (listed spec.env))) in
+    let ring_bytes : known.from_le_bytes-ring_bytes.result ≡ spec.ring_bytes =
+      known.from_le_bytes-ring_bytes.ensures.value.0 ∙ ap of_little_endian (same_some _ _ known.in_ok-array.is ring.0)
+        ∙ read_eight spec.ring_bytes sized.0 in
+    let checkpoint_bytes : known.from_le_bytes-checkpoint_bytes.result ≡ spec.checkpoint_bytes =
+      known.from_le_bytes-checkpoint_bytes.ensures.value.0 ∙ ap of_little_endian (same_some _ _ known.in_ok-array-2.is checkpoint.0)
+        ∙ read_eight spec.checkpoint_bytes sized.1 in
+    let cols_is : known.from_le_bytes-cols.result ≡ spec.cols =
+      known.from_le_bytes-cols.ensures.value.0 ∙ ap of_little_endian (same_some _ _ known.in_ok-array-3.is cols.0)
+        ∙ read_two spec.cols sized.2 in
+    let rows_is : known.from_le_bytes-rows.result ≡ spec.rows =
+      known.from_le_bytes-rows.ensures.value.0 ∙ ap of_little_endian (same_some _ _ known.in_ok-array-4.is rows.0)
+        ∙ read_two spec.rows sized.3 in
+    let argv_is = same_some _ _ known.in_ok-argv.is argv.0 in
+    let env_is = same_some _ _ known.in_ok-env.is env.0 in
+    let socket_bytes : known.from-socket.result.bytes ≡ spec.socket.bytes =
+      known.from-socket.ensures.value ∙ known.from_vec.ensures.value ∙ equal_clones _ _ known.to_vec.ensures.value ∙ socket.0 in
+    let ring_name : known.from_vec-ring.result ≡ spec.ring =
+      known.from_vec-ring.ensures.value ∙ equal_clones _ _ known.to_vec-2.ensures.value ∙ name.0 in
+    let cwd_bytes : known.from-cwd.result.bytes ≡ spec.cwd.bytes =
+      known.from-cwd.ensures.value ∙ known.from_vec-2.ensures.value ∙ equal_clones _ _ known.to_vec-3.ensures.value ∙ cwd.0 in
+    let flag : not (eqb known.element-value-2.value 0) ≡ spec.ring_is_file =
+      flag_back spec.ring_is_file _ _ (same_some _ _ known.in_ok-version.is header.0) known.element-value-2.is in
+    grind_qf only (ring_bytes, checkpoint_bytes, cols_is, rows_is, argv_is, env_is, socket_bytes, ring_name, cwd_bytes, flag)
+
+pub put_list-returns {𝓁} : put_list-returns-goal {𝓁}
+put_list-returns known = grind (known.loop-item.invariant, known.end-out, append-nil, known.next.ensures.value, known.in-None.is)
+
+-- What `list` finds before the items: how many there are.
+pub impl-Rest-a-list-returns-in_err-block {𝓁} : impl-Rest-a-list-returns-in_err-block-goal {𝓁}
+impl-Rest-a-list-returns-in_err-block known items rest fits small is =
+    let gives = known.block.ensures.value (little_endian 4 (length items)) (blocks items ++ rest) omega
+      (is ∙ append_assoc (block (little_endian 4 (length items))) (blocks items) rest) in
+    absurd (given_none _ _ _ _ gives known.in_err-block.is)
+
+pub impl-Rest-a-list-returns-in_err-count {𝓁} : impl-Rest-a-list-returns-in_err-count-goal {𝓁}
+impl-Rest-a-list-returns-in_err-count known items rest fits small is =
+    let gives = known.block.ensures.value (little_endian 4 (length items)) (blocks items ++ rest) omega
+      (is ∙ append_assoc (block (little_endian 4 (length items))) (blocks items) rest) in
+    let (count, after) = given _ _ _ _ _ gives known.in_ok-block.is in
+    let ok = counted _ _ _ known.try_from.ensures.value known.ok-count.ensures.value (ap length count) in
+    absurd (some_none ok known.in_err-count.is)
+
+pub impl-Rest-a-list-returns-then-count-len {𝓁} : impl-Rest-a-list-returns-then-count-len-goal {𝓁}
+impl-Rest-a-list-returns-then-count-len known items rest fits small is =
+    let gives = known.block.ensures.value (little_endian 4 (length items)) (blocks items ++ rest) omega
+      (is ∙ append_assoc (block (little_endian 4 (length items))) (blocks items) rest) in
+    let (count, after) = given _ _ _ _ _ gives known.in_ok-block.is in
+    let ok = counted _ _ _ known.try_from.ensures.value known.ok-count.ensures.value (ap length count) in
+    let number : known.count.result ≡ length items =
+      known.count.is ∙ known.from_le_bytes.ensures.value.0
+        ∙ ap of_little_endian (same_some _ _ known.in_ok-count.is ok ∙ count) ∙ read_back (length items) small in
+    absurd (omega only (number, known.if-count-len.is, known.len.ensures.value, ap length after, many items,
+      length-append (blocks items) rest))
+
+pub impl-Rest-a-list-loop-self-init {𝓁} : impl-Rest-a-list-loop-self-init-goal {𝓁}
+impl-Rest-a-list-loop-self-init known items rest fits small is =
+    let gives = known.block.ensures.value (little_endian 4 (length items)) (blocks items ++ rest) omega
+      (is ∙ append_assoc (block (little_endian 4 (length items))) (blocks items) rest) in
+    let (count, after) = given _ _ _ _ _ gives known.in_ok-block.is in
+    (items, ap (λ it. it ++ items) (sym known.new-items.ensures.value), after, fits, omega)
+
+pub impl-Rest-a-list-returns-in_err-block-2 {𝓁} : impl-Rest-a-list-returns-in_err-block-2-goal {𝓁}
+impl-Rest-a-list-returns-in_err-block-2 known items rest fits small is =
+    let gives = known.block.ensures.value (little_endian 4 (length items)) (blocks items ++ rest) omega
+      (is ∙ append_assoc (block (little_endian 4 (length items))) (blocks items) rest) in
+    let (count, after) = given _ _ _ _ _ gives known.in_ok-block.is in
+    let ok = counted _ _ _ known.try_from.ensures.value known.ok-count.ensures.value (ap length count) in
+    let number : known.count.result ≡ length items =
+      known.count.is ∙ known.from_le_bytes.ensures.value.0
+        ∙ ap of_little_endian (same_some _ _ known.in_ok-count.is ok ∙ count) ∙ read_back (length items) small in
+    let (left, whole, after, left_fits, counts) = known.loop-self.invariant items rest fits small is in
+    let (item, more, _, front, item_fits, _) = next_block left rest _ after (omega only (counts, number, known.loop-self-test.is))
+      left_fits in
+    absurd (given_none _ _ _ _ (known.block-2.ensures.value item (blocks more ++ rest) item_fits front) known.in_err-block-2.is)
+
+pub impl-Rest-a-list-loop-self-preserved {𝓁} : impl-Rest-a-list-loop-self-preserved-goal {𝓁}
+impl-Rest-a-list-loop-self-preserved known items rest fits small is =
+    let gives = known.block.ensures.value (little_endian 4 (length items)) (blocks items ++ rest) omega
+      (is ∙ append_assoc (block (little_endian 4 (length items))) (blocks items) rest) in
+    let (count, after) = given _ _ _ _ _ gives known.in_ok-block.is in
+    let ok = counted _ _ _ known.try_from.ensures.value known.ok-count.ensures.value (ap length count) in
+    let number : known.count.result ≡ length items =
+      known.count.is ∙ known.from_le_bytes.ensures.value.0
+        ∙ ap of_little_endian (same_some _ _ known.in_ok-count.is ok ∙ count) ∙ read_back (length items) small in
+    let (left, whole, after, left_fits, counts) = known.loop-self.invariant items rest fits small is in
+    let (item, more, left_is, front, item_fits, more_fit) =
+      next_block left rest _ after (omega only (counts, number, known.loop-self-test.is)) left_fits in
+    let (item_is, after) =
+      given _ _ _ _ _ (known.block-2.ensures.value item (blocks more ++ rest) item_fits front) known.in_ok-block-2.is in
+    let value : known.from_vec.result ≡ item =
+      known.from_vec.ensures.value ∙ equal_clones _ _ known.to_vec.ensures.value ∙ item_is in
+    let pushed = known.push.ensures.value ∙ ap (λ it. known.loop-self.items ++ it ∷ []) value in
+    let whole : items ≡ known.borrow-push.new ++ more =
+      whole ∙ ap (λ it. known.loop-self.items ++ it) left_is ∙ sym (append_assoc known.loop-self.items (item ∷ []) more)
+        ∙ ap (λ it. it ++ more) (sym pushed) in
+    let longer : length left ≡ suc (length more) = ap length left_is in
+    let bound : known.loop-self.for-counter + 1 < address_space known.target =
+      omega only (counts, longer, small, known.wide_words.address_space) in
+    (more, whole, after, more_fit, ap (λ n. n + length more) (mod-eq_of_lt bound) ∙ omega only (counts, longer))
+
+pub impl-Rest-a-list-returns {𝓁} : impl-Rest-a-list-returns-goal {𝓁}
+impl-Rest-a-list-returns known items rest fits small is =
+    let gives = known.block.ensures.value (little_endian 4 (length items)) (blocks items ++ rest) omega
+      (is ∙ append_assoc (block (little_endian 4 (length items))) (blocks items) rest) in
+    let (count, after) = given _ _ _ _ _ gives known.in_ok-block.is in
+    let ok = counted _ _ _ known.try_from.ensures.value known.ok-count.ensures.value (ap length count) in
+    let number : known.count.result ≡ length items =
+      known.count.is ∙ known.from_le_bytes.ensures.value.0
+        ∙ ap of_little_endian (same_some _ _ known.in_ok-count.is ok ∙ count) ∙ read_back (length items) small in
+    let (left, whole, after, left_fits, counts) = known.loop-self.invariant items rest fits small is in
+    let empty : left ≡ [] = is_nil left (omega only (counts, number, known.loop-self-test.is)) in
+    (ap Some (sym (whole ∙ ap (λ it. known.loop-self.items ++ it) empty ∙ append-nil known.loop-self.items)),
+      ap (λ it. it.bytes.now) known.end-self ∙ after ∙ ap (λ it. blocks it ++ rest) empty)
+

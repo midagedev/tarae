@@ -1,0 +1,66 @@
+-- That a spec's bytes are read back as they were written.
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.wire.specs use AllFit, Gives, block, blocks
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, length, not, refl, take, true, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌
+from RattleOwnership.References use RefValue
+from native.List use get_elem?, length-append, take_left
+from std.List use append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub drop_front : (front rest : List ℕ) → drop (length front) (front ++ rest) ≡ rest
+drop_front [] rest = refl
+drop_front (_ ∷ front) rest = drop_front front rest
+
+pub cut_after : (n : ℕ) (front rest all : List ℕ) → length front ≡ n → all ≡ front ++ rest
+    → (n ≤ length all) × (take n all ≡ front) × (drop n all ≡ rest)
+cut_after n front rest all long is =
+    (omega only (long, ap length is, length-append front rest),
+      ap (λ n. take n all) (sym long) ∙ ap (take (length front)) is ∙ take_left front rest,
+      ap (λ n. drop n all) (sym long) ∙ ap (drop (length front)) is ∙ drop_front front rest)
+
+-- Each item takes four bytes at least.
+pub many : (items : List (List ℕ)) → 4 * length items ≤ length (blocks items)
+many [] = omega
+many (item ∷ items) =
+    omega (many items, length-append (block item) (blocks items), length-append (little_endian 4 (length item)) item)
+
+pub given_none : (bytes rest : List ℕ) (got : Option (RefValue (List ℕ))) (left : List ℕ)
+    → Gives bytes rest got left → got ≡ None → ⊥
+given_none bytes rest got left gives is = subst (λ got. Gives bytes rest got left) is gives
+
+pub given : (bytes rest : List ℕ) (got : Option (RefValue (List ℕ))) (left : List ℕ) (it : RefValue (List ℕ))
+    → Gives bytes rest got left → got ≡ Some it → (it.now ≡ bytes) × (left ≡ rest)
+given bytes rest got left it gives is = subst (λ got. Gives bytes rest got left) is gives
+
+pub some_none : {A : Type 0} {got : Option A} {it : A} → got ≡ Some it → got ≡ None → ⊥
+some_none one other = absurd (cc only (one, other))
+
+pub same_some : {A : Type 0} {got : Option A} (one other : A) → got ≡ Some one → got ≡ Some other → one ≡ other
+same_some one other is also = grind only (is, also)
+
+pub read_eight : (n : ℕ) → n < 2 ^ 64 → of_little_endian (little_endian 8 n) ≡ n
+read_eight n small = omega
+
+pub read_two : (n : ℕ) → n < 2 ^ 16 → of_little_endian (little_endian 2 n) ≡ n
+read_two n small = omega
+
+pub flag_back : (flag : Bool) (byte : ℕ) (front : List ℕ) → front ≡ 1 ∷ cond flag 1 0 ∷ [] → get_elem? front 1 ≡ Some byte
+    → not (eqb byte 0) ≡ flag
+flag_back true byte front front_is is = grind only (front_is, is)
+flag_back false byte front front_is is = grind only (front_is, is)
+
+-- A slice of four bytes is an array of four.
+pub counted : {E : Type 0} (bytes : List ℕ) (tried : Result (List ℕ) E) (ok : Option (List ℕ))
+    → elim tried [ | Ok it ↦ (it ≡ bytes) × (length it ≡ 4) | Err _ ↦ length bytes ≢ 4 ]
+    → ok ≡ elim tried [ Ok it ↦ Some it | Err _ ↦ None ] → length bytes ≡ 4 → ok ≡ Some bytes
+counted bytes (Ok it) ok (same, _) is _ = is ∙ ap Some same
+counted bytes (Err _) ok other _ four = absurd (other four)
+
+pub next_block : (left : List (List ℕ)) (rest all : List ℕ) → all ≡ blocks left ++ rest → 0 < length left → AllFit left
+    → (item : List ℕ) × (more : List (List ℕ)) × (left ≡ item ∷ more) × (all ≡ block item ++ (blocks more ++ rest))
+      × (length item < 2 ^ 32) × AllFit more
+next_block [] rest all is some _ = absurd (omega only some)
+next_block (item ∷ more) rest all is some (small, fits) =
+    (item, more, refl, is ∙ append_assoc (block item) (blocks more) rest, small, fits)
