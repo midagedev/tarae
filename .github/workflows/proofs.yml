@@ -8,7 +8,8 @@ permissions:
   contents: read
 concurrency:
   group: proofs-${{ github.ref }}
-  cancel-in-progress: true
+  # A run takes longer than main often stays as it is: cancelled by each push, none would ever end.
+  cancel-in-progress: false
 jobs:
   prove:
     runs-on: macos-latest
