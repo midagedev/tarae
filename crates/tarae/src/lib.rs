@@ -11,6 +11,7 @@ pub mod client;
 pub mod daemon;
 pub mod draft;
 pub mod filter;
+mod held;
 pub mod home;
 mod host;
 mod inbox;

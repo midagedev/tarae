@@ -1,0 +1,12 @@
+-- What the daemon is told of the input that is gone.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌
+from Rattle.held.types use Held
+from RattleGenerated.Prelude use None, Option, Some, ◌≡◌
+
+abbrev pub told : Option ℕ → ℕ
+told None = 0
+told (Some count) = count
+
+-- Of what was unsaid and the `count` bytes that are gone now, a part is told and the rest is unsaid, less than 32 KiB.
+abbrev pub Tells : (before : Held) (count : ℕ) (said : Option ℕ) (after : Held) → Type 0
+Tells before count said after = (told said + after.unsaid ≡ before.unsaid + count) × after.unsaid < 32768

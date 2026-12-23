@@ -4,7 +4,6 @@
 //! program is gone. It interprets nothing beyond the mode latch, has one thread, allocates no more than its two
 //! bounded queues after start-up, and depends on no daemon being alive: with nobody connected it keeps copying.
 
-use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
@@ -14,6 +13,7 @@ use std::sync::atomic::{AtomicI32, Ordering};
 
 use tarae_ring::{Backing, ChildState, Layout, ModeLatch, Writer};
 
+use crate::held::Held;
 use crate::inbox::Inbox;
 use crate::resume;
 use crate::sys::listener::Listener;
@@ -24,8 +24,6 @@ use crate::wire::{self, Parsed, Spec, to_daemon, to_keeper};
 /// daemon, signals included. A daemon that listens to `TAKEN` never lets it come to that; this is for one that
 /// doesn't.
 const INPUT_QUEUE_MAX: usize = wire::INPUT_ROOM;
-/// An emptied queue larger than this is given back.
-const INPUT_QUEUE_KEPT: usize = 64 << 10;
 const READ_CHUNK: usize = 64 << 10;
 /// How often a daemon is read from, at most, when the next one is there.
 const LAST_READS: usize = 64;
@@ -117,10 +115,8 @@ struct Keeper {
     listener: Listener,
     daemon: Option<Daemon>,
     signals: OwnedFd,
-    /// Bytes for the program, oldest first.
-    input: VecDeque<u8>,
-    /// How much of what this daemon sent has left `input` without the daemon having been told.
-    taken: usize,
+    /// Bytes for the program.
+    input: Held,
     /// What the program signs its reports of OSC 7577 with. Empty if it was given nothing.
     resume_token: Vec<u8>,
 }
@@ -216,8 +212,7 @@ impl Keeper {
             listener,
             daemon: None,
             signals,
-            input: VecDeque::new(),
-            taken: 0,
+            input: Held::default(),
             resume_token: spec
                 .env
                 .iter()
@@ -326,33 +321,28 @@ impl Keeper {
             }
             // Zero bytes, or EIO: the last process holding the terminal let go of it.
             self.master_open = false;
-            let unread = std::mem::take(&mut self.input).len();
-            self.took(unread);
+            let said = self.input.give_up();
+            self.say_taken(said);
             return;
         }
     }
 
     fn type_input(&mut self) {
         while !self.input.is_empty() {
-            let (front, _) = self.input.as_slices();
+            let front = self.input.next();
             // SAFETY: the slice is valid for its length.
             let n =
                 unsafe { c::write(self.master.as_raw_fd(), front.as_ptr().cast(), front.len()) };
             if n <= 0 {
                 return; // full, or gone; either way the poll loop decides what happens next
             }
-            self.input.drain(..n as usize);
-            self.took(n as usize);
-        }
-        if self.input.capacity() > INPUT_QUEUE_KEPT {
-            self.input = VecDeque::new();
+            let said = self.input.advance(n as usize);
+            self.say_taken(said);
         }
     }
 
-    fn took(&mut self, bytes: usize) {
-        self.taken += bytes;
-        if self.taken >= wire::TAKEN_STEP {
-            let taken = std::mem::take(&mut self.taken) as u32;
+    fn say_taken(&mut self, said: Option<u32>) {
+        if let Some(taken) = said {
             self.say(to_daemon::TAKEN, &taken.to_le_bytes());
         }
     }
@@ -411,8 +401,7 @@ impl Keeper {
                     outbox: Vec::new(),
                     deaf: false,
                 });
-                self.taken = 0;
-                let held = self.input.len() as u32;
+                let held = self.input.greet();
                 self.say(to_daemon::HOLDS, &held.to_le_bytes());
                 if !self.resume_token.is_empty() {
                     let token = self.resume_token.clone();
@@ -470,9 +459,12 @@ impl Keeper {
 
     fn obey(&mut self, kind: u8, payload: &[u8]) {
         match kind {
-            to_keeper::INPUT if self.master_open => self.input.extend(payload),
+            to_keeper::INPUT if self.master_open => self.input.push(payload),
             // The program let go of its terminal and runs on: nobody will read this.
-            to_keeper::INPUT => self.took(payload.len()),
+            to_keeper::INPUT => {
+                let said = self.input.gone(payload.len());
+                self.say_taken(said);
+            }
             to_keeper::RESIZE if payload.len() == 4 => {
                 let cols = u16::from_le_bytes([payload[0], payload[1]]);
                 let rows = u16::from_le_bytes([payload[2], payload[3]]);
