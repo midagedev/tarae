@@ -254,7 +254,9 @@ def refused(name, output, folder):
             above = read(os.path.join(folder, "proofs", file)).splitlines()[: int(line)]
             named = [it.group(1) for it in map(re.compile(r"(?:pub )?(\S+ \{𝓁\} : .*)").match, above) if it]
             if named:
-                found |= {it for it in proved_functions(name) if re.search(rf"(^|[ -]){it}[- ]", named[-1])}
+                # The first that the lemma's name has: what follows it may be named after what it calls.
+                places = [(re.search(rf"(^|[ -]){it}[- ]", named[-1]), it) for it in proved_functions(name)]
+                found |= {min((at.start(), it) for at, it in places if at)[1]} if any(at for at, _ in places) else set()
     return found
 
 

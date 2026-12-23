@@ -445,26 +445,41 @@ impl Parser<'_> {
         Ok(())
     }
 
+    fn whole(&mut self) -> Parsed<()> {
+        if !self.eat(b'0') {
+            return self.digits();
+        }
+        if let Some(b'0'..=b'9') = self.peek() {
+            return Err("a number that starts with 0");
+        }
+        Ok(())
+    }
+
+    fn fraction(&mut self) -> Parsed<()> {
+        if self.eat(b'.') {
+            self.digits()
+        } else {
+            Ok(())
+        }
+    }
+
+    fn exponent(&mut self) -> Parsed<()> {
+        if !self.eat(b'e') && !self.eat(b'E') {
+            return Ok(());
+        }
+        if !self.eat(b'+') {
+            self.eat(b'-');
+        }
+        self.digits()
+    }
+
     fn number(&mut self) -> Parsed<Number> {
         let from = self.at;
         let negative = self.eat(b'-');
-        if self.eat(b'0') {
-            if let Some(b'0'..=b'9') = self.peek() {
-                return Err("a number that starts with 0");
-            }
-        } else {
-            self.digits()?;
-        }
+        self.whole()?;
         let whole = self.at;
-        if self.eat(b'.') {
-            self.digits()?;
-        }
-        if self.eat(b'e') || self.eat(b'E') {
-            if !self.eat(b'+') {
-                self.eat(b'-');
-            }
-            self.digits()?;
-        }
+        self.fraction()?;
+        self.exponent()?;
         let text = &self.text[from..self.at];
         if self.at == whole {
             if negative {

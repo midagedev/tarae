@@ -4,7 +4,8 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from Rattle.json.crate.given use
     impl-Parser-array-given, impl-Parser-digits-given, impl-Parser-hex4-given, impl-Parser-object-given, impl-Parser-space-given,
     impl-Parser-string-given
-from Rattle.json.specs use Good, IsString, Steps, hex, left
+from Rattle.core.specs.Numbers.Decimal use AreDigits
+from Rattle.json.specs use Good, IsString, Reads, Steps, hex, left
 from Prim.Native.Nat use ℕ, ◌+◌
 from RattleGenerated.Prelude use List, drop, length, take, ◌++◌, ◌-◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌
 
@@ -16,7 +17,7 @@ impl-Parser-space = record {
 
 abbrev pub impl-Parser-digits {𝓁} : impl-Parser-digits-given {𝓁, _}
 impl-Parser-digits = record {
-  loop-self = λ now. Steps now.args.self.old now.self.old;
+  loop-self = λ now. Steps now.args.self.old now.self.old × Reads AreDigits now.args.self.old now.self.old;
   loop-self-measure = λ now. length now.self.text.now - now.self.at;
 }
 

@@ -29,13 +29,14 @@ A proof of a function also means that it doesn't panic: no index out of range, n
 | `ModeLatch::feed` and what it calls | the modes after any bytes are those of the table in `proof/modes/specs/Lib.antt`, applied byte by byte: so it makes no difference where the output is cut into pieces |
 | `Tokenizer::next` and what it calls, in tarae-vt | no output of a program makes it panic, and it keeps at most 16 KiB of an OSC. It gives the first token of the table in `proof/token/specs/Lib.antt`, applied byte by byte, and says how many bytes that took: so it makes no difference where the output is cut into pieces |
 | `StatusTable::stated`, `decider` and what they call, in tarae-vt | what a hook reported counts before what the program says, and that before the shell's marks. Of the program's tasks the first that is blocked decides, then the first that works, then the first that failed, then the root, then the first that is done. That `aggregate` puts the two together is tested, not proved |
-| `json::parse` and what it calls | no text makes it panic: it never cuts a character in two, reads past the end or nests deeper than `MAX_DEPTH`. Its scanners also always end. That the parser itself ends is not proved, nor that a value other than a string is the right one |
+| `json::parse` and what it calls | no text makes it panic: it never cuts a character in two, reads past the end or nests deeper than `MAX_DEPTH`. Its scanners also always end. That the parser itself ends is not proved, nor that the values of arrays and objects are the right ones |
 | `Parser::string`, `escape`, `unicode`, `hex4` | a string that the parser accepts is JSON's, and what it gives is that string's text: each byte as itself, each escape as its character, two halves of a surrogate pair as one. `escape`, `unicode` and `hex4` also refuse only what is none; that `string` refuses only what is no string is tested, not proved |
 | `Queue`, all of it: what waits for the keeper's socket | what is still to be sent is exactly what was pushed, in order, without what was sent: nothing is lost, doubled or moved, however little the socket takes at a time. Only a size of the terminal is taken back, whole and before any of it is sent, and the count of the bytes that wait is right. Input goes in as frames of `INPUT` that together hold exactly its bytes, in order, each of them no longer than a keeper accepts. That `Link` calls it as it should is tested, not proved |
 | `queue::has_room`, `limit` | input is let in as a whole or not at all, and only while less than 16 MiB wait with it; after a paste that was let in there is still room for a key |
+| `Parser::number` and what it calls | what it accepts is a number of JSON, and what it gives is worth what the text says: an integer from -2^63 to 2^64 - 1 is exact, but for -0, and anything else is the finite `f64` that is nearest. That it refuses only what is none is tested, not proved |
 | `resume::read` and what it calls | no report of OSC 7577 makes it panic, whatever is in it, and neither does the hash over it. That it refuses what the protocol wants refused, and that the hash is SHA-256, is tested, not proved |
 
-Each of them was also broken on purpose, in 185 places altogether that `proof/*/broken` lists, and the proof of the
+Each of them was also broken on purpose, in 195 places altogether that `proof/*/broken` lists, and the proof of the
 broken code was refused each time: a contract that says nothing would have let it pass.
 
 ## Assumed
@@ -61,7 +62,7 @@ broken code was refused each time: a contract that says nothing would have let i
 
 ## Tested, not proved
 
-What the JSON parser gives but for strings, and what the writer gives (against `serde_json`, with random and broken input), what the scanner makes of
+What the JSON parser makes of arrays and objects, and what the writer gives (against `serde_json`, with random and broken input), what the scanner makes of
 the tokens, how a report of OSC 7501 is read and kept, the snapshots, and the decisions of the keeper, the daemon and the link between them.
 
 ## Running it

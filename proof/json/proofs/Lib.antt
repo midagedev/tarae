@@ -3,11 +3,21 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Between
 pub mod Reading
+pub mod Numbers
 
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌≤◌, ◌%◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Traits.Cmp use list_eq
 from Rattle.json.crate.needs use
+    impl-Parser-digits-loop-self-init-goal,
+    impl-Parser-digits-loop-self-preserved-goal,
+    impl-Parser-digits-returns-clause-reads-goal,
+    impl-Parser-whole-returns-clause-reads-goal,
+    impl-Parser-fraction-returns-clause-reads-goal,
+    impl-Parser-exponent-returns-clause-reads-goal,
+    impl-Parser-number-returns-then-parse-ne0-clause-reads-goal,
+    impl-Parser-number-returns-in-Ok-clause-reads-goal,
+    impl-Parser-number-returns-clause-reads-goal,
     impl-Parser-eat-returns-clause-says-goal, impl-Parser-eat-returns-clause-takes-goal,
     impl-Parser-escape-returns-else-peek-clause-reads-goal, impl-Parser-escape-returns-in_117-clause-reads-goal,
     impl-Parser-escape-returns-in_default-clause-reads-goal, impl-Parser-escape-returns-clause-reads-goal,
@@ -17,11 +27,17 @@ from Rattle.json.crate.needs use
     impl-Parser-peek-returns-clause-between-goal, impl-Parser-peek-returns-clause-ends-goal,
     impl-Parser-peek-returns-clause-inside-goal, impl-Parser-peek-returns-goal, impl-Parser-word-returns-goal
 from Rattle.core.contracts use cmp-scalars-impl-PartialEq-for-u8-members, option-Option-impl-PartialEq-members
-from Rattle.json.specs use IsString, ends, escaped, escape, from_unit, hex, hex_digit, left, unicode
+from Rattle.json.specs use IsExponent, IsNumber, IsFraction, IsSign, IsWhole, Reads, SomeDigits, IsString, ends, escaped, escape, from_unit, hex, hex_digit, left, unicode
+use Rattle.json.types as types
+from Rattle.json.types use Negative, Number-Type, Unsigned
 from Rattle.json.crate.closures use impl-Parser-hex4-closure-1-FnOnce-call_once-post, impl-Parser-string-closure-1-FnOnce-call_once-post
 from Rattle.json.crate.proofs.Reading use alone, asked, is_itself, one_byte, shorter, answered, finish, letter, plain, pair, scalar, simple, digits_agree, is_some_of, looked_up, on_digit, next_says, next_taken, one_digit, and_true, ahead, nothing, through, same_byte
+from Rattle.json.crate.proofs.Numbers use
+    digit_read, exponent_read, fraction_read, maybe_read, nothing_read, number_read, one_read, one_sign,
+    sign_read, some_digits, stands_float, stands_negative, stands_unsigned, weaker, zero_read, tried_integer, tried_natural, IsSignOf, Tried
+from Rattle.core.specs.Numbers.Decimal use AreDigits
 from Rattle.json.crate.proofs.Between use after_word, ascii_between, at_end, inside, peeked
-from RattleGenerated.Prelude use Bool, List, Ok, Result, [], ◌++◌, None, Option, Some, drop, eqb, length, inl, inr, refl, take, true, ◌&&◌, ◌∷◌, ◌≡◌
+from RattleGenerated.Prelude use Bool, List, Ok, Result, [], ◌++◌, None, Option, Some, drop, eqb, length, inl, inr, refl, take, true, ◌&&◌, ◌∷◌, ◌≡◌, ◌⊎◌
 from native.List use length-drop
 from Rattle.core.specs.Text.Utf8 use encode
 from std.List use append-nil, append_assoc
@@ -257,3 +273,170 @@ impl-Parser-string-loop-self-preserved known =
               (ap (λ run. out ++ run) (sym known.index.ensures.value) ∙ sym known.push_str.ensures.value)
           ∙ sym (append_assoc known.borrow-push_str.new (encode char) text)
           ∙ ap (λ front. front ++ text) (sym known.push.ensures.value)) whole)
+
+-- ---- Numbers
+
+pub impl-Parser-digits-loop-self-init {𝓁} : impl-Parser-digits-loop-self-init-goal {𝓁}
+impl-Parser-digits-loop-self-init known =
+    ((refl, omega, known.requires), nothing_read AreDigits known.args.self.old known.args.self.old refl tt)
+
+pub impl-Parser-digits-loop-self-preserved {𝓁} : impl-Parser-digits-loop-self-preserved-goal {𝓁}
+impl-Parser-digits-loop-self-preserved known =
+    (grind auto,
+      digit_read known.args.self.old (record { text = known.args.self.old.text; at = known.loop-self.self-at })
+        known.in-Some.field-0 known.loop-self.invariant.1 (sym known.peek.ensures.value ∙ known.in-Some.is)
+        known.if-peek-ge48.is known.if-peek-le57.is)
+
+pub impl-Parser-digits-returns-clause-reads {𝓁} : impl-Parser-digits-returns-clause-reads-goal {𝓁}
+impl-Parser-digits-returns-clause-reads known _ =
+    subst (Reads SomeDigits known.args.self.old) (sym known.end-self)
+      (some_digits known.args.self.old (record { text = known.args.self.old.text; at = known.loop-self.self-at })
+        known.if-at-from.is known.loop-self.invariant.1)
+
+pub impl-Parser-whole-returns-clause-reads {𝓁} : impl-Parser-whole-returns-clause-reads-goal {𝓁}
+impl-Parser-whole-returns-clause-reads known _ =
+    subst (Reads IsWhole known.args.self.old) (sym known.end-self)
+      (zero_read known.args.self.old known.borrow-eat.new (known.eat.ensures.takes known.if-not-eat.is)
+        (known.eat.ensures.eaten known.if-not-eat.is).1)
+
+pub impl-Parser-fraction-returns-clause-reads {𝓁} : impl-Parser-fraction-returns-clause-reads-goal {𝓁}
+impl-Parser-fraction-returns-clause-reads known = elim known.if-eat.branch [
+  | inl way ↦ λ is. fraction_read known.args.self.old known.borrow-eat.new known.args.self.new
+      (known.eat.ensures.takes way.if-eat.is) (known.eat.ensures.eaten way.if-eat.is).1
+      (way.digits.ensures.reads (sym way.value-is ∙ is))
+  | inr way ↦ λ _. nothing_read IsFraction known.args.self.old known.args.self.new
+      (way.end-self ∙ known.eat.ensures.stays way.if-eat.is) (inl refl)
+]
+
+pub impl-Parser-exponent-returns-clause-reads {𝓁} : impl-Parser-exponent-returns-clause-reads-goal {𝓁}
+impl-Parser-exponent-returns-clause-reads known is =
+    let old = known.args.self.old in
+    let signed = known.not-then-not-eat.self in
+    let counted = known.if-not-eat-2.self in
+    let sign : Reads IsSign signed counted = elim known.if-not-eat-2.branch [
+      | inl way ↦
+          let same : known.borrow-eat-2.new ≡ signed = known.eat-2.ensures.stays way.if-not-eat-2.is in
+          let read = maybe_read 45 known.borrow-eat-2.new way.borrow-eat-then-not-eat-2.new way.eat-then-not-eat-2.result
+            way.eat-then-not-eat-2.ensures.takes (λ is. (way.eat-then-not-eat-2.ensures.eaten is).1)
+            way.eat-then-not-eat-2.ensures.stays in
+          subst (λ it. Reads IsSign it counted) same
+            (subst (Reads IsSign known.borrow-eat-2.new) (sym way.self-is)
+              (weaker (λ run. (run ≡ []) ⊎ (run ≡ 45 ∷ [])) IsSign known.borrow-eat-2.new way.borrow-eat-then-not-eat-2.new
+                (λ run is. elim is [ | inl none ↦ inl none | inr minus ↦ inr (inr minus) ]) read))
+      | inr way ↦
+          subst (Reads IsSign signed) (sym way.self-is)
+            (weaker (λ run. run ≡ 43 ∷ []) IsSign signed known.borrow-eat-2.new (λ run is. inr (inl is))
+              (one_read 43 signed known.borrow-eat-2.new (known.eat-2.ensures.takes way.if-not-eat-2.is)
+                (known.eat-2.ensures.eaten way.if-not-eat-2.is).1))
+    ] in
+    let digits : Reads SomeDigits counted known.args.self.new = known.digits.ensures.reads is in
+    elim known.not-then-not-eat.branch [
+      | inl way ↦ exponent_read old signed counted known.args.self.new 101 (inl refl)
+          (subst (Reads (λ run. run ≡ 101 ∷ []) old) (sym way.self-is)
+            (one_read 101 old known.borrow-eat.new (known.eat.ensures.takes way.if-not-eat.is)
+              (known.eat.ensures.eaten way.if-not-eat.is).1)) sign digits
+      | inr way ↦ exponent_read old signed counted known.args.self.new 69 (inr refl)
+          (subst (Reads (λ run. run ≡ 69 ∷ []) old) (sym way.self-is)
+            (subst (λ it. Reads (λ run. run ≡ 69 ∷ []) it way.borrow-eat-then-not-eat.new) (known.eat.ensures.stays way.if-not-eat.is)
+              (one_read 69 known.borrow-eat.new way.borrow-eat-then-not-eat.new
+                (way.eat-then-not-eat.ensures.takes way.if-not-eat-then-not-eat.is)
+                (way.eat-then-not-eat.ensures.eaten way.if-not-eat-then-not-eat.is).1))) sign digits
+    ]
+
+pub impl-Parser-number-returns-then-parse-ne0-clause-reads {𝓁} : impl-Parser-number-returns-then-parse-ne0-clause-reads-goal {𝓁}
+impl-Parser-number-returns-then-parse-ne0-clause-reads known number is =
+    let start = known.args.self.old in
+    let signed = known.borrow-eat.new in
+    let whole = known.borrow-whole.new in
+    let part = known.borrow-fraction.new in
+    let end = known.borrow-exponent.new in
+    let minus = known.eat-negative.result in
+    let same : start.text.now ≡ end.text.now =
+      ap (λ it. it.now) (sym (known.exponent.ensures.steps.0 ∙ known.fraction.ensures.steps.0 ∙ known.whole.ensures.steps.0
+        ∙ (known.eat-negative.ensures.good omega).0)) in
+    let read = λ (number : Number-Type). number_read number (IsSignOf minus) start signed whole part end (one_sign minus)
+      (sign_read start signed minus known.eat-negative.ensures.takes (λ is. (known.eat-negative.ensures.eaten is).1)
+        known.eat-negative.ensures.stays)
+      (known.whole.ensures.reads known.in_ok-whole.is) (known.fraction.ensures.reads known.in_ok-fraction.is)
+      (known.exponent.ensures.reads known.in_ok-exponent.is) in
+    let shown : known.index-text.result.now ≡ drop start.at (take end.at start.text.now) =
+      known.index-text.ensures.value ∙ ap (λ it. drop start.at (take end.at it)) (sym same) in
+    let z = known.in-Ok.field-0 in
+    subst (Reads (IsNumber number) start) (sym known.end-self)
+      (subst (λ it. Reads (IsNumber it) start end) {x = Negative z} (grind only is)
+        (read (Negative z)
+          (λ minus run others sign _ ends _ text. stands_negative known.index-text.result.now minus run others
+            known.parse.result z (subst (λ it. IsSignOf it minus) known.if-negative.is sign) (ends known.if-at-whole.is)
+            (shown ∙ text) known.parse.ensures.value known.in-Ok.is known.if-parse-ne0.is)
+          same))
+
+pub impl-Parser-number-returns-in-Ok-clause-reads {𝓁} : impl-Parser-number-returns-in-Ok-clause-reads-goal {𝓁}
+impl-Parser-number-returns-in-Ok-clause-reads known number is =
+    let start = known.args.self.old in
+    let signed = known.borrow-eat.new in
+    let whole = known.borrow-whole.new in
+    let part = known.borrow-fraction.new in
+    let end = known.borrow-exponent.new in
+    let minus = known.eat-negative.result in
+    let same : start.text.now ≡ end.text.now =
+      ap (λ it. it.now) (sym (known.exponent.ensures.steps.0 ∙ known.fraction.ensures.steps.0 ∙ known.whole.ensures.steps.0
+        ∙ (known.eat-negative.ensures.good omega).0)) in
+    let read = λ (number : Number-Type). number_read number (IsSignOf minus) start signed whole part end (one_sign minus)
+      (sign_read start signed minus known.eat-negative.ensures.takes (λ is. (known.eat-negative.ensures.eaten is).1)
+        known.eat-negative.ensures.stays)
+      (known.whole.ensures.reads known.in_ok-whole.is) (known.fraction.ensures.reads known.in_ok-fraction.is)
+      (known.exponent.ensures.reads known.in_ok-exponent.is) in
+    let shown : known.index-text.result.now ≡ drop start.at (take end.at start.text.now) =
+      known.index-text.ensures.value ∙ ap (λ it. drop start.at (take end.at it)) (sym same) in
+    let n = known.in-Ok-parse.field-0 in
+    subst (Reads (IsNumber number) start) (sym known.end-self)
+      (subst (λ it. Reads (IsNumber it) start end) {x = Unsigned n} (grind only is)
+        (read (Unsigned n)
+          (λ minus run others sign digits ends _ text. stands_unsigned known.index-text.result.now minus run others
+            known.parse-else-negative.result n (subst (λ it. IsSignOf it minus) known.if-negative.is sign) digits
+            (ends known.if-at-whole.is) (shown ∙ text) known.parse-else-negative.ensures.value known.in-Ok-parse.is)
+          same))
+
+pub impl-Parser-number-returns-clause-reads {𝓁} : impl-Parser-number-returns-clause-reads-goal {𝓁}
+impl-Parser-number-returns-clause-reads known number is =
+    let start = known.args.self.old in
+    let signed = known.borrow-eat.new in
+    let whole = known.borrow-whole.new in
+    let part = known.borrow-fraction.new in
+    let end = known.borrow-exponent.new in
+    let minus = known.eat-negative.result in
+    let same : start.text.now ≡ end.text.now =
+      ap (λ it. it.now) (sym (known.exponent.ensures.steps.0 ∙ known.fraction.ensures.steps.0 ∙ known.whole.ensures.steps.0
+        ∙ (known.eat-negative.ensures.good omega).0)) in
+    let read = λ (number : Number-Type). number_read number (IsSignOf minus) start signed whole part end (one_sign minus)
+      (sign_read start signed minus known.eat-negative.ensures.takes (λ is. (known.eat-negative.ensures.eaten is).1)
+        known.eat-negative.ensures.stays)
+      (known.whole.ensures.reads known.in_ok-whole.is) (known.fraction.ensures.reads known.in_ok-fraction.is)
+      (known.exponent.ensures.reads known.in_ok-exponent.is) in
+    let shown : known.index-text.result.now ≡ drop start.at (take end.at start.text.now) =
+      known.index-text.ensures.value ∙ ap (λ it. drop start.at (take end.at it)) (sym same) in
+    let text = known.index-text.result.now in
+    let tried : end.at ≡ whole.at → Tried minus text = λ here. elim known.if-at-whole.branch [
+      | inl at ↦ elim at.if-negative.branch [
+          | inl way ↦ tried_integer minus text way.parse.result way.if-negative.is
+              way.parse.ensures.value (λ z found. elim way.not-in-Ok.branch [
+                | inl other ↦ absurd (grind only (found, other.in-Err.is))
+                | inr other ↦ (grind only (found, other.in-Ok.is, other.if-parse-ne0.is))
+              ])
+          | inr way ↦ tried_natural minus text way.parse-else-negative.result way.if-negative.is
+              way.parse-else-negative.ensures.value (λ n found. absurd (grind only (found, way.in-Err-parse.is)))
+        ]
+      | inr at ↦ absurd (at.if-at-whole.is here)
+    ] in
+    elim known.after-match-parse-2.branch [
+      | inl way ↦
+          let x = way.in-Ok-parse-2.field-0 in
+          subst (Reads (IsNumber number) start) (sym known.end-self)
+            (subst (λ it. Reads (IsNumber it) start end) {x = types.Float x} (grind only (is, way.value-is))
+              (read (types.Float x)
+                (λ minus' run others sign digits _ at parts. stands_float minus text minus' run others known.parse-2.result x
+                  sign digits (shown ∙ parts) known.parse-2.ensures.value way.in-Ok-parse-2.is
+                  (sym way.is_finite.ensures.value ∙ way.if-is_finite.is) (λ none. tried (at none)))
+                same))
+      | inr way ↦ absurd (grind only (is, way.value-is))
+    ]

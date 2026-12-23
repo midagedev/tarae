@@ -84,13 +84,36 @@ impl Parser<'_> {
     #[total]
     fn digits(&mut self) -> Parsed<()>
         requires { specs.Good self.old }
-        ensures { specs.Steps self.old self.new }
+        ensures reads { result ≡ Ok tt → specs.Reads specs.SomeDigits self.old self.new }
+        ensures steps { specs.Steps self.old self.new }
+    // body tarae/src/json.rs
+
+    #[total]
+    fn whole(&mut self) -> Parsed<()>
+        requires { specs.Good self.old }
+        ensures reads { result ≡ Ok tt → specs.Reads specs.IsWhole self.old self.new }
+        ensures steps { specs.Steps self.old self.new }
+    // body tarae/src/json.rs
+
+    #[total]
+    fn fraction(&mut self) -> Parsed<()>
+        requires { specs.Good self.old }
+        ensures reads { result ≡ Ok tt → specs.Reads specs.IsFraction self.old self.new }
+        ensures steps { specs.Steps self.old self.new }
+    // body tarae/src/json.rs
+
+    #[total]
+    fn exponent(&mut self) -> Parsed<()>
+        requires { specs.Good self.old }
+        ensures reads { result ≡ Ok tt → specs.Reads specs.IsExponent self.old self.new }
+        ensures steps { specs.Steps self.old self.new }
     // body tarae/src/json.rs
 
     #[total]
     fn number(&mut self) -> Parsed<Number>
         requires { specs.Good self.old }
-        ensures { specs.Steps self.old self.new }
+        ensures reads { (number : _) → result ≡ Ok number → specs.Reads (specs.IsNumber number) self.old self.new }
+        ensures steps { specs.Steps self.old self.new }
     // body tarae/src/json.rs
 
     #[total]
