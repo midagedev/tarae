@@ -181,8 +181,17 @@ impl ProgramStatus {
             }
             out.push_str("\x1b\\");
         }
-        if self.source == StatusSource::Osc133 && self.state == SessionState::Working {
-            out.push_str("\x1b]133;C\x1b\\");
+        match self.source {
+            // It has taken back all that it had said.
+            StatusSource::Osc7501 if self.tasks.is_empty() => {
+                out.push_str("\x1b]7501;state=clear\x1b\\");
+            }
+            StatusSource::Osc133 if self.state == SessionState::Working => {
+                out.push_str("\x1b]133;C\x1b\\");
+            }
+            // The shell waits at its prompt.
+            StatusSource::Osc133 => out.push_str("\x1b]133;D\x1b\\"),
+            _ => {}
         }
         out.into_bytes()
     }
@@ -629,6 +638,30 @@ mod tests {
             };
             let decider = table.decider().map(|(id, _)| id);
             assert_eq!(decider, by_searching(&table.records), "{table:?}");
+        }
+    }
+
+    /// A group of base64 stands by itself, so with groups of three bytes and every shorter end all is said.
+    #[test]
+    fn base64_comes_back_whatever_it_holds() {
+        let mut text = String::new();
+        let mut check = |bytes: &[u8]| {
+            text.clear();
+            to_base64(bytes, &mut text);
+            assert_eq!(text.len(), bytes.len().div_ceil(3) * 4);
+            assert!(text.bytes().all(is_value_byte));
+            assert_eq!(base64(&text).as_deref(), Some(bytes), "{text}");
+        };
+        for a in 0..=255 {
+            check(&[a]);
+            for b in 0..=255 {
+                check(&[a, b]);
+                // Each of the third byte's bits, alone and with the others.
+                for c in [0, 1, 2, 4, 8, 16, 32, 64, 128, 255] {
+                    check(&[a, b, c]);
+                    check(&[c, b, a]);
+                }
+            }
         }
     }
 }
