@@ -16,6 +16,7 @@ A proof of a function also means that it doesn't panic: no index out of range, n
 |---|---|
 | `wire::frame` | appends the kind, the length in four bytes and the payload, and leaves what was in the buffer |
 | `wire::parse` | a buffer that starts with a whole frame gives that frame and its length; one that doesn't is "not yet" or, only for an announced length above 1 MiB, an error; what it returns is always really there |
+| `Inbox`, all of it: what a keeper or the daemon has heard | the frames that go out are those that the bytes are made of, each once, whole and in order, in whatever pieces the bytes arrive and whenever somebody asks: `same_frames` in `proof/wire/proofs/Pieces.antt` says that the same bytes can't be other frames. That a keeper obeys each frame that it is given is tested, not proved |
 | `Spec::encode`, `Spec::decode` | the keeper is started with exactly what the daemon wrote: decoding an encoded `Spec` gives it back, all its fields, arguments and variables. No bytes make `decode` panic. That it refuses every damaged one is tested, not proved |
 | `Spec::forget_environment` | of the environment only the variables `HOME` and `CLAUDE_CONFIG_DIR` stay, by the names written out in `proof/wire/specs/Lib.antt`; nothing else of the `Spec` changes. That the daemon calls it before it writes a record is tested, not proved |
 | `Layout::geometry` | what it accepts is a valid layout, in which the header, both checkpoint slots and the ring don't overlap and lie inside the mapping; it refuses only invalid ones |
@@ -32,7 +33,7 @@ A proof of a function also means that it doesn't panic: no index out of range, n
 | `queue::has_room`, `limit` | input is let in as a whole or not at all, and only while less than 16 MiB wait with it; after a paste that was let in there is still room for a key |
 | `resume::read` and what it calls | no report of OSC 7577 makes it panic, whatever is in it, and neither does the hash over it. That it refuses what the protocol wants refused, and that the hash is SHA-256, is tested, not proved |
 
-Each of them was also broken on purpose, in 166 places altogether that `proof/*/broken` lists, and the proof of the
+Each of them was also broken on purpose, in 171 places altogether that `proof/*/broken` lists, and the proof of the
 broken code was refused each time: a contract that says nothing would have let it pass.
 
 ## Assumed

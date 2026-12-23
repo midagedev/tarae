@@ -29,3 +29,8 @@ forget_environment: self.env.len() < before @@ self.env.len() <= before
 is_kept: != b'=' @@ != b':'
 is_kept: let mut end = 0; @@ let mut end = 1;
 is_kept: pair[..end] == *kept.as_bytes() @@ pair[..end] != *kept.as_bytes()
+receive: self.at = 0; @@ self.at = 1;
+receive: self.bytes.drain(..self.at); @@ let _ = self.at;
+receive: self.bytes.extend_from_slice(bytes); @@ self.bytes.extend_from_slice(bytes); self.bytes.push(0);
+next: self.at += *used; @@ self.at += *used; self.at = 0;
+next: &self.bytes[self.at..] @@ &self.bytes[0..]

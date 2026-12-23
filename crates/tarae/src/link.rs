@@ -11,6 +11,7 @@ use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use crate::inbox::Inbox;
 use crate::queue::{self, INPUT_MAX, Queue};
 use crate::sys::{c, proc};
 use crate::wire::{self, Parsed, to_daemon, to_keeper};
@@ -76,7 +77,7 @@ impl Link {
         Some(Ears {
             link: Arc::clone(self),
             stream,
-            inbox: Vec::new(),
+            inbox: Inbox::default(),
         })
     }
 
@@ -235,26 +236,20 @@ fn ended() -> io::Error {
 pub struct Ears {
     link: Arc<Link>,
     stream: UnixStream,
-    inbox: Vec<u8>,
+    inbox: Inbox,
 }
 
 impl Ears {
     /// Waits until the keeper says something, or is gone.
     pub fn listen(&mut self) -> Heard {
         loop {
-            match wire::parse(&self.inbox) {
-                Parsed::Frame {
-                    kind,
-                    payload,
-                    used,
-                } => {
+            match self.inbox.next() {
+                Parsed::Frame { kind, payload, .. } => {
                     let count = payload
                         .get(..4)
                         .map(|n| u32::from_le_bytes([n[0], n[1], n[2], n[3]]) as usize);
-                    let token = (kind == to_daemon::RESUME_TOKEN).then(|| payload.to_vec());
-                    self.inbox.drain(..used);
-                    if let Some(token) = token {
-                        return Heard::ResumeToken(token);
+                    if kind == to_daemon::RESUME_TOKEN {
+                        return Heard::ResumeToken(payload.to_vec());
                     }
                     match (kind, count) {
                         (to_daemon::GONE, _) => return Heard::Gone,
@@ -293,7 +288,7 @@ impl Ears {
             let mut buf = [0u8; 1024];
             match self.stream.read(&mut buf) {
                 Ok(0) => return Heard::Gone,
-                Ok(n) => self.inbox.extend_from_slice(&buf[..n]),
+                Ok(n) => self.inbox.receive(&buf[..n]),
                 Err(e)
                     if matches!(
                         e.kind(),

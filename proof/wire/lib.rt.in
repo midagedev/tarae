@@ -27,6 +27,28 @@ pub fn parse(buf: &[u8]) -> Parsed<'_>
     }
 // body tarae/src/wire.rs
 
+#[derive(Default, Drop)]
+// item tarae/src/inbox.rs Inbox
+
+impl Inbox {
+    pub fn receive(&mut self, bytes: &[u8])
+        requires { specs.IsAt self.old }
+        ensures at { specs.IsAt self.new }
+        ensures adds { specs.pending self.new ≡ specs.pending self.old ++ bytes.now }
+    // body tarae/src/inbox.rs
+
+    pub fn next(&mut self) -> Parsed<'_>
+        requires { specs.IsAt self.old }
+        ensures at { specs.IsAt self.new }
+        ensures gives { specs.Takes types.FRAME_MAX (specs.pending self.old) (specs.seen result) (specs.pending self.new) }
+        ensures whole {
+            (kind : ℕ) (payload rest : List ℕ) → length payload ≤ types.FRAME_MAX
+            → specs.pending self.old ≡ specs.framed kind payload ++ rest
+            → (specs.seen result ≡ specs.Whole kind payload (5 + length payload)) × (specs.pending self.new ≡ rest)
+        }
+    // body tarae/src/inbox.rs
+}
+
 // item tarae/src/wire.rs SPEC_VERSION
 
 #[derive(Drop)]

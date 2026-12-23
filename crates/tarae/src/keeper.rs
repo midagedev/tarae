@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicI32, Ordering};
 
 use tarae_ring::{Backing, ChildState, Layout, ModeLatch, Writer};
 
+use crate::inbox::Inbox;
 use crate::resume;
 use crate::sys::listener::Listener;
 use crate::sys::{c, pty};
@@ -126,8 +127,7 @@ struct Keeper {
 
 struct Daemon {
     stream: UnixStream,
-    /// Bytes received and not yet a whole frame.
-    inbox: Vec<u8>,
+    inbox: Inbox,
     /// Frames for the daemon that its socket would not take yet.
     outbox: Vec<u8>,
     /// It takes nothing any more: it is gone, or as good as. What it had sent before is still to be read.
@@ -407,7 +407,7 @@ impl Keeper {
                 }
                 self.daemon = Some(Daemon {
                     stream,
-                    inbox: Vec::new(),
+                    inbox: Inbox::default(),
                     outbox: Vec::new(),
                     deaf: false,
                 });
@@ -441,7 +441,7 @@ impl Keeper {
         };
         let mut buf = [0u8; 16 << 10];
         match daemon.stream.read(&mut buf) {
-            Ok(n) if n > 0 => daemon.inbox.extend_from_slice(&buf[..n]),
+            Ok(n) if n > 0 => daemon.inbox.receive(&buf[..n]),
             Err(e) if is_for_later(&e) => return false,
             _ => {
                 self.daemon = None;
@@ -449,17 +449,9 @@ impl Keeper {
             }
         }
         let mut inbox = std::mem::take(&mut daemon.inbox);
-        let mut at = 0;
         loop {
-            match wire::parse(&inbox[at..]) {
-                Parsed::Frame {
-                    kind,
-                    payload,
-                    used,
-                } => {
-                    self.obey(kind, payload);
-                    at += used;
-                }
+            match inbox.next() {
+                Parsed::Frame { kind, payload, .. } => self.obey(kind, payload),
                 Parsed::NeedMore => break,
                 Parsed::TooLarge => {
                     self.daemon = None;
@@ -467,7 +459,6 @@ impl Keeper {
                 }
             }
         }
-        inbox.drain(..at);
         if let Some(daemon) = &mut self.daemon {
             daemon.inbox = inbox;
         }

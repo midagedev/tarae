@@ -13,6 +13,7 @@ pub mod draft;
 pub mod filter;
 pub mod home;
 mod host;
+mod inbox;
 pub mod json;
 pub mod keeper;
 pub mod link;
