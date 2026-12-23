@@ -29,10 +29,12 @@ mod scan;
 mod snapshot;
 mod status;
 mod token;
+mod unheard;
 
 use crate::core::Core;
 use scan::{Deferred, ScanState, Sink};
 use token::Tokenizer;
+use unheard::unheard;
 
 pub use cell::{Attrs, Cell, CellWidth, Color, Pen};
 pub use status::{
@@ -253,6 +255,9 @@ impl Terminal {
         // The core has had the bytes before `fed`, the scanner those before `at`.
         let (mut fed, mut at) = (0, 0);
         while at < bytes.len() {
+            if !self.tokens.is_inside() {
+                at += unheard(&bytes[at..]);
+            }
             let (taken, token) = self.tokens.next(&bytes[at..]);
             at += taken;
             let Some(token) = token else {

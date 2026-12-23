@@ -65,7 +65,7 @@ broken code was refused each time: a contract that says nothing would have let i
 ## Tested, not proved
 
 What the JSON parser makes of arrays and objects, and what the writer gives (against `serde_json`, with random and broken input), what the scanner makes of
-the tokens, how a report of OSC 7501 is read and kept, that a checkpoint brings back what a program and its shell had said (random reports), the snapshots, and the decisions of the keeper, the daemon and the link between them.
+the tokens, that what is passed over before the tokenizer (`unheard.rs`: text and colours) holds nothing it would have heard (random streams), how a report of OSC 7501 is read and kept, that a checkpoint brings back what a program and its shell had said (random reports), the snapshots, and the decisions of the keeper, the daemon and the link between them.
 
 ## What stands in the way
 
