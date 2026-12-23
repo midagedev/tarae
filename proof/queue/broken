@@ -1,0 +1,23 @@
+# FUNCTION: FROM @@ TO, one place of the code and what comes instead. tools/prove.py --broken expects a refusal.
+new: sent: 0 @@ sent: 1
+new: left: 0 @@ left: 1
+left: self.left @@ self.sent
+push: self.left += frame.len(); @@ self.left += frame.len(); self.left = 0;
+push: self.frames.push_back(frame); @@ self.frames.push_back(frame); self.sent = 0;
+next: &frame[self.sent..] @@ &frame[0..]
+advance: self.sent += count; @@ self.sent = count;
+advance: self.left -= count; @@ self.left -= 0;
+advance: if self.sent == whole { @@ if self.sent >= count {
+advance: self.sent = 0; @@ self.sent = 1;
+take_back_size: self.frames.len() == 1 && self.sent > 0 @@ self.frames.len() == 1 && self.sent > 0 && self.left == 0
+take_back_size: kind == to_keeper::RESIZE_PIXELS @@ kind != to_keeper::RESIZE_PIXELS
+take_back_size: self.left -= last.len(); @@ self.left -= 1;
+clear: self.sent = 0; @@ self.sent = 1;
+clear: self.left = 0; @@ self.left += 0;
+frame: out.push(kind); @@ out.push(0); let _ = kind;
+limit: INPUT_MAX - FOR_KEYS @@ INPUT_MAX
+limit: count <= KEYS_MAX @@ count < KEYS_MAX
+has_room: < limit(count) @@ <= limit(count)
+push_framed: wire::frame(kind, payload, &mut framed); @@ wire::frame(0, payload, &mut framed); let _ = kind;
+push_input: self.push_framed(to_keeper::INPUT, part); @@ self.push_framed(to_keeper::RESIZE, part);
+push_input: rest.split_at(count) @@ rest.split_at(count - 1)

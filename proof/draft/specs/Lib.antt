@@ -1,0 +1,36 @@
+-- What a paste does to a draft.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.draft.types use Draft
+from RattleGenerated.Prelude use Bool, List, None, Some, [], cond, eqb, false, length, take, true, ◌++◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from native.List use get_elem?
+
+-- `ESC [ 2 0 1 ~`
+abbrev pub close : List ℕ
+close = 27 ∷ 91 ∷ 50 ∷ 48 ∷ 49 ∷ 126 ∷ []
+
+-- In a paste a beginning of its end is held; else nothing, or a sequence that ESC began.
+abbrev pub IsHeld : (in_paste : Bool) → List ℕ → Type 0
+IsHeld true held = (held ≡ take (length held) close) × length held < 6
+IsHeld false held = (held ≡ []) ⊎ ((rest : List ℕ) × (held ≡ 27 ∷ rest) × length held ≤ 64)
+
+abbrev pub Holds : Draft → Type 0
+Holds draft = IsHeld draft.in_paste draft.held
+
+-- Whether this byte goes on with the end that is held.
+abbrev pub goes_on : List ℕ → ℕ → Bool
+goes_on held byte = elim (get_elem? close (length held)) [ Some next ↦ eqb byte next | None ↦ false ]
+
+-- One byte in a paste: Enter and Ctrl-C are text like all others. After the paste nothing is said.
+abbrev pub pasted : Draft → ℕ → Draft
+pasted draft byte =
+    cond draft.in_paste
+      (cond (goes_on draft.held byte)
+        (cond (eqb (length draft.held) 5)
+          (record draft { in_paste = false; held = [] })
+          (record draft { held = draft.held ++ byte ∷ [] }))
+        (record draft { present = true; held = cond (eqb byte 27) (27 ∷ []) [] }))
+      draft
+
+abbrev pub paste : Draft → List ℕ → Draft
+paste draft [] = draft
+paste draft (byte ∷ rest) = paste (pasted draft byte) rest

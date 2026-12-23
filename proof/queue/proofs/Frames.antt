@@ -1,0 +1,170 @@
+-- Lists of frames and the bytes in them.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Sequences.Slice use Gets
+from Rattle.queue.specs use Begun, IsSize, IsSound, NoneEmpty, TakesBack, joined, next, next_of, waiting
+from Rattle.queue.types use Queue
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_at
+from RattleGenerated.Prelude use List, Option, Some, [], drop, inl, inr, length, refl, take, ◌⊎◌, ◌++◌, ◌∷◌, ◌≡◌
+from native.List use drop-append, length-drop, drop-drop, drop_of_length-le, length-append, get_elem?, get_elem?-eq-none, take_of_length-le
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub joined_append : (front back : List (List ℕ)) → joined (front ++ back) ≡ joined front ++ joined back
+joined_append [] back = refl
+joined_append (frame ∷ front) back =
+    ap (λ rest. frame ++ rest) (joined_append front back) ∙ sym (append_assoc frame (joined front) (joined back))
+
+pub drop_front : (n : ℕ) (front back : List ℕ) → n ≤ length front → drop n (front ++ back) ≡ drop n front ++ back
+drop_front n front back fits =
+    let none : n - length front ≡ 0 = omega only fits in
+    drop-append n front back ∙ ap (λ m. drop n front ++ drop m back) none
+
+-- One frame more at the end.
+pub begun_fits : (sent : ℕ) (frames : List (List ℕ)) → Begun sent frames → sent ≤ length (joined frames)
+begun_fits sent [] is = omega only is
+begun_fits sent (frame ∷ rest) is = omega only (is, length-append frame (joined rest))
+
+pub more : (sent : ℕ) (frames : List (List ℕ)) (frame : List ℕ) → Begun sent frames
+    → drop sent (joined (frames ++ frame ∷ [])) ≡ drop sent (joined frames) ++ frame
+more sent frames frame begun =
+    ap (drop sent) (joined_append frames (frame ∷ []) ∙ ap (λ it. joined frames ++ it) (append-nil frame))
+      ∙ drop_front sent (joined frames) frame (begun_fits sent frames begun)
+
+pub none_empty_more : (frames : List (List ℕ)) (frame : List ℕ) → NoneEmpty frames → 0 < length frame
+    → NoneEmpty (frames ++ frame ∷ [])
+none_empty_more [] frame _ some = (some, tt)
+none_empty_more (first ∷ rest) frame (here, others) some = (here, none_empty_more rest frame others some)
+
+pub begun_more : (sent : ℕ) (frames : List (List ℕ)) (frame : List ℕ) → Begun sent frames → 0 < length frame
+    → Begun sent (frames ++ frame ∷ [])
+begun_more sent [] frame is some = omega only (is, some)
+begun_more sent (first ∷ rest) frame is some = is
+
+-- And one less.
+pub none_empty_less : (frames : List (List ℕ)) (frame : List ℕ) → NoneEmpty (frames ++ frame ∷ [])
+    → NoneEmpty frames × 0 < length frame
+none_empty_less [] frame (some, _) = (tt, some)
+none_empty_less (first ∷ rest) frame (here, others) =
+    let (before, some) = none_empty_less rest frame others in ((here, before), some)
+
+-- ---- What each step does to a queue
+
+same_sound : (queue : Queue) (frames : List (List ℕ)) (sent : ℕ) → queue.frames ≡ frames → queue.sent ≡ sent
+    → NoneEmpty frames → Begun sent frames → queue.left ≡ length (drop sent (joined frames)) → IsSound queue
+same_sound queue frames sent frames_are sent_is some begun long =
+    (subst NoneEmpty (sym frames_are) some,
+      subst (λ it. Begun it queue.frames) (sym sent_is) (subst (Begun sent) (sym frames_are) begun),
+      long ∙ ap (λ it. length (drop sent (joined it))) (sym frames_are)
+        ∙ ap (λ it. length (drop it (joined queue.frames))) (sym sent_is))
+
+waits : (queue : Queue) (frames : List (List ℕ)) (sent : ℕ) → queue.frames ≡ frames → queue.sent ≡ sent
+    → waiting queue ≡ drop sent (joined frames)
+waits queue frames sent frames_are sent_is =
+    ap (λ it. drop queue.sent (joined it)) frames_are ∙ ap (λ it. drop it (joined frames)) sent_is
+
+pub pushed : (old new : Queue) (frame : List ℕ) → IsSound old → 0 < length frame
+    → new.frames ≡ old.frames ++ frame ∷ [] → new.sent ≡ old.sent → new.left ≡ old.left + length frame
+    → IsSound new × (waiting new ≡ waiting old ++ frame)
+pushed old new frame (some, begun, long) not_empty frames_are sent_is left_is =
+    let adds = more old.sent old.frames frame begun in
+    (same_sound new (old.frames ++ frame ∷ []) old.sent frames_are sent_is
+        (none_empty_more old.frames frame some not_empty) (begun_more old.sent old.frames frame begun not_empty)
+        (omega only (left_is, long, ap length adds, length-append (waiting old) frame)),
+      waits new (old.frames ++ frame ∷ []) old.sent frames_are sent_is ∙ adds)
+
+pub first_part : (queue : Queue) (frame : List ℕ) (rest : List (List ℕ)) → IsSound queue → queue.frames ≡ frame ∷ rest
+    → waiting queue ≡ drop queue.sent frame ++ joined rest
+first_part queue frame rest (_, begun, _) are =
+    let below : queue.sent < length frame = subst (Begun queue.sent) are begun in
+    ap (λ it. drop queue.sent (joined it)) are ∙ drop_front queue.sent frame (joined rest) (omega only below)
+
+pub sent_part : (old new : Queue) (frame : List ℕ) (rest : List (List ℕ)) (count : ℕ) → IsSound old
+    → old.frames ≡ frame ∷ rest → new.frames ≡ old.frames → new.sent ≡ old.sent + count
+    → waiting new ≡ drop count (waiting old)
+sent_part old new frame rest count sound are frames_are sent_is =
+    waits new old.frames (old.sent + count) frames_are sent_is
+      ∙ sym (drop-drop count old.sent (joined old.frames))
+
+pub sent_whole : (old new : Queue) (frame : List ℕ) (rest : List (List ℕ)) (count : ℕ) → IsSound old
+    → old.frames ≡ frame ∷ rest → old.sent + count ≡ length frame → new.frames ≡ rest → new.sent ≡ 0
+    → waiting new ≡ drop count (waiting old)
+sent_whole old new frame rest count sound are whole frames_are sent_is =
+    let past : drop (length frame) (frame ++ joined rest) ≡ joined rest =
+      drop_front (length frame) frame (joined rest) omega
+        ∙ ap (λ it. it ++ joined rest) (drop_of_length-le frame omega) in
+    waits new rest 0 frames_are sent_is ∙ sym past
+      ∙ ap (λ n. drop n (frame ++ joined rest)) (sym whole)
+      ∙ sym (drop-drop count old.sent (frame ++ joined rest))
+      ∙ ap (λ it. drop count (drop old.sent (joined it))) (sym are)
+
+pub split_last : (frames : List (List ℕ)) (last : List ℕ) → get_elem? frames (length frames - 1) ≡ Some last
+    → frames ≡ take (length frames - 1) frames ++ last ∷ []
+split_last frames last is =
+    let inside : length frames - 1 < length frames = grind only (is, get_elem?-eq-none) in
+    let all : suc (length frames - 1) ≡ length frames = omega only inside in
+    sym (take_of_length-le frames omega) ∙ ap (λ n. take n frames) (sym all) ∙ take_at frames (length frames - 1) is
+
+still_begun : (sent : ℕ) (front : List (List ℕ)) (size : List ℕ) → Begun sent (front ++ size ∷ [])
+    → (front ≡ [] → sent ≤ 0) → Begun sent front
+still_begun sent [] size _ untouched = omega only (untouched refl)
+still_begun sent (_ ∷ _) size begun _ = begun
+
+one_left : (old : Queue) (front : List (List ℕ)) (size : List ℕ) → IsSound old → old.frames ≡ front ++ size ∷ []
+    → (length old.frames ≡ 1 → old.sent ≤ 0)
+    → Begun old.sent front × (waiting old ≡ drop old.sent (joined front) ++ size)
+one_left old front size (_, begun, _) are untouched =
+    let before = still_begun old.sent front size (subst (Begun old.sent) are begun)
+      (λ alone. untouched (ap length are ∙ ap (λ it. length (it ++ size ∷ [])) alone)) in
+    (before, ap (λ it. drop old.sent (joined it)) are ∙ more old.sent front size before)
+
+pub taken_back : (old new : Queue) (front : List (List ℕ)) (size : List ℕ) → IsSound old
+    → old.frames ≡ front ++ size ∷ [] → (length old.frames ≡ 1 → old.sent ≤ 0) → IsSize size
+    → new.frames ≡ front → new.sent ≡ old.sent → new.left ≡ old.left - length size
+    → IsSound new × TakesBack old new
+taken_back old new front size (some, begun, long) are untouched is_size frames_are sent_is left_is =
+    let (before, _) = none_empty_less front size (subst NoneEmpty are some) in
+    let (begun_before, adds) = one_left old front size (some, begun, long) are untouched in
+    let there = waits new front old.sent frames_are sent_is in
+    (same_sound new front old.sent frames_are sent_is before begun_before
+        (omega only (left_is, long, ap length adds, length-append (drop old.sent (joined front)) size)),
+      inr (size, is_size, are ∙ ap (λ it. it ++ size ∷ []) (sym frames_are), sent_is,
+        adds ∙ ap (λ it. it ++ size) (sym there)))
+pub size_fits : (old : Queue) (front : List (List ℕ)) (size : List ℕ) → IsSound old → old.frames ≡ front ++ size ∷ []
+    → (length old.frames ≡ 1 → old.sent ≤ 0) → length size ≤ old.left
+size_fits old front size sound are untouched =
+    let adds = (one_left old front size sound are untouched).1 in
+    omega only (sound.2, ap length adds, length-append (drop old.sent (joined front)) size)
+
+pub last_some : (frames : List (List ℕ)) (last : List ℕ) → NoneEmpty frames
+    → get_elem? frames (length frames - 1) ≡ Some last → 0 < length last
+last_some frames last some is =
+    (none_empty_less (take (length frames - 1) frames) last (subst NoneEmpty (split_last frames last is) some)).1
+
+pub front_is : (frames : List (List ℕ)) (first : List ℕ) → get_elem? frames 0 ≡ Some first
+    → frames ≡ first ∷ drop 1 frames
+front_is [] first is = absurd (cc only is)
+front_is (_ ∷ rest) first is = ap (λ it. it ∷ rest) (cc only is)
+
+pub kind_is_size : (last : List ℕ) (kind : ℕ) → get_elem? last 0 ≡ Some kind → (kind ≡ 2) ⊎ (kind ≡ 4) → IsSize last
+kind_is_size [] kind is _ = absurd (cc only is)
+kind_is_size (first ∷ rest) kind is size = subst (λ it. (it ≡ 2) ⊎ (it ≡ 4)) (sym (cc only is)) size
+
+-- What the library says of an element that was found.
+pub got : {A : Type 0} {Fits : Type 0} {Picks : A → Type 0} (it : Option A) (x : A)
+    → Gets Fits Picks it → it ≡ Some x → Fits × Picks x
+got {Fits} {Picks} it x says is = subst (Gets Fits Picks) is says
+
+pub next_part : (queue : Queue) (frame : List ℕ) (rest : List (List ℕ)) (part : List ℕ) → IsSound queue
+    → queue.frames ≡ frame ∷ rest → part ≡ drop queue.sent frame
+    → (part ≡ next queue) × (0 < length part) × (left : List ℕ) × (waiting queue ≡ part ++ left)
+next_part queue frame rest part sound are is =
+    let below : queue.sent < length frame = subst (Begun queue.sent) are sound.1 in
+    (is ∙ ap (next_of queue.sent) (sym are),
+      omega only (below, ap length is, length-drop queue.sent frame),
+      joined rest, first_part queue frame rest sound are ∙ ap (λ it. it ++ joined rest) (sym is))
+
+pub unchanged : (old new : Queue) → IsSound old → new.frames ≡ old.frames → new.sent ≡ old.sent → new.left ≡ old.left
+    → IsSound new × TakesBack old new
+unchanged old new sound frames_are sent_is left_is =
+    let same : new ≡ old = grind only (frames_are, sent_is, left_is) in
+    (subst IsSound (sym same) sound, inl same)

@@ -1,0 +1,262 @@
+-- What the parser steps over for a number, put together from its parts.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, is_nil
+from Rattle.core.specs.Numbers.Decimal use AreDigits, IsNumeral, IsSigned, ParsesInteger, ParsesNatural, ReadsAs, ReadsAsInteger, value_after
+from Rattle.json.specs use IsExponent, IsFraction, IsNumber, IsSign, IsWhole, Reads, SomeDigits, Stands
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.core.specs.Numbers.FloatText use ParsesFloat, binary64, float_of
+from RattleIeee.Float use Float
+from Rattle.json.types use Negative, Number-Type, Parser, Unsigned
+use Rattle.json.types as types
+from RattleGenerated.Prelude use
+    Bool, List, Ok, Result, Some, [], cond, drop, false, leb, inl, inr, length, refl, take, true, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from RattleIntegers.Integer use neg_ℤ, pos, ℤ, ◌+ℤ◌
+from Rattle.core.specs.Lemmas.Numbers.Integers.Ring use -ℤ_self, neg_ℤ-neg_ℤ
+from native.List use drop-take, get_elem?, length-append, take_left
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- The sign, if it is known whether there was one.
+abbrev pub IsSignOf : Bool → List ℕ → Type 0
+IsSignOf true run = run ≡ 45 ∷ []
+IsSignOf false run = run ≡ []
+
+pub nothing_read : (Fits : List ℕ → Type 0) (before after : Parser) → after ≡ before → Fits [] → Reads Fits before after
+nothing_read Fits before after same fits =
+    subst (Reads Fits before) (sym same) ([], omega, refl, fits)
+
+pub one_read : (byte : ℕ) (before after : Parser) → drop before.at before.text.now ≡ byte ∷ drop after.at after.text.now
+    → after.at ≡ before.at + 1 → Reads (λ run. run ≡ byte ∷ []) before after
+one_read byte before after is at = (byte ∷ [], at, is, refl)
+
+pub then_read : (First Second Both : List ℕ → Type 0) (before between after : Parser)
+    → ((one two : List ℕ) → First one → Second two → Both (one ++ two))
+    → Reads First before between → Reads Second between after → Reads Both before after
+then_read First Second Both before between after both (one, at, is, first) (two, at', is', second) =
+    (one ++ two, omega only (at, at', length-append one two),
+      is ∙ ap (λ it. one ++ it) is' ∙ sym (append_assoc one two (drop after.at after.text.now)), both one two first second)
+
+pub weaker : (Fits Others : List ℕ → Type 0) (before after : Parser) → ((run : List ℕ) → Fits run → Others run)
+    → Reads Fits before after → Reads Others before after
+weaker Fits Others before after more (run, at, is, fits) = (run, at, is, more run fits)
+
+digits_more : (run : List ℕ) (byte : ℕ) → AreDigits run → 48 ≤ byte → byte ≤ 57 → AreDigits (run ++ byte ∷ [])
+digits_more [] byte _ low high = ((low, high), tt)
+digits_more (_ ∷ rest) byte (here, others) low high = (here, digits_more rest byte others low high)
+
+pub digit_read : (before now : Parser) (byte : ℕ) → Reads AreDigits before now → get_elem? now.text.now now.at ≡ Some byte
+    → 48 ≤ byte → byte ≤ 57 → Reads AreDigits before (record { text = now.text; at = now.at + 1 })
+digit_read before now byte so_far is low high =
+    then_read AreDigits (λ run. run ≡ byte ∷ []) AreDigits before now (record { text = now.text; at = now.at + 1 })
+      (λ one two digits last. subst (λ two. AreDigits (one ++ two)) (sym last) (digits_more one byte digits low high))
+      so_far (one_read byte now (record { text = now.text; at = now.at + 1 }) (drop_next now.text.now now.at is) refl)
+
+pub some_digits : (before after : Parser) → ¬ (after.at ≡ before.at) → Reads AreDigits before after
+    → Reads SomeDigits before after
+some_digits before after moved (run, at, is, digits) =
+    (run, at, is, ((λ none. moved (omega only (at, ap length none))), digits))
+
+-- The text between two places is what was read.
+pub text_of : (Fits : List ℕ → Type 0) (before after : Parser) → before.text.now ≡ after.text.now
+    → (reads : Reads Fits before after) → drop before.at (take after.at after.text.now) ≡ reads.0
+text_of Fits before after same (run, at, is, _) =
+    let count : after.at - before.at ≡ length run = omega only at in
+    drop-take before.at after.at after.text.now
+      ∙ ap (λ n. take n (drop before.at after.text.now)) count
+      ∙ ap (λ it. take (length run) (drop before.at it)) (sym same)
+      ∙ ap (take (length run)) is ∙ take_left run (drop after.at after.text.now)
+
+-- ---- What stands there
+
+digits_unsigned : (run : List ℕ) (n sign : ℕ) → AreDigits run → sign < 48 → IsSigned sign run n → ⊥
+digits_unsigned [] n sign _ _ (rest, is, _) = absurd (cc only is)
+digits_unsigned (byte ∷ run) n sign ((low, _), _) small (rest, is, _) =
+    let same : byte ≡ sign = grind only is in absurd (omega only (same, low, small))
+
+read_digits : (run : List ℕ) (n : ℕ) → AreDigits run → ReadsAs run n → value_after 0 run ≡ n
+read_digits run n digits (inl (_, _, is)) = is
+read_digits run n digits (inr signed) = absurd (digits_unsigned run n 43 digits omega signed)
+
+pub natural : {E : Type 0} (max : ℕ) (run : List ℕ) (result : Result ℕ E) (n : ℕ) → AreDigits run
+    → ParsesNatural max run result → result ≡ Ok n → value_after 0 run ≡ n
+natural max run result n digits parses is = read_digits run n digits ((parses n).0 is).0
+
+either_by : (n max : ℕ) (answer : Bool) → leb n max ≡ answer → (n ≤ max) ⊎ (max < n)
+either_by n max true is = inl (grind only is)
+either_by n max false is = inr (grind only is)
+
+either : (n max : ℕ) → (n ≤ max) ⊎ (max < n)
+either n max = either_by n max (leb n max) refl
+
+pub too_large : {E : Type 0} (max : ℕ) (run : List ℕ) (result : Result ℕ E) → SomeDigits run
+    → ParsesNatural max run result → ((n : ℕ) → result ≡ Ok n → ⊥) → max < value_after 0 run
+too_large max run result (some, digits) parses none = elim (either (value_after 0 run) max) [
+  | inl fits ↦ absurd (none (value_after 0 run) ((parses (value_after 0 run)).1 (inl (some, digits, refl), fits)))
+  | inr large ↦ large
+]
+
+read_negative : (max : ℕ) (run : List ℕ) (z : ℤ) → ReadsAsInteger max (45 ∷ run) z
+    → z +ℤ pos (value_after 0 run) ≡ pos 0
+read_negative max run z (n, inl (inl (_, ((low, _), _), _), _, _)) = absurd (omega only low)
+read_negative max run z (n, inl (inr (rest, is, _), _, _)) = absurd (grind only is)
+read_negative max run z (n, inr ((rest, is, (_, _, value)), _, sum)) =
+    let same : run ≡ rest = ap (drop 1) is in
+    ap (λ it. z +ℤ pos (value_after 0 it)) same ∙ ap (λ it. z +ℤ pos it) value ∙ sum
+
+pub negative : {E : Type 0} (max : ℕ) (run : List ℕ) (result : Result ℤ E) (z : ℤ)
+    → ParsesInteger max (45 ∷ run) result → result ≡ Ok z → z +ℤ pos (value_after 0 run) ≡ pos 0
+negative max run result z parses is = read_negative max run z ((parses z).0 is)
+
+pub too_low : {E : Type 0} (max : ℕ) (run : List ℕ) (result : Result ℤ E) → SomeDigits run
+    → ParsesInteger max (45 ∷ run) result → ((z : ℤ) → result ≡ Ok z → z ≡ pos 0)
+    → (value_after 0 run ≡ 0) ⊎ (max + 1 < value_after 0 run)
+too_low max run result (some, digits) parses only_zero = elim (either (value_after 0 run) (max + 1)) [
+  | inl fits ↦
+      let n = value_after 0 run in
+      let z = neg_ℤ (pos n) in
+      let sum : z +ℤ pos n ≡ pos 0 = ap (λ it. z +ℤ it) (sym (neg_ℤ-neg_ℤ (pos n))) ∙ -ℤ_self z in
+      let zero_is = only_zero z ((parses z).1 (n, inr ((run, refl, (some, digits, refl)), fits, sum))) in
+      let same : pos 0 +ℤ pos n ≡ pos 0 = ap (λ it. it +ℤ pos n) (sym zero_is) ∙ sum in
+      inl (grind only same)
+  | inr large ↦ inr large
+]
+
+-- The parts of a number one after the other. `stands` says what its text is worth, once its parts are known.
+pub number_read : (number : Number-Type) (Sign : List ℕ → Type 0) (start signed whole fraction end : Parser)
+    → ((run : List ℕ) → Sign run → (run ≡ []) ⊎ (run ≡ 45 ∷ []))
+    → Reads Sign start signed → Reads IsWhole signed whole → Reads IsFraction whole fraction
+    → Reads IsExponent fraction end
+    → ((minus run others : List ℕ) → Sign minus → IsWhole run → (end.at ≡ whole.at → others ≡ [])
+        → (others ≡ [] → end.at ≡ whole.at) → drop start.at (take end.at start.text.now) ≡ minus ++ run ++ others
+        → Stands number (minus ++ run ++ others) minus run others)
+    → start.text.now ≡ end.text.now
+    → Reads (IsNumber number) start end
+number_read number Sign start signed whole fraction end signs (minus, at_a, is_a, sign) (run, at_b, is_b, first)
+    (part, at_c, is_c, second) (power, at_d, is_d, third) stands same =
+    let others = part ++ power in
+    let ending = drop end.at end.text.now in
+    let parts : drop start.at start.text.now ≡ (minus ++ run ++ others) ++ ending =
+      is_a ∙ ap (λ it. minus ++ it) (is_b ∙ ap (λ it. run ++ it) (is_c ∙ ap (λ it. part ++ it) is_d
+          ∙ sym (append_assoc part power ending)))
+        ∙ sym (append_assoc minus run (others ++ ending)) ∙ sym (append_assoc (minus ++ run) others ending) in
+    let long : end.at ≡ start.at + length (minus ++ run ++ others) =
+      omega only (at_a, at_b, at_c, at_d, length-append (minus ++ run) others, length-append minus run,
+        length-append part power) in
+    let reads : Reads (λ it. it ≡ minus ++ run ++ others) start end = (minus ++ run ++ others, long, parts, refl) in
+    let text = ap (λ it. drop start.at (take end.at it)) same
+      ∙ text_of (λ it. it ≡ minus ++ run ++ others) start end same reads in
+    (minus ++ run ++ others, long, parts, (minus, run, part, power, sym (append_assoc (minus ++ run) part power), signs minus sign, first, second, third,
+      stands minus run others sign first
+        (λ here. is_nil others (omega only (here, at_c, at_d, length-append part power)))
+        (λ none. omega only (ap length none, at_c, at_d, length-append part power))
+        text))
+
+-- ---- The ways through each function
+
+pub sign_read : (before after : Parser) (negative : Bool)
+    → (negative ≡ true → drop before.at before.text.now ≡ 45 ∷ drop after.at after.text.now) → (negative ≡ true → after.at ≡ before.at + 1)
+    → (negative ≡ false → after ≡ before) → Reads (IsSignOf negative) before after
+sign_read before after true taken at _ = one_read 45 before after (taken refl) (at refl)
+sign_read before after false _ _ stays = nothing_read (IsSignOf false) before after (stays refl) refl
+
+pub one_sign : (negative : Bool) (run : List ℕ) → IsSignOf negative run → (run ≡ []) ⊎ (run ≡ 45 ∷ [])
+one_sign true run is = inr is
+one_sign false run is = inl is
+
+-- A byte that `eat` was asked for, and what it answered.
+pub maybe_read : (byte : ℕ) (before after : Parser) (answer : Bool)
+    → (answer ≡ true → drop before.at before.text.now ≡ byte ∷ drop after.at after.text.now)
+    → (answer ≡ true → after.at ≡ before.at + 1) → (answer ≡ false → after ≡ before)
+    → Reads (λ run. (run ≡ []) ⊎ (run ≡ byte ∷ [])) before after
+maybe_read byte before after true taken at _ =
+    weaker (λ run. run ≡ byte ∷ []) (λ run. (run ≡ []) ⊎ (run ≡ byte ∷ [])) before after (λ _ is. inr is)
+      (one_read byte before after (taken refl) (at refl))
+maybe_read byte before after false _ _ stays = nothing_read _ before after (stays refl) (inl refl)
+
+pub exponent_read : (before signed counted after : Parser) (letter : ℕ) → (letter ≡ 101) ⊎ (letter ≡ 69)
+    → Reads (λ run. run ≡ letter ∷ []) before signed → Reads IsSign signed counted → Reads SomeDigits counted after
+    → Reads IsExponent before after
+exponent_read before signed counted after letter one first second third =
+    then_read (λ run. run ≡ letter ∷ []) (λ run. (sign digits : List ℕ) × (run ≡ sign ++ digits) × IsSign sign × SomeDigits digits)
+      IsExponent before signed after
+      (λ start others is (sign, digits, parts, fits, some). inr (letter, sign, digits,
+        ap (λ it. it ++ others) is ∙ ap (λ it. letter ∷ it) parts, one, fits, some))
+      first
+      (then_read IsSign SomeDigits (λ run. (sign digits : List ℕ) × (run ≡ sign ++ digits) × IsSign sign × SomeDigits digits)
+        signed counted after (λ sign digits fits some. (sign, digits, refl, fits, some)) second third)
+
+pub zero_read : (before after : Parser) → drop before.at before.text.now ≡ 48 ∷ drop after.at after.text.now
+    → after.at ≡ before.at + 1 → Reads IsWhole before after
+zero_read before after taken at =
+    weaker (λ run. run ≡ 48 ∷ []) IsWhole before after
+      (λ run is. subst IsWhole (sym is) (((λ none. absurd (grind only none)), ((omega, omega), tt)), inl refl))
+      (one_read 48 before after taken at)
+
+pub fraction_read : (before counted after : Parser) → drop before.at before.text.now ≡ 46 ∷ drop counted.at counted.text.now
+    → counted.at ≡ before.at + 1 → Reads SomeDigits counted after → Reads IsFraction before after
+fraction_read before counted after taken at digits =
+    then_read (λ run. run ≡ 46 ∷ []) SomeDigits IsFraction before counted after
+      (λ point run is some. inr (run, ap (λ it. it ++ run) is, some)) (one_read 46 before counted taken at) digits
+
+-- ---- What the text is worth, for each of the three ways to answer
+
+only_run : (negative : Bool) (minus run others : List ℕ) → IsSignOf negative minus → others ≡ []
+    → minus ++ run ++ others ≡ cond negative (45 ∷ run) run
+only_run true minus run others sign none =
+    ap (λ it. minus ++ run ++ it) none ∙ append-nil (minus ++ run) ∙ ap (λ it. it ++ run) sign
+only_run false minus run others sign none =
+    ap (λ it. minus ++ run ++ it) none ∙ append-nil (minus ++ run) ∙ ap (λ it. it ++ run) sign
+
+pub stands_negative : {E : Type 0} (text minus run others : List ℕ) (result : Result ℤ E) (z : ℤ)
+    → IsSignOf true minus → others ≡ [] → text ≡ minus ++ run ++ others
+    → ParsesInteger (2 ^ 63 - 1) text result → result ≡ Ok z → ¬ (z ≡ pos 0)
+    → Stands (Negative z) (minus ++ run ++ others) minus run others
+stands_negative text minus run others result z sign none is parses found some =
+    (sign, none,
+      negative (2 ^ 63 - 1) run result z
+        (subst (λ it. ParsesInteger (2 ^ 63 - 1) it result) (is ∙ only_run true minus run others sign none) parses) found,
+      some)
+
+pub stands_unsigned : {E : Type 0} (text minus run others : List ℕ) (result : Result ℕ E) (n : ℕ)
+    → IsSignOf false minus → IsWhole run → others ≡ [] → text ≡ minus ++ run ++ others
+    → ParsesNatural (2 ^ 64 - 1) text result → result ≡ Ok n → Stands (Unsigned n) (minus ++ run ++ others) minus run others
+stands_unsigned text minus run others result n sign ((_, digits), _) none is parses found =
+    (sign, none,
+      natural (2 ^ 64 - 1) run result n digits
+        (subst (λ it. ParsesNatural (2 ^ 64 - 1) it result) (is ∙ only_run false minus run others sign none) parses) found)
+
+-- Why the text is no integer that fits, if it has only digits: what was tried, if anything was.
+abbrev pub Tried : {E : Type 0} → Bool → List ℕ → Type 0
+Tried {E} true text =
+    (result : Result ℤ E) × ParsesInteger (2 ^ 63 - 1) text result × ((z : ℤ) → result ≡ Ok z → z ≡ pos 0)
+Tried {E} false text = (result : Result ℕ E) × ParsesNatural (2 ^ 64 - 1) text result × ((n : ℕ) → result ≡ Ok n → ⊥)
+
+no_integer : {E : Type 0} (negative : Bool) (text minus run others : List ℕ) → IsSignOf negative minus → SomeDigits run
+    → text ≡ minus ++ run ++ others → others ≡ [] → Tried {E = E} negative text
+    → (minus ≡ [] → 2 ^ 64 ≤ value_after 0 run) × (minus ≡ 45 ∷ [] → (value_after 0 run ≡ 0) ⊎ (2 ^ 63 < value_after 0 run))
+no_integer true text minus run others sign digits is none (result, parses, only_zero) =
+    ((λ empty. absurd (grind only (sign, empty))),
+      λ _. too_low (2 ^ 63 - 1) run result digits
+        (subst (λ it. ParsesInteger (2 ^ 63 - 1) it result) (is ∙ only_run true minus run others sign none) parses) only_zero)
+no_integer false text minus run others sign digits is none (result, parses, never) =
+    ((λ _. too_large (2 ^ 64 - 1) run result digits
+        (subst (λ it. ParsesNatural (2 ^ 64 - 1) it result) (is ∙ only_run false minus run others sign none) parses) never),
+      λ some. absurd (grind only (sign, some)))
+
+pub stands_float : {E Other : Type 0} (negative : Bool) (text minus run others : List ℕ) (result : Result Float Other) (x : Float)
+    → IsSignOf negative minus → IsWhole run → text ≡ minus ++ run ++ others
+    → ParsesFloat binary64 text result → result ≡ Ok x → is_finite x ≡ true → (others ≡ [] → Tried {E = E} negative text)
+    → Stands (types.Float x) (minus ++ run ++ others) minus run others
+stands_float negative text minus run others result x sign (digits, _) is parses found finite tried =
+    (ap (float_of binary64) (sym is) ∙ (parses x).0 found, finite,
+      λ none. no_integer negative text minus run others sign digits is none (tried none))
+
+pub tried_integer : {E : Type 0} (negative : Bool) (text : List ℕ) (result : Result ℤ E) → negative ≡ true
+    → ParsesInteger (2 ^ 63 - 1) text result → ((z : ℤ) → result ≡ Ok z → z ≡ pos 0) → Tried {E = E} negative text
+tried_integer {E} negative text result is parses only_zero =
+    subst (λ it. Tried {E = E} it text) (sym is) (result, parses, only_zero)
+
+pub tried_natural : {E : Type 0} (negative : Bool) (text : List ℕ) (result : Result ℕ E) → negative ≡ false
+    → ParsesNatural (2 ^ 64 - 1) text result → ((n : ℕ) → result ≡ Ok n → ⊥) → Tried {E = E} negative text
+tried_natural {E} negative text result is parses never =
+    subst (λ it. Tried {E = E} it text) (sym is) (result, parses, never)

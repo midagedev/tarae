@@ -1,6 +1,6 @@
 from Prim.Native.Nat use ℕ, ◌+◌, ◌^◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
-from Rattle.wire.types use Frame, NeedMore, Parsed, SPEC_VERSION, Spec, TooLarge
+from Rattle.wire.types use Frame, Inbox, NeedMore, Parsed, SPEC_VERSION, Spec, TooLarge
 from RattleOwnership.References use RefValue
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, drop, eqb, false, true, ◌&&◌, ◌||◌, length, take, ⊤, ◌++◌, ◌∷◌, ◌≡◌, ◌⊎◌
 
@@ -26,6 +26,31 @@ IsFront limit buf (Whole kind payload used) =
     (rest : List ℕ) × (buf ≡ framed kind payload ++ rest) × (used ≡ 5 + length payload) × length payload ≤ limit
 IsFront limit buf Part = (length buf < 5) ⊎ ((announced buf ≤ limit) × length buf < 5 + announced buf)
 IsFront limit buf Bad = (5 ≤ length buf) × limit < announced buf
+
+-- ---- What has arrived: the bytes that are not done yet
+
+abbrev pub IsAt : Inbox → Type 0
+IsAt inbox = inbox.at ≤ length inbox.bytes
+
+abbrev pub pending : Inbox → List ℕ
+pending inbox = drop inbox.at inbox.bytes
+
+-- A frame that goes out was the first of what was pending, and nothing else goes. Without one, nothing goes.
+abbrev pub Takes : (limit : ℕ) (before : List ℕ) → Seen → (after : List ℕ) → Type 0
+Takes limit before (Whole kind payload _) after = (before ≡ framed kind payload ++ after) × length payload ≤ limit
+Takes limit before Part after = (after ≡ before) × IsFront limit before Part
+Takes limit before Bad after = (after ≡ before) × IsFront limit before Bad
+
+abbrev pub NoFrame : (limit : ℕ) → List ℕ → Type 0
+NoFrame limit buf = IsFront limit buf Part ⊎ IsFront limit buf Bad
+
+abbrev pub all_framed : List (ℕ × List ℕ) → List ℕ
+all_framed [] = []
+all_framed ((kind, payload) ∷ rest) = framed kind payload ++ all_framed rest
+
+abbrev pub IsSmall : (limit : ℕ) → List (ℕ × List ℕ) → Type 0
+IsSmall _ [] = ⊤
+IsSmall limit ((_, payload) ∷ rest) = (length payload ≤ limit) × IsSmall limit rest
 
 -- ---- What a keeper is started with: the bytes of a `Spec`.
 

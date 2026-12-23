@@ -1,0 +1,129 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Streams
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.filter.crate.needs use
+    impl-QueryFilter-after_esc-returns-clause-flows-goal, impl-QueryFilter-after_esc-returns-then-b-eq27-clause-flows-goal,
+    impl-QueryFilter-byte-returns-clause-flows-goal, impl-QueryFilter-feed-loop-b-init-goal,
+    impl-QueryFilter-feed-loop-b-preserved-goal
+from Rattle.filter.crate.proofs.Streams use ended, ended_whole, is_sequence, is_string, joined, kept, let_go, longer, passed_on, taken_out, without_last
+from Rattle.filter.specs use Begun, Ends, Flows, OpensString, Starts
+from RattleGenerated.Prelude use [], inl, inr, ◌++◌, ◌∷◌, ◌≡◌
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto, append_assoc, append-nil)
+
+pub impl-QueryFilter-after_esc-returns-then-b-eq27-clause-flows {𝓁} : impl-QueryFilter-after_esc-returns-then-b-eq27-clause-flows-goal {𝓁}
+impl-QueryFilter-after_esc-returns-then-b-eq27-clause-flows known =
+    passed_on (27 ∷ []) _ known.args.self.new.held known.args.out.old known.args.out.new grind grind
+
+pub impl-QueryFilter-after_esc-returns-clause-flows {𝓁} : impl-QueryFilter-after_esc-returns-clause-flows-goal {𝓁}
+impl-QueryFilter-after_esc-returns-clause-flows known =
+    let all = 27 ∷ known.args.b ∷ [] in
+    let held = known.args.self.new.held in
+    let before = known.args.out.old in
+    let after = known.args.out.new in
+    elim known.after-match-b.branch [
+      | inl way ↦ kept all held before after grind grind
+      | inr (inl way) ↦ kept all held before after grind grind
+      | inr (inr (inl way)) ↦
+        taken_out all all held before after (inr (inl (ap (λ it. 27 ∷ it ∷ []) way.in_90.is))) grind grind
+      | inr (inr (inr (inl way))) ↦ let_go all held before after grind grind
+      | inr (inr (inr (inr way))) ↦ let_go all held before after grind grind
+    ]
+
+pub impl-QueryFilter-byte-returns-clause-flows {𝓁} : impl-QueryFilter-byte-returns-clause-flows-goal {𝓁}
+impl-QueryFilter-byte-returns-clause-flows known =
+    let old = known.args.self.old.held in
+    let one = known.args.b ∷ [] in
+    let all = old ++ one in
+    let held = known.args.self.new.held in
+    let before = known.args.out.old in
+    let after = known.args.out.new in
+    elim known.match-at.branch [
+      | inl way ↦
+        let start : old ≡ [] = subst (λ at. Begun at old) way.in-Ground.is known.requires in
+        elim way.match-b.branch [
+          | inl then ↦ kept all held before after grind grind
+          | inr (inl enq) ↦ taken_out one all held before after (inl (ap (λ it. it ∷ []) enq.in_5.is)) grind (inl grind)
+          | inr (inr then) ↦ passed_on one all held before after grind grind
+        ]
+      | inr (inl way) ↦
+        let start : old ≡ 27 ∷ [] = subst (λ at. Begun at old) way.in-Esc.is known.requires in
+        subst (λ it. Flows it held before after) (sym (ap (λ it. it ++ one) start)) way.after_esc.ensures.flows
+      | inr (inr (inl way)) ↦
+        let start : old ≡ [] = subst (λ at. Begun at old) way.in-EscMore.is known.requires in
+        elim way.if-b-eq27.branch [
+          | inl then ↦ kept all held before after grind grind
+          | inr then ↦ passed_on one all held before after grind grind
+        ]
+      | inr (inr (inr (inl way))) ↦
+        elim way.after-match-b.branch [
+          | inl then ↦ passed_on old all held before after grind grind
+          | inr (inl then) ↦ let_go all held before after grind grind
+          | inr (inr (inl last)) ↦
+            ended_whole last.if-csi_asks.self.held all held before last.if-csi_asks.out after (is_sequence old known.args.b (subst (λ at. Begun at old) way.in-Csi.is known.requires).0) grind grind grind
+          | inr (inr (inr more)) ↦ elim more.if-len-gt4096.branch [
+            | inl then ↦ let_go all held before after grind grind
+            | inr then ↦ kept all held before after grind grind
+          ]
+        ]
+      | inr (inr (inr (inr (inl way)))) ↦
+        elim way.if-b-eq27-in-Str.branch [
+          | inl then ↦ kept all held before after grind grind
+          | inr other ↦ elim other.after-if-b-eq7.branch [
+            | inl bel ↦
+              ended_whole bel.borrow-end_string-then-deref-eq93.new.held all held before bel.borrow-end_string.new after
+                (is_string all (longer old known.args.b (subst (λ at. Begun at old) way.in-Str.is known.requires).0)) grind grind grind
+            | inr more ↦ elim more.if-matches.branch [
+              | inl then ↦ let_go all held before after grind grind
+              | inr rest ↦ elim rest.if-len-gt4096-else-matches.branch [
+                | inl then ↦ let_go all held before after grind grind
+                | inr then ↦ kept all held before after grind grind
+              ]
+            ]
+          ]
+        ]
+      | inr (inr (inr (inr (inr (inl way))))) ↦
+        let (string, whole, opens, _) = subst (λ at. Begun at old) way.in-StrEsc.is known.requires in
+        elim way.if-b-eq92.branch [
+          | inl end ↦
+            ended_whole end.borrow-end_string-then-b-eq92-2.new.held all held before end.borrow-end_string-then-b-eq92.new after
+              (is_string all (longer old known.args.b (subst (λ it. Starts OpensString it) (sym whole) (longer string 27 opens))))
+              grind grind grind
+          | inr cut ↦
+            let left = cut.borrow-end_string-else-b-eq92-2.new.held in
+            let there = cut.borrow-end_string-else-b-eq92.new in
+            let middle = cut.borrow-pass-else-b-eq92.new in
+            let which = without_last string left before there 27 grind in
+            let first = ended string cut.borrow-pop.new string [] before there middle (is_string string opens) grind
+              (sym (append-nil string)) grind in
+            subst (λ it. Flows it held before after)
+              (sym (ap (λ it. it ++ one) whole ∙ append_assoc string (27 ∷ []) one))
+              (joined string (27 ∷ one) [] held before middle after first cut.after_esc-else-b-eq92.ensures.flows)
+        ]
+      | inr (inr (inr (inr (inr (inr way))))) ↦
+        let start : old ≡ [] = subst (λ at. Begun at old) way.in-LongStr.is known.requires in
+        elim way.if-b-eq27-in-LongStr.branch [
+          | inl then ↦ kept all held before after grind grind
+          | inr then ↦ passed_on one all held before after grind grind
+        ]
+    ]
+
+pub impl-QueryFilter-feed-loop-b-init {𝓁} : impl-QueryFilter-feed-loop-b-init-goal {𝓁}
+impl-QueryFilter-feed-loop-b-init known =
+    (grind, [], grind, passed_on [] _ _ _ _ (append-nil _) (sym (append-nil _)))
+
+pub impl-QueryFilter-feed-loop-b-preserved {𝓁} : impl-QueryFilter-feed-loop-b-preserved-goal {𝓁}
+impl-QueryFilter-feed-loop-b-preserved known =
+    let (_, fed, whole, so_far) = known.loop-b.invariant in
+    let one = known.in-Some.field-0.now ∷ [] in
+    let start = known.args.self.old.held in
+    (known.byte.ensures.holds, fed ++ one, grind only (whole, append_assoc fed one known.borrow-next.new, known.next.ensures.value, known.in-Some.is),
+      subst (λ it. Flows it known.borrow-byte-2.new.held known.args.out.old known.borrow-byte.new)
+        (append_assoc start fed one)
+        (joined (start ++ fed) one known.loop-b.self.held known.borrow-byte-2.new.held known.args.out.old known.loop-b.out
+          known.borrow-byte.new so_far known.byte.ensures.flows))

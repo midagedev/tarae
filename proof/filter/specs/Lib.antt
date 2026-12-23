@@ -1,0 +1,47 @@
+-- What goes in, what comes out, and what is held back until it is known whether it is a question.
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.filter.types use At, Csi, Esc, EscMore, Ground, LongStr, QueryFilter, Str, StrEsc
+from RattleGenerated.Prelude use List, [], length, ◌++◌, ◌∷◌, ◌≡◌, ◌⊎◌
+
+-- The second byte of a string: OSC, DCS, APC, PM or SOS.
+abbrev pub OpensString : ℕ → Type 0
+OpensString kind = (kind ≡ 93) ⊎ (kind ≡ 80) ⊎ (kind ≡ 95) ⊎ (kind ≡ 94) ⊎ (kind ≡ 88)
+
+abbrev pub Starts : (Kind : ℕ → Type 0) → List ℕ → Type 0
+Starts Kind held = (kind : ℕ) × (rest : List ℕ) × (held ≡ 27 ∷ kind ∷ rest) × Kind kind
+
+-- What is held is the beginning of a sequence, as far as it came, and never more than this.
+abbrev pub Begun : At → List ℕ → Type 0
+Begun Ground held = held ≡ []
+Begun EscMore held = held ≡ []
+Begun LongStr held = held ≡ []
+Begun Esc held = held ≡ 27 ∷ []
+Begun Csi held = Starts (λ kind. kind ≡ 91) held × length held ≤ 4096
+Begun Str held = Starts OpensString held × length held ≤ 4096
+-- With the ESC at its end.
+Begun StrEsc held =
+    (string : List ℕ) × (held ≡ string ++ 27 ∷ []) × Starts OpensString string × length string ≤ 4096
+
+abbrev pub Holds : QueryFilter → Type 0
+Holds filter = Begun filter.at filter.held
+
+-- All that is ever taken out: ENQ, `ESC Z`, and whole control sequences and strings, which begin with `ESC [` or as in
+-- `OpensString`. Which of these are questions `csi_asks` and `string_asks` say.
+abbrev pub MayGo : List ℕ → Type 0
+MayGo part = (part ≡ 5 ∷ []) ⊎ (part ≡ 27 ∷ 90 ∷ []) ⊎ Starts (λ kind. (kind ≡ 91) ⊎ OpensString kind) part
+
+-- What may be left where a part was: nothing, or the end of a string.
+abbrev pub Ends : (before after : List ℕ) → Type 0
+Ends before after = (after ≡ before) ⊎ (after ≡ before ++ 27 ∷ 92 ∷ [])
+
+-- The same bytes in the same order, but for some parts that may go.
+pub data Filtered : (all passed : List ℕ) → Type 0 where
+  none : Filtered [] []
+  passes : (byte : ℕ) (all passed : List ℕ) → Filtered all passed → Filtered (byte ∷ all) (byte ∷ passed)
+  goes : (part all passed : List ℕ) → MayGo part → Filtered all passed → Filtered (part ++ all) passed
+  ends : (part all passed : List ℕ) → MayGo part → Filtered all passed → Filtered (part ++ all) (27 ∷ 92 ∷ passed)
+
+-- `all` came in. The last of it is still held, and the rest went to `after`, but for what may go.
+abbrev pub Flows : (all held before after : List ℕ) → Type 0
+Flows all held before after =
+    (done passed : List ℕ) × (all ≡ done ++ held) × (after ≡ before ++ passed) × Filtered done passed

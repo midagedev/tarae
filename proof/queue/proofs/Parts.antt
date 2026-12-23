@@ -1,0 +1,43 @@
+-- Input that is cut into parts.
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌≤◌
+from Rattle.queue.specs use Adds, IsSound, Small, framed, inputs, joined, waiting
+from Rattle.queue.types use Queue
+from RattleGenerated.Prelude use List, [], drop, length, refl, take, ◌++◌, ◌∷◌, ◌≡◌
+from Rattle.queue.crate.proofs.Frames use joined_append
+from native.List use length-append, take-append-drop
+from std.List use append-nil, append_assoc
+from std.Path use ap, sym, ◌∙◌
+
+inputs_append : (front back : List (List ℕ)) → inputs (front ++ back) ≡ inputs front ++ inputs back
+inputs_append [] back = refl
+inputs_append (part ∷ front) back =
+    ap (λ rest. framed 1 part ++ rest) (inputs_append front back)
+      ∙ sym (append_assoc (framed 1 part) (inputs front) (inputs back))
+
+small_more : (parts : List (List ℕ)) (part : List ℕ) → Small parts → length part ≤ 1048576 → Small (parts ++ part ∷ [])
+small_more [] part _ fits = (fits, tt)
+small_more (_ ∷ rest) part (here, others) fits = (here, small_more rest part others fits)
+
+-- Of `rest`, the first `count` bytes are pushed.
+pub one_more : (old now new : Queue) (bytes rest part others : List ℕ) (count : ℕ) (parts : List (List ℕ))
+    → IsSound new → part ≡ take count rest → others ≡ drop count rest → 1 ≤ length part → length part ≤ 1048576
+    → waiting new ≡ waiting now ++ framed 1 part
+    → length (waiting now) + 6 * length rest ≤ length (waiting old) + 6 * length bytes
+    → joined parts ++ rest ≡ bytes → Small parts → waiting now ≡ waiting old ++ inputs parts
+    → IsSound new
+      × (length (waiting new) + 6 * length others ≤ length (waiting old) + 6 * length bytes)
+      × (parts : List (List ℕ)) × (joined parts ++ others ≡ bytes) × Small parts
+      × (waiting new ≡ waiting old ++ inputs parts)
+one_more old now new bytes rest part others count parts sound part_is others_is some fits adds bound whole small so_far =
+    let cut : part ++ others ≡ rest =
+      ap (λ it. it ++ others) part_is ∙ ap (λ it. take count rest ++ it) others_is ∙ take-append-drop count rest in
+    (sound,
+      omega only (bound, some, ap length cut, length-append part others, ap length adds,
+        length-append (waiting now) (framed 1 part)),
+      parts ++ part ∷ [],
+      ap (λ it. it ++ others) (joined_append parts (part ∷ []) ∙ ap (λ it. joined parts ++ it) (append-nil part))
+        ∙ append_assoc (joined parts) part others ∙ ap (λ it. joined parts ++ it) cut ∙ whole,
+      small_more parts part small fits,
+      adds ∙ ap (λ it. it ++ framed 1 part) so_far ∙ append_assoc (waiting old) (inputs parts) (framed 1 part)
+        ∙ ap (λ it. waiting old ++ it)
+          (sym (inputs_append parts (part ∷ []) ∙ ap (λ it. inputs parts ++ it) (append-nil (framed 1 part)))))

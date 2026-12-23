@@ -1,0 +1,93 @@
+-- What was let through piece by piece was let through as a whole.
+from Prim.Native.Nat use ℕ
+from Rattle.filter.specs use Ends, Filtered, Flows, MayGo, OpensString, Starts, ends, goes, none, passes
+from RattleGenerated.Prelude use List, [], inl, inr, length, refl, take, ◌++◌, ◌-◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from native.List use length-append
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub all_pass : (all : List ℕ) → Filtered all all
+all_pass [] = none
+all_pass (byte ∷ rest) = passes byte rest rest (all_pass rest)
+
+pub in_turn : (a p b q : List ℕ) → Filtered a p → Filtered b q → Filtered (a ++ b) (p ++ q)
+in_turn _ _ b q none second = second
+in_turn _ _ b q (passes byte all passed first) second = passes byte (all ++ b) (passed ++ q) (in_turn all passed b q first second)
+in_turn _ _ b q (goes part all passed may first) second =
+    subst (λ it. Filtered it (passed ++ q)) (sym (append_assoc part all b))
+      (goes part (all ++ b) (passed ++ q) may (in_turn all passed b q first second))
+in_turn _ _ b q (ends part all passed may first) second =
+    subst (λ it. Filtered it (27 ∷ 92 ∷ (passed ++ q))) (sym (append_assoc part all b))
+      (ends part (all ++ b) (passed ++ q) may (in_turn all passed b q first second))
+
+-- `part` went through, and what is held came after it.
+pub passed_on : (part all held before after : List ℕ) → all ≡ part ++ held → after ≡ before ++ part
+    → Flows all held before after
+passed_on part all held before after whole sent = (part, part, whole, sent, all_pass part)
+
+-- All of it is held.
+pub kept : (all held before after : List ℕ) → all ≡ held → after ≡ before → Flows all held before after
+kept all held before after whole same = passed_on [] all held before after whole (same ∙ sym (append-nil before))
+
+-- Nothing is held.
+pub let_go : (all held before after : List ℕ) → held ≡ [] → after ≡ before ++ all → Flows all held before after
+let_go all held before after empty sent =
+    passed_on all all held before after (sym (append-nil all) ∙ ap (λ it. all ++ it) (sym empty)) sent
+
+-- `part` was taken out, and what is held came after it.
+pub taken_out : (part all held before after : List ℕ) → MayGo part → all ≡ part ++ held → Ends before after
+    → Flows all held before after
+taken_out part all held before after may whole (inl same) =
+    (part, [], whole, same ∙ sym (append-nil before),
+      subst (λ it. Filtered it []) (append-nil part) (goes part [] [] may none))
+taken_out part all held before after may whole (inr more) =
+    (part, 27 ∷ 92 ∷ [], whole, more,
+      subst (λ it. Filtered it (27 ∷ 92 ∷ [])) (append-nil part) (ends part [] [] may none))
+
+-- `part` was one or the other: it is `left`, or it was taken out.
+pub ended : (part left all held before middle after : List ℕ) → MayGo part
+    → ((left ≡ part) × (middle ≡ before)) ⊎ ((left ≡ []) × Ends before middle)
+    → all ≡ part ++ held → after ≡ middle ++ left → Flows all held before after
+ended part left all held before middle after may (inl (same, still)) whole sent =
+    passed_on part all held before after whole (sent ∙ ap (λ it. it ++ left) still ∙ ap (λ it. before ++ it) same)
+ended part left all held before middle after may (inr (gone, left_there)) whole sent =
+    taken_out part all held before after may whole
+      (subst (λ it. Ends before it) (sym (sent ∙ ap (λ it. middle ++ it) gone ∙ append-nil middle)) left_there)
+
+-- The same when nothing came after it.
+pub ended_whole : (left all held before middle after : List ℕ) → MayGo all
+    → ((left ≡ all) × (middle ≡ before)) ⊎ ((left ≡ []) × Ends before middle)
+    → held ≡ [] → after ≡ middle ++ left → Flows all held before after
+ended_whole left all held before middle after may which empty sent =
+    ended all left all held before middle after may which (sym (append-nil all) ∙ ap (λ it. all ++ it) (sym empty)) sent
+
+pub is_sequence : (held : List ℕ) (byte : ℕ) → Starts (λ kind. kind ≡ 91) held → MayGo (held ++ byte ∷ [])
+is_sequence held byte (kind, rest, whole, is) = inr (inr (kind, rest ++ byte ∷ [], ap (λ it. it ++ byte ∷ []) whole, inl is))
+
+pub is_string : (held : List ℕ) → Starts OpensString held → MayGo held
+is_string held (kind, rest, whole, is) = inr (inr (kind, rest, whole, inr is))
+
+pub longer : (held : List ℕ) (byte : ℕ) → Starts OpensString held → Starts OpensString (held ++ byte ∷ [])
+longer held byte (kind, rest, whole, is) = (kind, rest ++ byte ∷ [], ap (λ it. it ++ byte ∷ []) whole, is)
+
+pub first_of : (a b : List ℕ) → take (length a) (a ++ b) ≡ a
+first_of [] b = refl
+first_of (byte ∷ rest) b = ap (λ it. byte ∷ it) (first_of rest b)
+
+pub without_last : (string left before middle : List ℕ) (last : ℕ)
+    → ((left ≡ string ++ last ∷ []) × (middle ≡ before)) ⊎ ((left ≡ []) × Ends before middle)
+    → ((take (length left - 1) left ≡ string) × (middle ≡ before))
+        ⊎ ((take (length left - 1) left ≡ []) × Ends before middle)
+without_last string left before middle last (inl (same, still)) =
+    inl (ap (λ n. take n left) (omega only (ap length same, length-append string (last ∷ [])))
+      ∙ ap (λ it. take (length string) it) same ∙ first_of string (last ∷ []), still)
+without_last string left before middle last (inr (gone, left_there)) =
+    inr (ap (λ it. take (length it - 1) it) gone, left_there)
+
+-- First `x` comes in, then `y`.
+pub joined : (x y h k a b c : List ℕ) → Flows x h a b → Flows (h ++ y) k b c → Flows (x ++ y) k a c
+joined x y h k a b c (done, passed, whole, sent, first) (done', passed', whole', sent', second) =
+    (done ++ done', passed ++ passed',
+      ap (λ it. it ++ y) whole ∙ append_assoc done h y ∙ ap (λ it. done ++ it) whole' ∙ sym (append_assoc done done' k),
+      sent' ∙ ap (λ it. it ++ passed') sent ∙ append_assoc a passed passed',
+      in_turn done passed done' passed' first second)

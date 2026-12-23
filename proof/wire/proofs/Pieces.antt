@@ -1,0 +1,60 @@
+-- Bytes that arrive in pieces, and the frames that go out.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.wire.specs use Bad, IsFront, IsSmall, NoFrame, Part, Whole, all_framed, framed
+from RattleGenerated.Prelude use List, [], drop, inl, inr, length, refl, ◌++◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from Rattle.wire.crate.proofs.Frames use only_frame
+from native.List use drop-drop, drop_left, length-append
+from std.List use append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- After a frame and what it says that it used, the rest is what comes next.
+pub after_frame : (kind : ℕ) (payload rest : List ℕ) → drop (5 + length payload) (framed kind payload ++ rest) ≡ rest
+after_frame kind payload rest =
+    sym (drop-drop (length payload) 5 (framed kind payload ++ rest)) ∙ drop_left payload rest
+
+pub moved : (bytes : List ℕ) (at used after kind : ℕ) (payload rest : List ℕ) → after ≡ at + used
+    → used ≡ 5 + length payload → drop at bytes ≡ framed kind payload ++ rest → drop after bytes ≡ rest
+moved bytes at used after kind payload rest after_is used_is front =
+    ap (λ n. drop n bytes) after_is ∙ sym (drop-drop used at bytes) ∙ ap (drop used) front
+      ∙ ap (λ n. drop n (framed kind payload ++ rest)) used_is ∙ after_frame kind payload rest
+
+pub same_rest : (kind : ℕ) (payload rest rest' : List ℕ)
+    → framed kind payload ++ rest ≡ framed kind payload ++ rest' → rest ≡ rest'
+same_rest kind payload rest rest' is =
+    sym (after_frame kind payload rest) ∙ ap (drop (5 + length payload)) is ∙ after_frame kind payload rest'
+
+not_one : (limit kind : ℕ) (payload after rest : List ℕ) → limit < 4294967296 → length payload ≤ limit
+    → NoFrame limit rest → rest ≡ framed kind payload ++ after → ⊥
+not_one limit kind payload after rest small fits (inl part) is =
+    absurd (grind only (only_frame limit kind payload after Part small fits (subst (λ it. IsFront limit it Part) is part)))
+not_one limit kind payload after rest small fits (inr bad) is =
+    absurd (grind only (only_frame limit kind payload after Bad small fits (subst (λ it. IsFront limit it Bad) is bad)))
+
+-- The same bytes are the same frames: whoever takes one after the other until there is none, at whatever times and
+-- from whatever pieces, has taken these.
+pub same_frames : (limit : ℕ) (frames others : List (ℕ × List ℕ)) (rest rest' : List ℕ) → limit < 4294967296
+    → IsSmall limit frames → IsSmall limit others → NoFrame limit rest → NoFrame limit rest'
+    → all_framed frames ++ rest ≡ all_framed others ++ rest' → (frames ≡ others) × (rest ≡ rest')
+same_frames limit [] [] rest rest' _ _ _ _ _ is = (refl, is)
+same_frames limit [] ((kind, payload) ∷ others) rest rest' small _ (fits, _) none _ is =
+    absurd (not_one limit kind payload (all_framed others ++ rest') rest small fits none
+      (is ∙ append_assoc (framed kind payload) (all_framed others) rest'))
+same_frames limit ((kind, payload) ∷ frames) [] rest rest' small (fits, _) _ _ none is =
+    absurd (not_one limit kind payload (all_framed frames ++ rest) rest' small fits none
+      (sym is ∙ append_assoc (framed kind payload) (all_framed frames) rest))
+same_frames limit ((kind, payload) ∷ frames) ((kind', payload') ∷ others) rest rest' small (fits, all) (fits', all')
+    none none' is =
+    let start = all_framed frames ++ rest in
+    let start' = all_framed others ++ rest' in
+    let both : framed kind payload ++ start ≡ framed kind' payload' ++ start' =
+      sym (append_assoc (framed kind payload) (all_framed frames) rest) ∙ is
+        ∙ append_assoc (framed kind' payload') (all_framed others) rest' in
+    let one = only_frame limit kind payload start (Whole kind' payload' (5 + length payload')) small fits
+      (start', both, refl, fits') in
+    let kinds : kind' ≡ kind = grind only one in
+    let payloads : payload' ≡ payload = grind only one in
+    let left = same_rest kind payload start start'
+      (both ∙ ap (λ it. framed it payload' ++ start') kinds ∙ ap (λ it. framed kind it ++ start') payloads) in
+    let (same, ends) = same_frames limit frames others rest rest' small all all' none none' left in
+    (ap (λ it. (kind, payload) ∷ it) same ∙ ap (λ it. (it, payload) ∷ others) (sym kinds)
+      ∙ ap (λ it. (kind', it) ∷ others) (sym payloads), ends)

@@ -1,0 +1,18 @@
+-- A paste is the same in whatever pieces it arrives, and only its end ends it.
+from Prim.Native.Nat use ℕ
+from Rattle.draft.specs use IsHeld, close, goes_on, paste, pasted
+from Rattle.draft.types use Draft
+from RattleGenerated.Prelude use Bool, List, [], false, length, refl, take, true, ◌++◌, ◌∷◌, ◌≡◌
+from std.Path use ap, sym, ◌∙◌
+
+pub in_pieces : (draft : Draft) (first second : List ℕ) → paste draft (first ++ second) ≡ paste (paste draft first) second
+in_pieces draft [] second = refl
+in_pieces draft (byte ∷ rest) second = in_pieces (pasted draft byte) rest second
+
+pub was_in_paste : (draft : Draft) (byte : ℕ) → (pasted draft byte).in_paste ≡ true → draft.in_paste ≡ true
+was_in_paste draft byte still = grind
+
+-- What was held and the byte that ended the paste are `ESC [ 2 0 1 ~`.
+pub only_its_end : (draft : Draft) (byte : ℕ) → draft.in_paste ≡ true → IsHeld true draft.held
+    → (pasted draft byte).in_paste ≡ false → draft.held ++ byte ∷ [] ≡ close
+only_its_end draft byte within held over = grind

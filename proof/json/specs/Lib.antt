@@ -1,11 +1,15 @@
 -- Where the parser stands: always between two characters of the text, and never further back than before.
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
 from Rattle.core.specs.Text.Str use IsBoundary
 from Rattle.core.specs.Text.Utf8 use encode
-from Rattle.json.types use Parser
-from RattleGenerated.Prelude use Bool, Err, List, Ok, Option, Result, Some, [], cond, drop, eqb, false, leb, length, ltb, true, ◌&&◌, ◌||◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌
+from Rattle.core.specs.Numbers.Decimal use AreDigits, value_after
+from Rattle.core.specs.Numbers.FloatText use binary64, float_of
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.json.types use Float, Negative, Number-Type, Parser, Unsigned
+from RattleIntegers.Integer use pos, ◌+ℤ◌
+from RattleGenerated.Prelude use Bool, Err, List, Ok, Option, Result, Some, [], cond, drop, eqb, false, leb, length, ltb, true, ◌&&◌, ◌||◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
 from native.List use get_elem?
-from std.Option use none
+from std.Option use none, some
 
 abbrev pub next : Parser → Option ℕ
 next it = get_elem? it.text.now it.at
@@ -23,6 +27,56 @@ is_ascii (byte ∷ rest) = ltb byte 128 && is_ascii rest
 -- Before a byte of ASCII, which may be stepped over.
 abbrev pub AtAscii : Parser → Type 0
 AtAscii it = (it.at < length it.text.now) × Good it × IsBoundary it.text.now (it.at + 1)
+
+-- ---- Numbers
+
+-- What was stepped over is `Fits`.
+abbrev pub Reads : (Fits : List ℕ → Type 0) → (before after : Parser) → Type 0
+Reads Fits before after =
+    (run : List ℕ) × (after.at ≡ before.at + length run)
+      × (drop before.at before.text.now ≡ run ++ drop after.at after.text.now) × Fits run
+
+abbrev pub SomeDigits : List ℕ → Type 0
+SomeDigits run = (run ≢ []) × AreDigits run
+
+abbrev pub starts_with : ℕ → List ℕ → Bool
+starts_with _ [] = false
+starts_with wanted (byte ∷ _) = eqb byte wanted
+
+-- 0, or digits of which the first is not 0.
+abbrev pub IsWhole : List ℕ → Type 0
+IsWhole run = SomeDigits run × ((run ≡ 48 ∷ []) ⊎ (starts_with 48 run ≡ false))
+
+-- Nothing, or a point and digits.
+abbrev pub IsFraction : List ℕ → Type 0
+IsFraction run = (run ≡ []) ⊎ ((digits : List ℕ) × (run ≡ 46 ∷ digits) × SomeDigits digits)
+
+abbrev pub IsSign : List ℕ → Type 0
+IsSign run = (run ≡ []) ⊎ (run ≡ 43 ∷ []) ⊎ (run ≡ 45 ∷ [])
+
+-- Nothing, or an `e` or `E`, a sign or none, and digits.
+abbrev pub IsExponent : List ℕ → Type 0
+IsExponent run =
+    (run ≡ [])
+      ⊎ ((letter : ℕ) × (sign digits : List ℕ) × (run ≡ letter ∷ sign ++ digits) × ((letter ≡ 101) ⊎ (letter ≡ 69))
+          × IsSign sign × SomeDigits digits)
+
+-- The text of a number in its parts, and what it stands for: an integer from -2^63 to 2^64 - 1 itself, unless it is -0,
+-- and else the `f64` that is nearest.
+abbrev pub Stands : Number-Type → (run minus whole others : List ℕ) → Type 0
+Stands (Unsigned n) run minus whole others = (minus ≡ []) × (others ≡ []) × (value_after 0 whole ≡ n)
+Stands (Negative n) run minus whole others =
+    (minus ≡ 45 ∷ []) × (others ≡ []) × (n +ℤ pos (value_after 0 whole) ≡ pos 0) × (n ≢ pos 0)
+Stands (Float x) run minus whole others =
+    (float_of binary64 run ≡ some x) × (is_finite x ≡ true)
+      × (others ≡ [] → (minus ≡ [] → 2 ^ 64 ≤ value_after 0 whole)
+          × (minus ≡ 45 ∷ [] → (value_after 0 whole ≡ 0) ⊎ (2 ^ 63 < value_after 0 whole)))
+
+abbrev pub IsNumber : Number-Type → List ℕ → Type 0
+IsNumber number run =
+    (minus whole fraction exponent : List ℕ) × (run ≡ minus ++ whole ++ fraction ++ exponent)
+      × ((minus ≡ []) ⊎ (minus ≡ 45 ∷ [])) × IsWhole whole × IsFraction fraction × IsExponent exponent
+      × Stands number run minus whole (fraction ++ exponent)
 
 -- ---- What is read, as functions of the bytes that are left. Each gives the value and what is left after it.
 

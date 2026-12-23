@@ -733,7 +733,9 @@ impl Session {
                 return Ok(());
             }
             // A key pressed at a permission prompt picks an answer; it is not the start of a message.
-            if state.term.status().state != SessionState::Blocked {
+            if state.term.status().state == SessionState::Blocked {
+                state.draft.answered(bytes);
+            } else {
                 state.draft.typed(bytes);
             }
         }

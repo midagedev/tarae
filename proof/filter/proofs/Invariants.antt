@@ -1,0 +1,14 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.filter.crate.given use impl-QueryFilter-feed-given
+from Rattle.filter.specs use Flows, Holds
+from RattleGenerated.Prelude use List, ◌++◌, ◌≡◌
+from Prim.Native.Nat use ℕ
+
+abbrev pub impl-QueryFilter-feed {𝓁} : impl-QueryFilter-feed-given {𝓁, _}
+impl-QueryFilter-feed = record {
+  loop-b = λ now. Holds now.self.old
+      × (fed : List ℕ) × (fed ++ now.b-iterator ≡ now.args.bytes.now)
+      × Flows (now.args.self.old.held ++ fed) now.self.old.held now.args.out.old now.out.old;
+}

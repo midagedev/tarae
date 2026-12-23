@@ -1,0 +1,31 @@
+# FUNCTION: FROM @@ TO, one place of the code and what comes instead. tools/prove.py --broken expects a refusal.
+default: at: At::Ground @@ at: At::Csi
+alt_screen: self.alt_screen @@ !self.alt_screen
+feed: self.byte(b, out); @@ self.byte(b & 0x7f, out);
+pass: out.append(&mut self.held); @@ self.held.clear();
+pass: self.at = At::Ground; @@ self.at = At::Csi;
+begin: self.held.push(0x1b); @@ self.held.push(0x1c);
+begin: self.at = At::Esc; @@ self.at = At::Csi;
+drop_held: self.held.clear(); @@ self.held.pop();
+drop_held: out.push(0x1b); @@ out.push(b'[');
+drop_held: out.push(b'\\'); @@ out.push(b'c');
+byte: 0x05 => {} @@ 0x06 => {}
+byte: _ => out.push(b), @@ _ => {}
+byte: self.at = At::LongStr; @@ self.at = At::Str;
+byte: self.at = At::StrEsc; @@ self.at = At::Str;
+byte: self.end_string(2, out); @@ self.end_string(3, out);
+byte: self.held.pop(); @@ self.held.truncate(1);
+byte: self.after_esc(b, out); @@ self.after_esc(b'Z', out);
+byte: self.drop_held(out); @@ self.held.pop();
+byte: } else if self.held.len() > HOLD_MAX { @@ } else if self.held.len() > 2 * HOLD_MAX {
+after_esc: if b == 0x1b { @@ if b == 0x1a {
+after_esc: self.held.push(b); @@ self.held.push(b | 0x80);
+after_esc: b'[' => self.at = At::Csi @@ b'[' => self.at = At::Str
+after_esc: b'Z' => { @@ b'Y' => {
+after_esc: self.drop_held(out); @@ self.held.clear(); out.push(b);
+after_esc: self.at = At::EscMore; @@ self.at = At::Str;
+end_string: self.held[1] @@ self.held[end + 2]
+end_string: self.held.len() - end @@ self.held.len() + end
+end_string: if asked { @@ if asked { out.push(0);
+note_screen: &self.held[2..] @@ &self.held[3..]
+note_screen: self.alt_screen = last == b'h'; @@ self.held.clear();

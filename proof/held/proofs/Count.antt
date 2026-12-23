@@ -1,0 +1,58 @@
+-- A daemon and a keeper on one connection, and what each of them counts. This is a model: that the code takes these
+-- steps was read, not proved, but `takes` counts as the contracts of `Held` say, and `greeted` as `greet` does.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use ◌≡◌
+
+pub record Both : Type 0 where
+  -- What the daemon takes for unread, and what a `HOLDS` that it hasn't heard yet will add.
+  pub unread : ℕ
+  pub coming : ℕ
+  -- Input that the daemon let in and the keeper hasn't got: in the queue or in the socket.
+  pub away : ℕ
+  -- What the keeper has, what is gone from it without a word, and the `TAKEN` that the daemon hasn't heard yet.
+  pub held : ℕ
+  pub unsaid : ℕ
+  pub said : ℕ
+
+pub data Step : Both → Both → Type 0 where
+  types : (it : Both) (n : ℕ) → Step it (record it { unread = it.unread + n; away = it.away + n })
+  arrives : (it : Both) (n : ℕ) → n ≤ it.away → Step it (record it { away = it.away - n; held = it.held + n })
+  takes : (it : Both) (n told unsaid : ℕ) → n ≤ it.held → told + unsaid ≡ it.unsaid + n → unsaid < 32768
+      → Step it (record it { held = it.held - n; unsaid = unsaid; said = it.said + told })
+  -- `HOLDS` is the first frame of a connection, so that no `TAKEN` is heard before it.
+  hears_holds : (it : Both) → Step it (record it { unread = it.unread + it.coming; coming = 0 })
+  hears_taken : (it : Both) (n : ℕ) → it.coming ≡ 0 → n ≤ it.said
+      → Step it (record it { unread = it.unread - n; said = it.said - n })
+
+pub data Steps : Both → Both → Type 0 where
+  none : (it : Both) → Steps it it
+  more : (it then_ after : Both) → Step it then_ → Steps then_ after → Steps it after
+
+-- A keeper that has `held` bytes from earlier daemons, and a daemon that has just connected.
+abbrev pub greeted : (held : ℕ) → Both
+greeted held = record { unread = 0; coming = held; away = 0; held = held; unsaid = 0; said = 0 }
+
+abbrev pub Agrees : Both → Type 0
+Agrees it = (it.unread + it.coming ≡ it.away + it.held + it.unsaid + it.said) × it.unsaid < 32768
+
+step : (it after : Both) → Step it after → Agrees it → Agrees after
+step it _ (types _ n) agrees = omega only agrees
+step it _ (arrives _ n fits) agrees = omega only (agrees, fits)
+step it _ (takes _ n told unsaid fits tells small) agrees = omega only (agrees, fits, tells, small)
+step it _ (hears_holds _) agrees = omega only agrees
+step it _ (hears_taken _ n heard fits) agrees = omega only (agrees, heard, fits)
+
+steps : (it after : Both) → Steps it after → Agrees it → Agrees after
+steps it _ (none _) agrees = agrees
+steps it after (more _ then_ _ one rest) agrees = steps then_ after rest (step it then_ one agrees)
+
+-- Whatever happens on a connection, the daemon never takes less for unread than there is, and never more than 32 KiB
+-- too much once it has heard everything.
+pub counts : (held : ℕ) (after : Both) → Steps (greeted held) after → after.coming ≡ 0
+    → (after.away + after.held ≤ after.unread) × (after.unread < after.away + after.held + 32768 + after.said)
+counts held after way heard = omega only (steps (greeted held) after way omega, heard)
+
+-- And a `TAKEN` never says more than the daemon counts, so that its subtraction is exact.
+pub is_exact : (held : ℕ) (after : Both) (n : ℕ) → Steps (greeted held) after → after.coming ≡ 0 → n ≤ after.said
+    → n ≤ after.unread
+is_exact held after n way heard fits = omega only (steps (greeted held) after way omega, heard, fits)

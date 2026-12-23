@@ -1,0 +1,58 @@
+//! The input that a keeper has, and what it tells the daemon of it.
+
+#![total]
+#![targets("aarch64-macos", "x86_64-linux")]
+
+use std::collections::VecDeque;
+
+mod wire {
+    // item tarae/src/wire.rs TAKEN_STEP
+}
+
+// item tarae/src/held.rs KEPT
+
+#[derive(Default, Drop)]
+// item tarae/src/held.rs Held
+
+impl Held {
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now.bytes }
+    // body tarae/src/held.rs
+
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now.bytes) 0 }
+    // body tarae/src/held.rs
+
+    pub fn push(&mut self, bytes: &[u8])
+        ensures { self.new ≡ record self.old { bytes = self.old.bytes ++ bytes.now } }
+    // body tarae/src/held.rs
+
+    pub fn next(&self) -> &[u8]
+        ensures { (rest : List ℕ) × (self.now.bytes ≡ result.now ++ rest) }
+    // body tarae/src/held.rs
+
+    pub fn advance(&mut self, count: usize) -> Option<u32>
+        requires { count ≤ length self.old.bytes }
+        requires fits { self.old.unsaid + count < 2 ^ 32 }
+        ensures takes { self.new.bytes ≡ drop count self.old.bytes }
+        ensures tells { specs.Tells self.old count result self.new }
+    // body tarae/src/held.rs
+
+    pub fn give_up(&mut self) -> Option<u32>
+        requires fits { self.old.unsaid + length self.old.bytes < 2 ^ 32 }
+        ensures takes { self.new.bytes ≡ [] }
+        ensures tells { specs.Tells self.old (length self.old.bytes) result self.new }
+    // body tarae/src/held.rs
+
+    pub fn gone(&mut self, count: usize) -> Option<u32>
+        requires fits { self.old.unsaid + count < 2 ^ 32 }
+        ensures keeps { self.new.bytes ≡ self.old.bytes }
+        ensures tells { specs.Tells self.old count result self.new }
+    // body tarae/src/held.rs
+
+    pub fn greet(&mut self) -> u32
+        requires fits { length self.old.bytes < 2 ^ 32 }
+        ensures { result ≡ length self.old.bytes }
+        ensures anew { self.new ≡ record self.old { unsaid = 0 } }
+    // body tarae/src/held.rs
+}

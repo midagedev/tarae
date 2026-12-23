@@ -1,0 +1,73 @@
+-- The bytes that wait, as one list, whatever frames they are kept in.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use little_endian
+from Rattle.queue.types use Queue
+from RattleGenerated.Prelude use List, None, Option, Some, [], cond, drop, leb, length, ⊤, ◌++◌, ◌∷◌, ◌≡◌, ◌⊎◌, ◌≢◌
+from RattleOwnership.References use RefValue
+
+abbrev pub joined : List (List ℕ) → List ℕ
+joined [] = []
+joined (frame ∷ rest) = frame ++ joined rest
+
+abbrev pub waiting : Queue → List ℕ
+waiting queue = drop queue.sent (joined queue.frames)
+
+abbrev pub NoneEmpty : List (List ℕ) → Type 0
+NoneEmpty [] = ⊤
+NoneEmpty (frame ∷ rest) = (0 < length frame) × NoneEmpty rest
+
+-- Of the first frame something is left to send.
+abbrev pub Begun : ℕ → List (List ℕ) → Type 0
+Begun sent [] = sent ≡ 0
+Begun sent (frame ∷ _) = sent < length frame
+
+abbrev pub IsSound : Queue → Type 0
+IsSound queue = NoneEmpty queue.frames × Begun queue.sent queue.frames × (queue.left ≡ length (waiting queue))
+
+abbrev pub next_of : ℕ → List (List ℕ) → List ℕ
+next_of _ [] = []
+next_of sent (frame ∷ _) = drop sent frame
+
+abbrev pub next : Queue → List ℕ
+next queue = next_of queue.sent queue.frames
+
+-- Nothing is next only if nothing waits. Else it is a part of one frame, not empty, and what waits begins with it.
+abbrev pub IsNext : Queue → Option (RefValue (List ℕ)) → Type 0
+IsNext queue None = waiting queue ≡ []
+IsNext queue (Some part) =
+    (part.now ≡ next queue) × (0 < length part.now)
+      × (rest : List ℕ) × (waiting queue ≡ part.now ++ rest)
+
+-- A frame whose kind is that of a size: RESIZE or RESIZE_PIXELS.
+abbrev pub IsSize : List ℕ → Type 0
+IsSize [] = ⊥
+IsSize (kind ∷ _) = (kind ≡ 2) ⊎ (kind ≡ 4)
+
+-- Either nothing changes, or one whole frame goes from the end, and it was a size.
+abbrev pub TakesBack : (before after : Queue) → Type 0
+TakesBack before after =
+    (after ≡ before)
+      ⊎ ((size : List ℕ) × IsSize size × (before.frames ≡ after.frames ++ size ∷ []) × (after.sent ≡ before.sent)
+          × (waiting before ≡ waiting after ++ size))
+
+-- 16 MiB, of which the last 64 KiB are for input of at most 1 KiB.
+abbrev pub limit : ℕ → ℕ
+limit count = cond (leb count 1024) 16777216 16711680
+
+-- As in proof/wire.
+abbrev pub framed : ℕ → List ℕ → List ℕ
+framed kind payload = kind ∷ little_endian 4 (length payload) ++ payload
+
+-- 1 is INPUT.
+abbrev pub inputs : List (List ℕ) → List ℕ
+inputs [] = []
+inputs (part ∷ rest) = framed 1 part ++ inputs rest
+
+abbrev pub Small : List (List ℕ) → Type 0
+Small [] = ⊤
+Small (part ∷ rest) = (length part ≤ 1048576) × Small rest
+
+-- `bytes` in some parts, each in a frame that a keeper accepts, and nothing else.
+abbrev pub Adds : (before bytes after : List ℕ) → Type 0
+Adds before bytes after =
+    (parts : List (List ℕ)) × (joined parts ≡ bytes) × Small parts × (after ≡ before ++ inputs parts)

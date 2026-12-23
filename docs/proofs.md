@@ -16,6 +16,9 @@ A proof of a function also means that it doesn't panic: no index out of range, n
 |---|---|
 | `wire::frame` | appends the kind, the length in four bytes and the payload, and leaves what was in the buffer |
 | `wire::parse` | a buffer that starts with a whole frame gives that frame and its length; one that doesn't is "not yet" or, only for an announced length above 1 MiB, an error; what it returns is always really there |
+| `Inbox`, all of it: what a keeper or the daemon has heard | the frames that go out are those that the bytes are made of, each once, whole and in order, in whatever pieces the bytes arrive and whenever somebody asks: `same_frames` in `proof/wire/proofs/Pieces.antt` says that the same bytes can't be other frames. That a keeper obeys each frame that it is given is tested, not proved |
+| `Held`, all of it: the input that a keeper has | it goes to the program once and in order, however little the terminal takes at a time, and what the daemon is told of it adds up: what is told and what is unsaid is what is gone, and less than 32 KiB is unsaid |
+| How a daemon and a keeper count (`proof/held/proofs/Count.antt`) | a model of one connection, not code: if each side counts as it should, the daemon never takes less for unread than there is, also after it connected anew, and once it has heard everything at most 32 KiB too much. The keeper's counting is proved to be that of the model; the daemon's, in `Link`, was read |
 | `Spec::encode`, `Spec::decode` | the keeper is started with exactly what the daemon wrote: decoding an encoded `Spec` gives it back, all its fields, arguments and variables. No bytes make `decode` panic. That it refuses every damaged one is tested, not proved |
 | `Spec::forget_environment` | of the environment only the variables `HOME` and `CLAUDE_CONFIG_DIR` stay, by the names written out in `proof/wire/specs/Lib.antt`; nothing else of the `Spec` changes. That the daemon calls it before it writes a record is tested, not proved |
 | `Layout::geometry` | what it accepts is a valid layout, in which the header, both checkpoint slots and the ring don't overlap and lie inside the mapping; it refuses only invalid ones |
@@ -23,14 +26,19 @@ A proof of a function also means that it doesn't panic: no index out of range, n
 | `place::readable` | how much may be read at a position, and `Lapped` exactly when it was overwritten |
 | `place::place` | the one or two pieces of a write or a read lie inside the ring; after the write the ring holds the last bytes of the history; a read gives that slice of the history, in order |
 | `place::newer_slot`, `slot_to_write` | a checkpoint is never written over the slot that a reader takes; a write that dies half way leaves the older one in force, and a complete one is the newest |
+| `QueryFilter`, all of it: what a person who attached sees of the output | everything passes, each byte once and in order, except what may be a question to the terminal: ENQ, `ESC Z`, and whole control sequences and strings. In the place of one of those there is nothing or `ESC \`. What is held back until it is known is never more than 4 KiB and an ESC. Which sequences are questions is not part of the contract. That none gets through which tarae answers itself is tested with random output, not proved, and does not hold if a program writes control characters or bytes that aren't ASCII into the middle of the question |
+| `Draft`, all of it: whether a person has something half-written | text typed is a draft, and Enter and Ctrl-C end it. In a paste they are text like all others, and only `ESC [ 201 ~` ends the paste, in whatever pieces it arrives: `in_pieces` and `only_its_end` in `proof/draft/proofs/Pastes.antt`. Of a sequence at most 64 bytes are kept. Where a paste begins, what the keys spelled the kitty way mean, and that other input may be cut anywhere is tested, not proved |
 | `ModeLatch::feed` and what it calls | the modes after any bytes are those of the table in `proof/modes/specs/Lib.antt`, applied byte by byte: so it makes no difference where the output is cut into pieces |
 | `Tokenizer::next` and what it calls, in tarae-vt | no output of a program makes it panic, and it keeps at most 16 KiB of an OSC. It gives the first token of the table in `proof/token/specs/Lib.antt`, applied byte by byte, and says how many bytes that took: so it makes no difference where the output is cut into pieces |
 | `StatusTable::stated`, `decider` and what they call, in tarae-vt | what a hook reported counts before what the program says, and that before the shell's marks. Of the program's tasks the first that is blocked decides, then the first that works, then the first that failed, then the root, then the first that is done. That `aggregate` puts the two together is tested, not proved |
-| `json::parse` and what it calls | no text makes it panic: it never cuts a character in two, reads past the end or nests deeper than `MAX_DEPTH`. Its scanners also always end. That the parser itself ends is not proved, nor that a value other than a string is the right one |
+| `json::parse` and what it calls | no text makes it panic: it never cuts a character in two, reads past the end or nests deeper than `MAX_DEPTH`. Its scanners also always end. That the parser itself ends is not proved, nor that the values of arrays and objects are the right ones |
 | `Parser::string`, `escape`, `unicode`, `hex4` | a string that the parser accepts is JSON's, and what it gives is that string's text: each byte as itself, each escape as its character, two halves of a surrogate pair as one. `escape`, `unicode` and `hex4` also refuse only what is none; that `string` refuses only what is no string is tested, not proved |
+| `Queue`, all of it: what waits for the keeper's socket | what is still to be sent is exactly what was pushed, in order, without what was sent: nothing is lost, doubled or moved, however little the socket takes at a time. Only a size of the terminal is taken back, whole and before any of it is sent, and the count of the bytes that wait is right. Input goes in as frames of `INPUT` that together hold exactly its bytes, in order, each of them no longer than a keeper accepts. That `Link` calls it as it should is tested, not proved |
+| `queue::has_room`, `limit` | input is let in as a whole or not at all, and only while less than 16 MiB wait with it; after a paste that was let in there is still room for a key |
+| `Parser::number` and what it calls | what it accepts is a number of JSON, and what it gives is worth what the text says: an integer from -2^63 to 2^64 - 1 is exact, but for -0, and anything else is the finite `f64` that is nearest. That it refuses only what is none is tested, not proved |
 | `resume::read` and what it calls | no report of OSC 7577 makes it panic, whatever is in it, and neither does the hash over it. That it refuses what the protocol wants refused, and that the hash is SHA-256, is tested, not proved |
 
-Each of them was also broken on purpose, in 144 places altogether that `proof/*/broken` lists, and the proof of the
+Each of them was also broken on purpose, in 243 places altogether that `proof/*/broken` lists, and the proof of the
 broken code was refused each time: a contract that says nothing would have let it pass.
 
 ## Assumed
@@ -43,7 +51,9 @@ broken code was refused each time: a contract that says nothing would have let i
   source.
 - **What a caller has to keep to**, where a contract says `requires`. The callers have no proof yet and were read
   instead: a payload is at most 1 MiB, no path, argument or variable of a `Spec` is 4 GiB long, the size of the ring is a power of two and its mask one less (which `geometry`
-  establishes), and the two checkpoints' sequence numbers differ and are below 2^63.
+  establishes), the two checkpoints' sequence numbers differ and are below 2^63,
+  no frame that is pushed is empty, and a socket or a
+  terminal says that it took no more than it was given, and what a keeper holds stays below 4 GiB.
 - **That the newest complete checkpoint is also intact.** Which slot to write is decided by the sequence numbers alone,
   while a reader also checks a checksum. If a machine that lost power left the newest slot with a complete number and
   wrong contents, the next checkpoint goes over the older, good one.
@@ -54,14 +64,27 @@ broken code was refused each time: a contract that says nothing would have let i
 
 ## Tested, not proved
 
-What the JSON parser gives but for strings, and what the writer gives (against `serde_json`, with random and broken input), what the scanner makes of
+What the JSON parser makes of arrays and objects, and what the writer gives (against `serde_json`, with random and broken input), what the scanner makes of
 the tokens, how a report of OSC 7501 is read and kept, the snapshots, and the decisions of the keeper, the daemon and the link between them.
+
+## What stands in the way
+
+- **The values of JSON's arrays and objects.** Rattle's specs can't look into a type that contains itself through a
+  `BTreeMap`, as `Value` does. In the first of these a spec can name `Leaf`, in the second it is not there:
+
+  ```rust
+  pub enum Tree { Leaf(u8), Node(Vec<Tree>) }
+  pub enum Tree { Leaf(u8), Node(BTreeMap<u8, Tree>) }
+  ```
+
+- **That the JSON parser ends.** It drops what it has read when the text turns out wrong, and for a type that contains
+  itself through a `Vec` Rattle derives no drop that is known to end. The parser is `#[partial]` for that.
 
 ## Running it
 
 ```sh
 python3 tools/prove.py              # everything in proof/
-python3 tools/prove.py ring         # one of wire, ring, modes, json, token, resume, status
+python3 tools/prove.py ring         # one of wire, ring, modes, json, token, resume, status, queue, held, filter, draft
 python3 tools/prove.py --broken     # breaks the code and expects a refusal
 ```
 

@@ -1,0 +1,15 @@
+# FUNCTION: FROM @@ TO, one place of the code and what comes instead. tools/prove.py --broken expects a refusal.
+len: self.bytes.len() @@ self.unsaid
+is_empty: self.bytes.is_empty() @@ !self.bytes.is_empty()
+push: self.bytes.append(&mut VecDeque::from(bytes.to_vec())); @@ self.bytes = VecDeque::from(bytes.to_vec());
+next: self.bytes.as_slices().0 @@ self.bytes.as_slices().1
+advance: self.bytes.drain(..count); @@ self.bytes.drain(count..);
+advance: if self.bytes.is_empty() && self.bytes.capacity() > KEPT { @@ if self.bytes.capacity() > KEPT {
+advance: self.gone(count) @@ self.gone(0)
+give_up: self.bytes = VecDeque::new(); @@ self.bytes.truncate(1);
+give_up: self.gone(count) @@ self.gone(count - count)
+gone: self.unsaid += count; @@ self.unsaid = count;
+gone: self.unsaid < wire::TAKEN_STEP @@ self.unsaid <= wire::TAKEN_STEP
+gone: self.unsaid = 0; @@ self.unsaid = 1;
+greet: self.unsaid = 0; @@ self.unsaid += 0;
+greet: self.bytes.len() as u32 @@ self.bytes.len() as u8 as u32
