@@ -19,18 +19,32 @@ pub struct Proc {
     pub started_us: u64,
 }
 
-/// Every live process below `root`, at any depth. `root` itself is not included.
+/// Every live process, by its parent. Reading that costs a call for each process, so whoever asks about several programs
+/// reads it once.
 ///
-/// The table is read once, so a process forked during the read may be missing; the caller polls.
-pub fn descendants(root: i32) -> Vec<Proc> {
-    below(root, &table())
+/// A process forked during the read may be missing; the caller polls.
+pub struct Processes(HashMap<i32, Vec<Proc>>);
+
+impl Processes {
+    pub fn now() -> Processes {
+        Processes::of(&table())
+    }
+
+    fn of(all: &[Proc]) -> Processes {
+        let mut children: HashMap<i32, Vec<Proc>> = HashMap::new();
+        for p in all {
+            children.entry(p.ppid).or_default().push(*p);
+        }
+        Processes(children)
+    }
+
+    /// Those below `root`, at any depth. `root` itself is not included.
+    pub fn below(&self, root: i32) -> Vec<Proc> {
+        below(root, &self.0)
+    }
 }
 
-fn below(root: i32, all: &[Proc]) -> Vec<Proc> {
-    let mut children: HashMap<i32, Vec<Proc>> = HashMap::new();
-    for p in all {
-        children.entry(p.ppid).or_default().push(*p);
-    }
+fn below(root: i32, children: &HashMap<i32, Vec<Proc>>) -> Vec<Proc> {
     let mut out = Vec::new();
     let mut stack = vec![root];
     while let Some(pid) = stack.pop() {
@@ -202,6 +216,7 @@ mod tests {
             .spawn()
             .expect("sh");
         let me = std::process::id() as i32;
+        let descendants = |root| Processes::now().below(root);
         let found = (0..200).find_map(|_| {
             let all = descendants(me);
             let child = all.iter().find(|p| p.pid == sh.id() as i32)?;
@@ -255,7 +270,7 @@ mod tests {
                 started_us: 0,
             },
         ];
-        let mut pids: Vec<i32> = below(1, &all).iter().map(|p| p.pid).collect();
+        let mut pids: Vec<i32> = Processes::of(&all).below(1).iter().map(|p| p.pid).collect();
         pids.sort_unstable();
         assert_eq!(pids, [2, 3]);
     }

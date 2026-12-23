@@ -61,7 +61,7 @@ fn wait(pid: c::pid_t) {
 }
 
 /// Both ends, the reading one first. Neither is inherited.
-fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {
+pub fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {
     let mut fds = [-1 as RawFd; 2];
     // SAFETY: the array has room for both descriptors.
     if unsafe { make_pipe(&mut fds) } != 0 {

@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::io;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -18,9 +18,10 @@ use tarae_vt::{
 };
 
 use crate::behind::Behind;
+use crate::bell::Bell;
 use crate::draft::Draft;
 use crate::link::{Heard, Link};
-use crate::sys::proc;
+use crate::sys::proc::Processes;
 use crate::wire::Spec;
 
 const SCROLLBACK_LINES: usize = 10_000;
@@ -49,6 +50,8 @@ pub struct Session {
     arrived: Condvar,
     /// Signalled whenever the screen, the status or the life of the session changed.
     changed: Condvar,
+    /// The same for whoever follows all sessions.
+    bell: Arc<Bell>,
     keeper: Arc<Link>,
     epoch: Instant,
     /// People attached right now.
@@ -166,8 +169,9 @@ impl Session {
         label: Option<String>,
         dir: PathBuf,
         spec: Spec,
+        bell: Arc<Bell>,
     ) -> io::Result<Arc<Session>> {
-        Self::open(id, label, dir, spec, true)
+        Self::open(id, label, dir, spec, bell, true)
     }
 
     /// Attaches to a session found on disk after a daemon start: what the ring already holds is history.
@@ -176,8 +180,9 @@ impl Session {
         label: Option<String>,
         dir: PathBuf,
         spec: Spec,
+        bell: Arc<Bell>,
     ) -> io::Result<Arc<Session>> {
-        Self::open(id, label, dir, spec, false)
+        Self::open(id, label, dir, spec, bell, false)
     }
 
     fn open(
@@ -185,6 +190,7 @@ impl Session {
         label: Option<String>,
         dir: PathBuf,
         spec: Spec,
+        bell: Arc<Bell>,
         fresh: bool,
     ) -> io::Result<Arc<Session>> {
         let backing = if spec.ring_is_file {
@@ -274,6 +280,7 @@ impl Session {
             fed: Mutex::new(Fed { pos, ended: false }),
             arrived: Condvar::new(),
             changed: Condvar::new(),
+            bell,
             keeper,
             epoch: Instant::now(),
             attached: AtomicUsize::new(0),
@@ -333,6 +340,12 @@ impl Session {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// Tells whoever waits for the screen, the status or the life of the session.
+    fn has_changed(&self) {
+        self.changed.notify_all();
+        self.bell.ring();
+    }
+
     /// Follows the ring for the life of the session.
     fn pump(self: Arc<Self>) {
         let mut ears = self.keeper.ears();
@@ -354,7 +367,7 @@ impl Session {
         self.lock().ended = true;
         self.fed().ended = true;
         self.arrived.notify_all();
-        self.changed.notify_all();
+        self.has_changed();
     }
 
     fn behind(&self) -> MutexGuard<'_, Behind> {
@@ -432,7 +445,7 @@ impl Session {
             // The program just finished starting up: what runs under it now are its helpers.
             state.baseline = Some(self.descendant_pids());
         }
-        self.changed.notify_all();
+        self.has_changed();
     }
 
     fn checkpoint(&self, state: &mut State) {
@@ -475,16 +488,30 @@ impl Session {
     }
 
     fn descendant_pids(&self) -> HashSet<i32> {
+        self.pids_among(&Processes::now())
+    }
+
+    fn pids_among(&self, processes: &Processes) -> HashSet<i32> {
         match self.reader.child() {
-            ChildState::Running { pid } => proc::descendants(pid as i32)
-                .iter()
-                .map(|p| p.pid)
-                .collect(),
+            ChildState::Running { pid } => {
+                processes.below(pid as i32).iter().map(|p| p.pid).collect()
+            }
             _ => HashSet::new(),
         }
     }
 
     fn status_of(&self, state: &State) -> Status {
+        self.status_among(state, &mut None, true)
+    }
+
+    /// `processes` is read here if that is needed and nobody has yet. Without `count`, the children are looked at only if
+    /// they decide the state, which they don't when the program states it.
+    fn status_among(
+        &self,
+        state: &State,
+        processes: &mut Option<Processes>,
+        count: bool,
+    ) -> Status {
         let child = self.reader.child();
         let bracketed_paste = self.reader.modes().contains(LatchedModes::BRACKETED_PASTE);
         let quiet_ms = state.last_output.elapsed().as_millis() as u64;
@@ -508,10 +535,14 @@ impl Session {
             return status;
         }
         let said = state.term.status();
-        let empty = HashSet::new();
-        let baseline = state.baseline.as_ref().unwrap_or(&empty);
-        status.busy_children = self.descendant_pids().difference(baseline).count();
-        if said.source != StatusSource::None && said.state != SessionState::Unknown {
+        let stated = said.source != StatusSource::None && said.state != SessionState::Unknown;
+        if count || !stated {
+            let empty = HashSet::new();
+            let baseline = state.baseline.as_ref().unwrap_or(&empty);
+            let running = self.pids_among(processes.get_or_insert_with(Processes::now));
+            status.busy_children = running.difference(baseline).count();
+        }
+        if stated {
             status.source = match said.source {
                 StatusSource::Reported => "reported",
                 StatusSource::Osc7501 => "osc7501",
@@ -539,6 +570,16 @@ impl Session {
 
     pub fn status(&self) -> Status {
         self.status_of(&self.lock())
+    }
+
+    /// The same for one of several sessions. They share `processes`, which is to be `None` for the first.
+    pub fn status_with(&self, processes: &mut Option<Processes>) -> Status {
+        self.status_among(&self.lock(), processes, true)
+    }
+
+    /// Without `busy_children` if the program states its state, as then nothing has to be asked of the system.
+    pub fn state_with(&self, processes: &mut Option<Processes>) -> Status {
+        self.status_among(&self.lock(), processes, false)
     }
 
     pub fn is_ended(&self) -> bool {
@@ -572,6 +613,7 @@ impl Session {
     pub fn input(&self, bytes: &[u8]) -> io::Result<()> {
         let stuck = self.keeper.is_backed_up();
         self.lock().inputs += 1;
+        self.bell.ring();
         self.keeper.input(bytes)?;
         if !stuck {
             // What the keeper has outlives this daemon. It takes it at once, unless it is an old one whose program
@@ -594,6 +636,7 @@ impl Session {
             }
         }
         self.lock().inputs += 1;
+        self.bell.ring();
         loop {
             match self.keeper.input(bytes) {
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock && !left() => {
@@ -631,16 +674,14 @@ impl Session {
             .unwrap_or_else(|| take(&self.lock()))
     }
 
-    /// Reads the program's output from `pos` on, waiting up to `patience` for some.
-    pub fn follow(&self, pos: u64, buf: &mut [u8], patience: Duration) -> Follow {
+    /// Reads the program's output from `pos` on. Waits for some until `left`; whoever sets that calls `nudge` after it.
+    pub fn follow(&self, pos: u64, buf: &mut [u8], left: &AtomicBool) -> Follow {
         let mut fed = self.fed();
-        if fed.pos <= pos && !fed.ended {
-            // Once: whoever nudged has something to say that is not output.
+        while fed.pos <= pos && !fed.ended && !left.load(Ordering::Acquire) {
             fed = self
                 .arrived
-                .wait_timeout(fed, patience)
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .0;
+                .wait(fed)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
         }
         let Fed { pos: end, ended } = *fed;
         drop(fed);
@@ -668,7 +709,7 @@ impl Session {
 
     /// Changes whenever the program writes something, is given something, or states another status. Cheap, unlike `status`, which
     /// asks the system about the program's children.
-    pub fn revision(&self) -> (u64, u64, u64, SessionState, bool) {
+    pub fn revision(&self) -> Revision {
         let state = self.lock();
         let stated = state.term.status().state;
         (state.pos, state.inputs, state.told, stated, state.ended)
@@ -676,8 +717,8 @@ impl Session {
 
     /// Wakes everyone waiting on this session, to look again.
     pub fn nudge(&self) {
-        self.changed.notify_all();
-        // With the lock, or it could fall between a follower's look and its sleep.
+        self.has_changed();
+        // With the lock, or it could fall between a follower's look and its sleep, which has no other end.
         drop(self.fed());
         self.arrived.notify_all();
     }
@@ -758,7 +799,7 @@ impl Session {
         state.term.report(status);
         state.told += 1;
         drop(state);
-        self.changed.notify_all();
+        self.has_changed();
     }
 
     pub fn label(&self) -> Option<String> {
@@ -789,7 +830,7 @@ impl Session {
         *now = label;
         drop(now);
         self.lock().told += 1;
-        self.changed.notify_all();
+        self.has_changed();
         Ok(())
     }
 
@@ -801,11 +842,21 @@ impl Session {
         tick: Duration,
         mut done: impl FnMut(&State) -> Option<T>,
     ) -> Option<T> {
+        self.until_or(deadline, |state| done(state).ok_or(tick))
+    }
+
+    /// The same, where each look that has no answer says how long until the next one, if nothing changes.
+    fn until_or<T>(
+        &self,
+        deadline: Instant,
+        mut done: impl FnMut(&State) -> Result<T, Duration>,
+    ) -> Option<T> {
         let mut state = self.lock();
         loop {
-            if let Some(answer) = done(&state) {
-                return Some(answer);
-            }
+            let tick = match done(&state) {
+                Ok(answer) => return Some(answer),
+                Err(tick) => tick,
+            };
             let now = Instant::now();
             if now >= deadline {
                 return None;
@@ -932,9 +983,17 @@ impl Session {
     /// once nothing it started is still running and it has drawn nothing for `quiet`; the answer says which.
     pub fn wait_idle(&self, timeout: Duration, quiet: Duration) -> (Status, bool) {
         let deadline = Instant::now() + timeout;
-        let reached = self.until(deadline, Duration::from_millis(20), |state| {
+        let reached = self.until_or(deadline, |state| {
             let status = self.status_of(state);
-            status.is_settled(quiet).then_some(status)
+            if status.is_settled(quiet) {
+                return Ok(status);
+            }
+            // What the program states changes only with its output, or with a report. Children and quiet don't tell.
+            Err(if status.is_stated() {
+                timeout
+            } else {
+                Duration::from_millis(20)
+            })
         });
         match reached {
             Some(status) => (status, true),
@@ -952,6 +1011,9 @@ impl Session {
         .is_some()
     }
 }
+
+/// See [`Session::revision`].
+pub type Revision = (u64, u64, u64, SessionState, bool);
 
 /// What a lock guards, unless somebody else has it.
 fn free<T>(tried: std::sync::TryLockResult<MutexGuard<'_, T>>) -> Option<MutexGuard<'_, T>> {

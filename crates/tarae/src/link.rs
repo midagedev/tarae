@@ -184,7 +184,8 @@ impl Link {
         if out.left == 0 {
             return Ok(());
         }
-        // Without a descriptor or a thread to spare, what was taken stays in line for `Ears::listen`.
+        // Without a descriptor or a thread to spare, what was taken stays in line for the next call, or for
+        // `Ears::listen`, once the keeper says that the program has read something.
         let Some(stream) = out.stream.as_ref().and_then(|s| s.try_clone().ok()) else {
             return Ok(());
         };
@@ -195,7 +196,7 @@ impl Link {
             .name("typing".into())
             .spawn(move || {
                 loop {
-                    wait_for(&stream, c::POLLOUT);
+                    wait_for(&stream, c::POLLOUT, 500);
                     let mut out = link.lock();
                     if out.flush().is_err() || out.left == 0 {
                         out.writing = false;
@@ -276,7 +277,7 @@ pub struct Ears {
 }
 
 impl Ears {
-    /// Waits half a second at most, which is also the daemon's tick for housekeeping.
+    /// Waits until the keeper says something, or is gone.
     pub fn listen(&mut self) -> Heard {
         loop {
             match wire::parse(&self.inbox) {
@@ -308,13 +309,19 @@ impl Ears {
                 Parsed::NeedMore => {}
                 Parsed::TooLarge => return Heard::Gone,
             }
-            {
+            let stranded = {
                 let mut out = self.link.lock();
                 if out.left > 0 && !out.writing {
                     let _ = out.flush();
                 }
-            }
-            if !wait_for(&self.stream, c::POLLIN) {
+                out.left > 0 && !out.writing
+            };
+            let events = if stranded {
+                c::POLLIN | c::POLLOUT
+            } else {
+                c::POLLIN
+            };
+            if !wait_for(&self.stream, events, -1) {
                 return Heard::Nothing;
             }
             let mut buf = [0u8; 1024];
@@ -335,15 +342,16 @@ impl Ears {
     }
 }
 
-/// Whether `stream` is ready for `events`, or closed, within half a second.
-fn wait_for(stream: &UnixStream, events: std::ffi::c_short) -> bool {
+/// Whether `stream` is ready for `events`, or closed, within so many milliseconds, or at any time if that is
+/// -1.
+fn wait_for(stream: &UnixStream, events: std::ffi::c_short, millis: i32) -> bool {
     let mut fd = c::pollfd {
         fd: stream.as_raw_fd(),
         events,
         revents: 0,
     };
     // SAFETY: one valid record.
-    unsafe { c::poll(&mut fd, 1, 500) > 0 }
+    unsafe { c::poll(&mut fd, 1, millis) > 0 }
 }
 
 /// For a keeper that may not be reading. The keeper can't confuse `program` with a later process of the same number,

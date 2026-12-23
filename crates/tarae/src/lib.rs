@@ -5,6 +5,7 @@
 
 pub mod attach;
 mod behind;
+mod bell;
 pub mod cli;
 pub mod client;
 pub mod daemon;

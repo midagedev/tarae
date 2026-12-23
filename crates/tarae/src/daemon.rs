@@ -16,10 +16,12 @@ use std::time::{Duration, Instant};
 use tarae_ring::{ChildState, Writer};
 use tarae_vt::TaskStatus;
 
+use crate::bell::Bell;
 use crate::home;
 use crate::json::{self, Value, json};
-use crate::session::{Follow, LABEL_FILE, Session, View, blocked_kind, task_state};
+use crate::session::{Follow, LABEL_FILE, Revision, Session, View, blocked_kind, task_state};
 use crate::sys::listener::Listener;
+use crate::sys::proc::Processes;
 use crate::sys::{c, pty, start};
 use crate::wire::{self, Spec, from_client, to_client};
 
@@ -33,6 +35,8 @@ const CHECKPOINT_BYTES: u64 = 512 << 10;
 struct Daemon {
     home: PathBuf,
     sessions: Mutex<BTreeMap<String, Arc<Session>>>,
+    /// Rung for every change to one of them, and when one comes or goes.
+    bell: Arc<Bell>,
     next_id: Mutex<u64>,
     /// Ids whose program may already be running while `sessions` does not have them yet.
     starting: Mutex<std::collections::HashSet<String>>,
@@ -96,6 +100,7 @@ pub fn run() -> io::Result<()> {
     let daemon = Arc::new(Daemon {
         home,
         sessions: Mutex::new(BTreeMap::new()),
+        bell: Arc::default(),
         next_id: Mutex::new(1),
         starting: Mutex::default(),
     });
@@ -174,7 +179,7 @@ impl Daemon {
             if spec.forget_environment() {
                 let _ = write_spec(&dir, &spec);
             }
-            match Session::recover(id.clone(), label, dir.clone(), spec) {
+            match Session::recover(id.clone(), label, dir.clone(), spec, Arc::clone(&self.bell)) {
                 Ok(session) => drop(self.sessions().insert(id, session)),
                 // The ring is gone (a reboot, for a shared-memory ring): nothing of the session is left to show.
                 Err(_) => drop(std::fs::remove_dir_all(&dir)),
@@ -251,12 +256,14 @@ impl Daemon {
             ),
             "daemon.stop" => Ok(json!({"stopping": true})),
             "run" => self.run_session(p),
-            "list" => Ok(Value::Array(
-                self.sessions().values().map(|s| describe(s)).collect(),
-            )),
+            "list" => {
+                let mut processes = None;
+                let one = |s: &Arc<Session>| describe(s, &mut processes);
+                Ok(Value::Array(self.sessions().values().map(one).collect()))
+            }
             "get" => {
                 let session = self.find(p)?;
-                Ok(describe(&session))
+                Ok(describe(&session, &mut None))
             }
             "read" => {
                 let screen = self.find(p)?.screen(uint(p, "history", 0) as usize);
@@ -325,7 +332,7 @@ impl Daemon {
             "kill" => {
                 let session = self.find(p)?;
                 self.end(&session);
-                Ok(describe(&session))
+                Ok(describe(&session, &mut None))
             }
             "remove" => {
                 let session = self.find(p)?;
@@ -339,6 +346,7 @@ impl Daemon {
                     self.end(&session);
                 }
                 self.sessions().remove(&session.id);
+                self.bell.ring();
                 let _ = Writer::unlink(&session.backing);
                 let _ = std::fs::remove_dir_all(&session.dir);
                 Ok(json!({"removed": &session.id}))
@@ -377,11 +385,23 @@ impl Daemon {
     /// hangs up. The first lines describe the sessions as they are, so a caller needs no separate `list` that
     /// something could slip past.
     fn events(&self, out: &mut UnixStream, id: &Value, only: Option<&Session>, p: &Value) {
+        /// What is known of a session that hasn't been told.
+        struct Seen {
+            revision: Revision,
+            /// When it became that.
+            since: Instant,
+            /// When its state can be another though nothing has happened that rings.
+            again: Option<Instant>,
+        }
+        /// At most ten looks a second, however much the programs write.
+        const PAUSE: Duration = Duration::from_millis(100);
+        const SECOND: Duration = Duration::from_secs(1);
         let quiet = Duration::from_millis(uint(p, "quiet_ms", 600));
         let mut told: BTreeMap<String, Value> = BTreeMap::new();
-        // Settled sessions are looked at closely only when they move, or once a second for a child started in
-        // silence: twenty idle sessions should cost next to nothing.
-        let mut resting = BTreeMap::new();
+        let mut seen: BTreeMap<String, Seen> = BTreeMap::new();
+        let Ok(mut listener) = self.bell.listen() else {
+            return;
+        };
         if json::write_line(
             out,
             &json!({"id": id, "result": json!({"subscribed": true})}),
@@ -391,8 +411,13 @@ impl Daemon {
             return;
         }
         let _ = out.set_nonblocking(true);
+        let began = Instant::now();
         loop {
             let sessions: Vec<_> = self.sessions().values().cloned().collect();
+            let now = Instant::now();
+            // The same moment for all sessions, so that they share one look at the processes.
+            let next_second = began + SECOND * (now.duration_since(began).as_secs() as u32 + 1);
+            let mut processes = None;
             let mut lines = Vec::new();
             told.retain(|id, _| {
                 let here = sessions.iter().any(|s| s.id == *id);
@@ -401,53 +426,66 @@ impl Daemon {
                 }
                 here
             });
+            seen.retain(|id, _| told.contains_key(id));
             for s in &sessions {
                 if only.is_some_and(|o| o.id != s.id) {
                     continue;
                 }
                 let revision = s.revision();
-                // (what it was, since when, last looked at). A prompt just submitted may not have started
-                // anything yet, so a session rests only once nothing has moved for a second.
-                let second = Duration::from_secs(1);
-                let since = match resting.get(&s.id) {
-                    Some(&(seen, since, looked)) if seen == revision => {
-                        let (since, looked): (Instant, Instant) = (since, looked);
-                        if since.elapsed() >= second && looked.elapsed() < second {
+                let since = match seen.get(&s.id) {
+                    Some(it) if it.revision == revision => {
+                        if it.again.is_none_or(|again| again > now) {
                             continue;
                         }
-                        since
+                        it.since
                     }
-                    _ => Instant::now(),
+                    _ => now,
                 };
-                let status = s.status();
-                if status.is_settled(quiet) {
-                    resting.insert(s.id.clone(), (revision, since, Instant::now()));
+                let status = s.state_with(&mut processes);
+                // Nothing rings for time that passes, nor for a child that starts or ends in silence. What the program states
+                // has nothing to do with either. A prompt just submitted may not have started anything yet, so a session
+                // rests only once nothing has moved for a second.
+                let again = if status.is_stated() || status.source == "keeper" {
+                    None
+                } else if status.is_settled(quiet) && now.duration_since(since) >= SECOND {
+                    Some(next_second)
                 } else {
-                    resting.remove(&s.id);
-                }
-                let now = json!({
+                    Some(now + PAUSE)
+                };
+                let line = json!({
                     "event": "status", "session": &s.id, "label": s.label(),
                     "state": status.state, "source": status.source,
                     "blocked_kind": status.blocked_kind, "message": status.message.as_ref(),
                     "tasks": status.tasks, "settled": status.is_settled(quiet),
                 });
-                if told.get(&s.id) != Some(&now) {
-                    lines.push(now.clone());
-                    told.insert(s.id.clone(), now);
+                if told.get(&s.id) != Some(&line) {
+                    lines.push(line.clone());
+                    told.insert(s.id.clone(), line);
                 }
+                let it = Seen {
+                    revision,
+                    since,
+                    again,
+                };
+                seen.insert(s.id.clone(), it);
             }
             let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
             // A caller that does not read must not hold a thread for ever; it is cut off instead.
             if !text.is_empty() && out.write_all(text.as_bytes()).is_err() {
                 return;
             }
+            let again = seen.values().filter_map(|it| it.again).min();
+            listener.wait(
+                out,
+                again.map(|again| again.saturating_duration_since(Instant::now())),
+            );
             // Nothing is expected from the caller: an end of file is it hanging up.
             match out.read(&mut [0u8; 256]) {
                 Ok(0) => return,
                 Err(e) if e.kind() != io::ErrorKind::WouldBlock => return,
                 _ => {}
             }
-            std::thread::sleep(Duration::from_millis(100));
+            std::thread::sleep(PAUSE.saturating_sub(now.elapsed()));
         }
     }
 
@@ -582,7 +620,8 @@ impl Daemon {
             // A caller that attaches next can say now what the program asks before that, which can be at once.
             let view = view(p);
             view.save(&dir);
-            let session = Session::adopt_new(id.clone(), label, dir.clone(), spec)?;
+            let session =
+                Session::adopt_new(id.clone(), label, dir.clone(), spec, Arc::clone(&self.bell))?;
             if view.cell.is_some() {
                 let _ = session.resize(cols, rows);
             }
@@ -592,6 +631,7 @@ impl Daemon {
             Ok((pid, session)) => {
                 self.sessions().insert(id.clone(), session);
                 self.starting().remove(&id);
+                self.bell.ring();
                 Ok(json!({"id": id, "pid": pid}))
             }
             Err(e) => {
@@ -793,7 +833,7 @@ fn attach(
     let mut pos = repaint(&mut send)?;
     let mut buf = vec![0u8; 64 << 10];
     while !left.load(Ordering::Acquire) {
-        match session.follow(pos, &mut buf, Duration::from_millis(500)) {
+        match session.follow(pos, &mut buf, &left) {
             Follow::Bytes(n) => {
                 send(to_client::OUTPUT, &buf[..n])?;
                 pos += n as u64;
@@ -801,7 +841,10 @@ fn attach(
             Follow::Nothing => {}
             Follow::Behind => pos = repaint(&mut send)?,
             Follow::Ended => {
-                send(to_client::ENDED, describe(session).to_string().as_bytes())?;
+                send(
+                    to_client::ENDED,
+                    describe(session, &mut None).to_string().as_bytes(),
+                )?;
                 break;
             }
         }
@@ -853,8 +896,8 @@ fn status_json(status: &crate::session::Status) -> Value {
     })
 }
 
-fn describe(session: &Session) -> Value {
-    let status = session.status();
+fn describe(session: &Session, processes: &mut Option<Processes>) -> Value {
+    let status = session.status_with(processes);
     let (pid, exit) = match status.child {
         ChildState::Running { pid } => (Some(pid), Value::Null),
         ChildState::Exited { pid, code } => (Some(pid), json!({"code": code})),

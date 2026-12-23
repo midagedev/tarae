@@ -888,6 +888,63 @@ fn events_tell_a_turn_from_start_to_end_without_being_asked() {
 }
 
 #[test]
+fn events_and_waits_wake_for_what_happens_in_any_session() {
+    use std::io::{BufRead, BufReader};
+    let home = Home::new();
+    let states = "stty -echo; while read s; do printf '\\033]7501;state=%s\\007' $s; done";
+    let first = home.run(states);
+    let mut events = Command::new(tarae())
+        .arg("events")
+        .env("TARAE_HOME", &home.0)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (say, heard) = std::sync::mpsc::channel();
+    let lines = BufReader::new(events.stdout.take().unwrap()).lines();
+    std::thread::spawn(move || {
+        for line in lines.map_while(Result::ok) {
+            let _ = say.send(serde_json::from_str::<Value>(&line).unwrap());
+        }
+    });
+    let next = |what: &str, fits: &dyn Fn(&Value) -> bool| {
+        while !fits(&heard.recv_timeout(Duration::from_secs(5)).expect(what)) {}
+    };
+    let is = |id: &str, state: &str| {
+        let (id, state) = (id.to_owned(), state.to_owned());
+        move |it: &Value| it["session"] == id.as_str() && it["state"] == state.as_str()
+    };
+    next("the first", &is(&first, "quiet"));
+    let second = home.run(states);
+    next("another session", &is(&second, "quiet"));
+    // Long enough for everything to rest.
+    std::thread::sleep(Duration::from_millis(1_500));
+    for (id, state) in [(&first, "working"), (&second, "working"), (&first, "idle")] {
+        home.ok(&["type", id, &format!("{state}\n")]);
+        next(state, &is(id, state));
+    }
+    std::thread::scope(|scope| {
+        let waiting = scope.spawn(|| home.json(&["wait", &second, "--timeout", "8000"]));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!waiting.is_finished());
+        home.ok(&["type", &second, "done\n"]);
+        let waited = waiting.join().unwrap();
+        assert_eq!(
+            (&waited["state"], &waited["reached"]),
+            (&"done".into(), &true.into())
+        );
+        assert!(waited["waited_ms"].as_u64().unwrap() < 5_000, "{waited}");
+    });
+    home.ok(&["label", &first, "named"]);
+    next("a label", &|it| it["label"] == "named");
+    home.ok(&["rm", &first, "--force"]);
+    next("its end", &|it| {
+        it["event"] == "removed" && it["session"] == first.as_str()
+    });
+    let _ = events.kill();
+    let _ = events.wait();
+}
+
+#[test]
 fn asking_about_the_daemon_does_not_start_one() {
     let home = Home::new();
     let info = home.cmd(&["daemon", "info"]);
