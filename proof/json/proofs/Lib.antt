@@ -2,17 +2,30 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Between
+pub mod Reading
 
-from Prim.Native.Nat use ◌+◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌≤◌, ◌%◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Traits.Cmp use list_eq
 from Rattle.json.crate.needs use
+    impl-Parser-eat-returns-clause-says-goal, impl-Parser-eat-returns-clause-takes-goal,
+    impl-Parser-escape-returns-else-peek-clause-reads-goal, impl-Parser-escape-returns-in_117-clause-reads-goal,
+    impl-Parser-escape-returns-in_default-clause-reads-goal, impl-Parser-escape-returns-clause-reads-goal,
+    impl-Parser-unicode-returns-clause-reads-goal, impl-Parser-hex4-returns-clause-reads-goal,
+    impl-Parser-string-loop-self-2-preserved-goal, impl-Parser-string-returns-then-eat-clause-reads-goal,
+    impl-Parser-string-loop-self-preserved-goal, impl-Parser-hex4-loop-self-preserved-goal, impl-Parser-hex4-returns-else-digit-clause-reads-goal,
     impl-Parser-peek-returns-clause-between-goal, impl-Parser-peek-returns-clause-ends-goal,
     impl-Parser-peek-returns-clause-inside-goal, impl-Parser-peek-returns-goal, impl-Parser-word-returns-goal
+from Rattle.core.contracts use cmp-scalars-impl-PartialEq-for-u8-members, option-Option-impl-PartialEq-members
+from Rattle.json.specs use IsString, ends, escaped, escape, from_unit, hex, hex_digit, left, unicode
+from Rattle.json.crate.closures use impl-Parser-hex4-closure-1-FnOnce-call_once-post, impl-Parser-string-closure-1-FnOnce-call_once-post
+from Rattle.json.crate.proofs.Reading use alone, asked, is_itself, one_byte, shorter, answered, finish, letter, plain, pair, scalar, simple, digits_agree, is_some_of, looked_up, on_digit, next_says, next_taken, one_digit, and_true, ahead, nothing, through, same_byte
 from Rattle.json.crate.proofs.Between use after_word, ascii_between, at_end, inside, peeked
-from RattleGenerated.Prelude use drop, eqb, length, inl, inr, take, true, ◌≡◌
+from RattleGenerated.Prelude use Bool, List, Ok, Result, [], ◌++◌, None, Option, Some, drop, eqb, length, inl, inr, refl, take, true, ◌&&◌, ◌∷◌, ◌≡◌
 from native.List use length-drop
-from std.Path use ap, ◌∙◌
+from Rattle.core.specs.Text.Utf8 use encode
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
 
 pub ruleset default_tactic = (auto)
 
@@ -54,3 +67,193 @@ impl-Parser-word-returns known = elim known.if-starts_with.branch [
       grind (at, good, known.end-self)
   | inr way ↦ grind (known.end-self, way.self-at-is, known.requires.unnamed-1)
 ]
+
+-- ---- What is read
+
+same_option {𝓁} : (got : Option ℕ) (wanted : ℕ)
+    → (option-Option-impl-PartialEq-members ℕ (cmp-scalars-impl-PartialEq-for-u8-members {𝓁})).eq got (Some wanted)
+      ≡ is_some_of got wanted
+same_option None wanted = refl
+same_option (Some byte) wanted = ap (λ it. it && true) (same_byte byte wanted) ∙ and_true (eqb byte wanted)
+
+eat_says {𝓁} : impl-Parser-eat-returns-clause-says-goal {𝓁}
+eat_says known =
+    let it = known.args.self.old in
+    next_says it.text.now it.at known.args.byte known.eq-next.result known.peek.result known.peek.ensures.value
+      (known.eq-next.ensures.value ∙ same_option {𝓁} known.peek.result known.args.byte)
+
+pub impl-Parser-eat-returns-clause-says {𝓁} : impl-Parser-eat-returns-clause-says-goal {𝓁}
+impl-Parser-eat-returns-clause-says known = eat_says known
+
+pub impl-Parser-eat-returns-clause-takes {𝓁} : impl-Parser-eat-returns-clause-takes-goal {𝓁}
+impl-Parser-eat-returns-clause-takes known is =
+    let it = known.args.self.old in
+    let one : known.from.result ≡ 1 = grind_qf only (known.from.ensures.value, is) in
+    next_taken it.text.now it.at known.args.byte (eat_says known ∙ is)
+      ∙ ap (λ n. known.args.byte ∷ drop n it.text.now) (ap (λ n. it.at + n) (sym one))
+      ∙ ap (λ it. known.args.byte ∷ left it) (sym known.end-self)
+
+hex4-post {𝓁} : (byte : ℕ) (digit : Option ℕ)
+    → impl-Parser-hex4-closure-1-FnOnce-call_once-post {𝓁} (record {}) (record {}) byte digit → digit ≡ hex_digit byte
+hex4-post byte digit post = grind (post, digits_agree byte)
+
+pub impl-Parser-hex4-loop-self-preserved {𝓁} : impl-Parser-hex4-loop-self-preserved-goal {𝓁}
+impl-Parser-hex4-loop-self-preserved known =
+    let it = known.args.self.old in
+    let at = known.loop-self.self-at in
+    let digit = looked_up (impl-Parser-hex4-closure-1-FnOnce-call_once-post (record {}) (record {})) _ (λ byte digit post. hex4-post byte digit post)
+      known.peek.result known.and_then-digit.result known.and_then-digit.ensures.value in
+    let count = known.loop-self.for-counter in
+    let turns : (count + 1) % 4294967296 ≡ count + 1 = omega only known.loop-self-test.is in
+    (grind, grind, λ more four.
+      let four : count + 1 + more ≡ 4 = ap (λ n. n + more) (sym turns) ∙ four in
+      ap (λ code. hex more code (drop (at + 1) it.text.now)) known.code.is
+        ∙ ap (on_digit more known.loop-self.code (drop (at + 1) it.text.now)) (sym known.in-Some.is)
+        ∙ sym (one_digit it.text.now at more known.loop-self.code known.peek.result known.and_then-digit.result
+            known.peek.ensures.value digit)
+        ∙ known.loop-self.invariant.2 (more + 1) (omega only four))
+
+pub impl-Parser-hex4-returns-else-digit-clause-reads {𝓁} : impl-Parser-hex4-returns-else-digit-clause-reads-goal {𝓁}
+impl-Parser-hex4-returns-else-digit-clause-reads known =
+    let it = known.args.self.old in
+    let at = known.loop-self.self-at in
+    let count = known.loop-self.for-counter in
+    let digit = looked_up (impl-Parser-hex4-closure-1-FnOnce-call_once-post (record {}) (record {})) _
+      (λ byte digit post. hex4-post byte digit post) known.peek.result known.and_then-digit.result
+      known.and_then-digit.ensures.value in
+    let more = 3 - count in
+    sym (known.loop-self.invariant.2 (more + 1) (omega only known.loop-self-test.is))
+      ∙ one_digit it.text.now at more known.loop-self.code known.peek.result known.and_then-digit.result
+          known.peek.ensures.value digit
+      ∙ ap (on_digit more known.loop-self.code (drop (at + 1) it.text.now)) known.in-None.is
+
+pub impl-Parser-hex4-returns-clause-reads {𝓁} : impl-Parser-hex4-returns-clause-reads-goal {𝓁}
+impl-Parser-hex4-returns-clause-reads known =
+    sym (known.loop-self.invariant.2 0 (omega only (known.loop-self-test.is, known.loop-self.is-between)))
+      ∙ ap (λ it. Some (known.loop-self.code, left it)) (sym known.end-self)
+
+pub impl-Parser-escape-returns-else-peek-clause-reads {𝓁} : impl-Parser-escape-returns-else-peek-clause-reads-goal {𝓁}
+impl-Parser-escape-returns-else-peek-clause-reads known =
+    let it = known.args.self.old in
+    ap escape (nothing it.text.now it.at (sym known.peek-byte.ensures.value ∙ known.in-None.is))
+
+pub impl-Parser-escape-returns-in_117-clause-reads {𝓁} : impl-Parser-escape-returns-in_117-clause-reads-goal {𝓁}
+impl-Parser-escape-returns-in_117-clause-reads known =
+    let it = known.args.self.old in
+    let byte = known.in-Some.field-0 in
+    let rest = drop (it.at + 1) it.text.now in
+    let first : left it ≡ byte ∷ rest = ahead it.text.now it.at byte (sym known.peek-byte.ensures.value ∙ known.in-Some.is) in
+    let same : escape (left it) ≡ unicode rest =
+      ap escape first ∙ ap (λ byte. escape (byte ∷ rest)) known.in_117.is in
+    through escape unicode it (record { text = it.text; at = it.at + 1 }) known.unicode.result known.args.self.new same known.unicode.ensures.reads
+
+pub impl-Parser-escape-returns-in_default-clause-reads {𝓁} : impl-Parser-escape-returns-in_default-clause-reads-goal {𝓁}
+impl-Parser-escape-returns-in_default-clause-reads known =
+    let it = known.args.self.old in
+    let byte = known.in-Some.field-0 in
+    let rest = drop (it.at + 1) it.text.now in
+    let first : left it ≡ byte ∷ rest = ahead it.text.now it.at byte (sym known.peek-byte.ensures.value ∙ known.in-Some.is) in
+    ap escape first ∙ grind_qf only known.in_default.is
+
+pub impl-Parser-escape-returns-clause-reads {𝓁} : impl-Parser-escape-returns-clause-reads-goal {𝓁}
+impl-Parser-escape-returns-clause-reads known =
+    let it = known.args.self.old in
+    let byte = known.in-Some.field-0 in
+    let rest = drop (it.at + 1) it.text.now in
+    let first : left it ≡ byte ∷ rest = ahead it.text.now it.at byte (sym known.peek-byte.ensures.value ∙ known.in-Some.is) in
+    let which : letter byte ≡ Some known.match-byte.ch = elim known.match-byte.branch [
+      | inl way ↦ plain byte way.in_34.is ∙ ap Some (sym (way.ch-is ∙ way.from-ch.ensures.value))
+      | inr (inl way) ↦ ap letter way.in_98.is ∙ ap Some (sym way.ch-is)
+      | inr (inr (inl way)) ↦ ap letter way.in_102.is ∙ ap Some (sym way.ch-is)
+      | inr (inr (inr (inl way))) ↦ ap letter way.in_110.is ∙ ap Some (sym way.ch-is)
+      | inr (inr (inr (inr (inl way)))) ↦ ap letter way.in_114.is ∙ ap Some (sym way.ch-is)
+      | inr (inr (inr (inr (inr way)))) ↦ ap letter way.in_116.is ∙ ap Some (sym way.ch-is)
+    ] in
+    ap escape first ∙ simple byte known.match-byte.ch rest which ∙ ap (λ it. Some (known.match-byte.ch, left it)) (sym known.end-self)
+
+pub impl-Parser-unicode-returns-clause-reads {𝓁} : impl-Parser-unicode-returns-clause-reads-goal {𝓁}
+impl-Parser-unicode-returns-clause-reads known =
+    let old = known.args.self.old in
+    let new = known.args.self.new in
+    let code = known.in_ok-code.field-0 in
+    let units = answered (hex 4 0) old known.borrow-hex4.new known.hex4-code.result code known.in_ok-code.is
+      known.hex4-code.ensures.reads in
+    elim known.after-if-code-ge55296.branch [
+      | inl way ↦
+          let second = way.in_ok-second.field-0 in
+          let low = answered (hex 4 0) way.borrow-eat-then-eat.new new way.hex4-second.result second way.in_ok-second.is
+            way.hex4-second.ensures.reads in
+          let marks = way.eat.ensures.takes way.if-eat.is
+            ∙ ap (λ list. 0x5c ∷ list) (way.eat-then-eat.ensures.takes way.if-eat-then-eat.is) in
+          let value : known.after-if-code-ge55296.code ≡ 0x10000 + (code - 0xd800) * 0x400 + (second - 0xdc00) =
+            way.code-is ∙ way.code.is ∙ omega only (way.if-code-ge55296.is, way.if-code-le56319.is) in
+          finish old new known.after-if-code-ge55296.code known.from_u32.result known.ok_or.result
+            known.from_u32.ensures.value known.ok_or.ensures.value
+            (ap from_unit units
+              ∙ pair code second _ _ (left new) marks low (way.if-code-ge55296.is, way.if-code-le56319.is)
+                  (way.if-second-ge56320.is, way.if-second-le57343.is)
+              ∙ ap (λ code. scalar code (left new)) (sym value))
+      | inr way ↦
+          finish old new known.after-if-code-ge55296.code known.from_u32.result known.ok_or.result
+            known.from_u32.ensures.value known.ok_or.ensures.value
+            (ap from_unit units
+              ∙ alone code (left known.borrow-hex4.new) (known.hex4-code.ensures.small code known.in_ok-code.is) (λ above.
+                  elim way.not-then-code-ge55296.branch [
+                    | inl other ↦ absurd (omega only (above, other.if-code-ge55296.is))
+                    | inr other ↦ other.if-code-le56319.is
+                  ])
+              ∙ ap (λ code. scalar code (left known.borrow-hex4.new)) (sym way.code-is)
+              ∙ ap (λ it. scalar known.after-if-code-ge55296.code (left it)) (sym way.end-self))
+    ]
+
+ok_same : {E : Type 0} {one other : List ℕ} → ◌≡◌ {A = Result (List ℕ) E} (Ok one) (Ok other) → one ≡ other
+ok_same is = cc only is
+
+string-post {𝓁} : (byte : ℕ) (answer : Bool)
+    → impl-Parser-string-closure-1-FnOnce-call_once-post {𝓁} (record {}) (record {}) byte answer → answer ≡ is_itself byte
+string-post byte answer post = grind post
+
+pub impl-Parser-string-loop-self-2-preserved {𝓁} : impl-Parser-string-loop-self-2-preserved-goal {𝓁}
+impl-Parser-string-loop-self-2-preserved known =
+    let list = known.loop-self.self.text.now in
+    let from = known.loop-self.self.at in
+    let at = known.loop-self-2.self-at in
+    let good = sym (asked (impl-Parser-string-closure-1-FnOnce-call_once-post (record {}) (record {})) _
+        (λ byte answer post. string-post byte answer post) known.peek.result known.is_some_and.result
+        known.is_some_and.ensures.value) ∙ known.loop-self-2-test.is in
+    let (after, _, so_far) = known.loop-self-2.invariant in
+    (omega only after, shorter list at known.peek.result known.peek.ensures.value good, one_byte list from at known.peek.result after known.peek.ensures.value good so_far)
+
+pub impl-Parser-string-returns-then-eat-clause-reads {𝓁} : impl-Parser-string-returns-then-eat-clause-reads-goal {𝓁}
+impl-Parser-string-returns-then-eat-clause-reads known text is =
+    let run = known.index.result.now in
+    let out = known.loop-self.out in
+    let same : known.borrow-push_str.new ≡ text = ok_same is in
+    let quoted = subst (λ list. IsString list [] (left known.args.self.new))
+      (sym (known.eat.ensures.takes known.if-eat.is ∙ ap (λ it. 0x22 ∷ left it) (sym known.end-self)))
+      (ends (left known.args.self.new)) in
+    let whole = known.loop-self.invariant.1 _ _ (known.loop-self-2.invariant.2 [] (left known.args.self.new) quoted) in
+    subst (λ text. IsString (drop (known.args.self.old.at + 1) known.args.self.old.text.now) text (left known.args.self.new))
+      (ap (λ run. out ++ run) (append-nil _ ∙ sym known.index.ensures.value) ∙ sym known.push_str.ensures.value ∙ same) whole
+
+pub impl-Parser-string-loop-self-preserved {𝓁} : impl-Parser-string-loop-self-preserved-goal {𝓁}
+impl-Parser-string-loop-self-preserved known =
+    let out = known.loop-self.out in
+    let before = known.args.self.old in
+    let after = known.borrow-escape.new in
+    let char = known.in_ok-escape.field-0 in
+    let read = answered escape known.borrow-eat-2.new after known.escape.result char known.in_ok-escape.is
+      known.escape.ensures.reads in
+    let backslash : left (record { text = known.loop-self.self.text; at = known.loop-self-2.self-at })
+        ≡ 0x5c ∷ left known.borrow-eat-2.new =
+      ap left (sym (known.eat.ensures.stays known.if-eat.is)) ∙ known.eat-2.ensures.takes known.if-not-eat.is in
+    (grind, λ text rest string.
+      let here = subst (λ list. IsString list (encode char ++ text) rest) (sym backslash)
+        (escaped char (left known.borrow-eat-2.new) (left after) text rest read string) in
+      let whole = known.loop-self.invariant.1 _ _ (known.loop-self-2.invariant.2 _ rest here) in
+      subst (λ text. IsString (drop (before.at + 1) before.text.now) text rest)
+        (sym (append_assoc out _ _)
+          ∙ ap (λ front. front ++ (encode char ++ text))
+              (ap (λ run. out ++ run) (sym known.index.ensures.value) ∙ sym known.push_str.ensures.value)
+          ∙ sym (append_assoc known.borrow-push_str.new (encode char) text)
+          ∙ ap (λ front. front ++ text) (sym known.push.ensures.value)) whole)

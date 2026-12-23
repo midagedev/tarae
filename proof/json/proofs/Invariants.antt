@@ -4,8 +4,9 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from Rattle.json.crate.given use
     impl-Parser-array-given, impl-Parser-digits-given, impl-Parser-hex4-given, impl-Parser-object-given, impl-Parser-space-given,
     impl-Parser-string-given
-from Rattle.json.specs use Good, Steps
-from RattleGenerated.Prelude use length, ◌-◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌
+from Rattle.json.specs use Good, IsString, Steps, hex, left
+from Prim.Native.Nat use ℕ, ◌+◌
+from RattleGenerated.Prelude use List, drop, length, take, ◌++◌, ◌-◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌
 
 abbrev pub impl-Parser-space {𝓁} : impl-Parser-space-given {𝓁, _}
 impl-Parser-space = record {
@@ -21,9 +22,14 @@ impl-Parser-digits = record {
 
 abbrev pub impl-Parser-string {𝓁} : impl-Parser-string-given {𝓁, _}
 impl-Parser-string = record {
-  loop-self = λ now. Steps now.args.self.old now.self.old;
+  loop-self = λ now. Steps now.args.self.old now.self.old
+      × ((text rest : List ℕ) → IsString (left now.self.old) text rest
+        → IsString (drop (now.args.self.old.at + 1) now.args.self.old.text.now) (now.out ++ text) rest);
   loop-self-measure = λ now. length now.self.text.now - now.self.at;
-  loop-self-2 = λ now. (now.from ≤ now.self.old.at) × (now.self.old.at ≤ length now.self.old.text.now);
+  loop-self-2 = λ now. (now.from ≤ now.self.old.at) × (now.self.old.at ≤ length now.self.old.text.now)
+      × ((text rest : List ℕ) → IsString (left now.self.old) text rest
+        → IsString (drop now.from now.self.old.text.now)
+            (drop now.from (take now.self.old.at now.self.old.text.now) ++ text) rest);
   loop-self-2-measure = λ now. length now.self.text.now - now.self.at;
 }
 
@@ -34,4 +40,5 @@ abbrev pub impl-Parser-object {𝓁} : impl-Parser-object-given {𝓁, _}
 impl-Parser-object = record { loop-self = λ now. Steps now.args.self.old now.self.old }
 
 abbrev pub impl-Parser-hex4 {𝓁} : impl-Parser-hex4-given {𝓁, _}
-impl-Parser-hex4 = record { loop-self = λ now. Steps now.args.self.old now.self.old × (now.code < 16 ^ now.for-counter) }
+impl-Parser-hex4 = record { loop-self = λ now. Steps now.args.self.old now.self.old × (now.code < 16 ^ now.for-counter)
+      × ((more : ℕ) → now.for-counter + more ≡ 4 → hex more now.code (left now.self.old) ≡ hex 4 0 (left now.args.self.old)) }

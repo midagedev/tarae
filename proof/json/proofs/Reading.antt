@@ -1,0 +1,233 @@
+-- From where the parser stands to the bytes that are left.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_at, take_at
+from Rattle.core.specs.Text.Char use digit_value
+from Rattle.core.specs.Derive.Paths use nat-differ, nat-same
+from Rattle.core.specs.Traits.Cmp use is_eq, nat_cmp
+from Rattle.core.specs.Text.Utf8 use IsScalar
+from Rattle.json.specs use Answers, IsString, itself, Read, between, escape, unicode, from_unit, hex, hex_digit, is_next, left, low_half, next, second_escape
+from Rattle.json.types use Parser
+from RattleGenerated.Prelude use
+    inl, inr, ◌⊎◌, Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, leb, length, not, take, ◌++◌, ltb, refl, true, ◌&&◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌
+from native.List use drop-append, length-take_of_le, drop_of_length-le, get_elem?, get_elem?-eq-none
+from std.List use append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub ahead : (list : List ℕ) (at : ℕ) (byte : ℕ) → get_elem? list at ≡ Some byte
+    → drop at list ≡ byte ∷ drop (at + 1) list
+ahead list at byte is =
+    let same : suc at ≡ at + 1 = omega in
+    drop_at list at is ∙ ap (λ n. byte ∷ drop n list) same
+
+pub nothing : (list : List ℕ) (at : ℕ) → get_elem? list at ≡ None → drop at list ≡ []
+nothing [] zero is = refl
+nothing [] (suc at) is = refl
+nothing (_ ∷ _) zero is = absurd (cc only is)
+nothing (_ ∷ list) (suc at) is = nothing list at is
+
+-- `char::to_digit(16)` by the table of the specs.
+pub digits_agree : (byte : ℕ) → cond (ltb (digit_value byte) 16) (Some (digit_value byte)) None ≡ hex_digit byte
+digits_agree byte = grind_qf
+
+pub no_backslash : (high : ℕ) (list : List ℕ) → is_next 0x5c list ≡ false → second_escape high list ≡ None
+no_backslash high [] _ = refl
+no_backslash high (_ ∷ []) _ = refl
+no_backslash high (byte ∷ u ∷ rest) other = grind_qf only other
+
+pub no_u : (high : ℕ) (list : List ℕ) → is_next 0x75 list ≡ false → second_escape high (0x5c ∷ list) ≡ None
+no_u high [] _ = refl
+no_u high (u ∷ rest) other = grind_qf only other
+
+abbrev pub digit_of : Option ℕ → Option ℕ
+digit_of (Some byte) = hex_digit byte
+digit_of None = None
+
+-- What `and_then` with that gives.
+pub looked_up {𝓁} : (Post : ℕ → Option ℕ → Type 𝓁) (Dropped : Type 𝓁)
+    → ((byte : ℕ) (digit : Option ℕ) → Post byte digit → digit ≡ hex_digit byte)
+    → (byte digit : Option ℕ) → elim byte [ Some byte ↦ Post byte digit | None ↦ (digit ≡ None) × Dropped ]
+    → digit ≡ digit_of byte
+looked_up Post Dropped posts (Some byte) digit post = posts byte digit post
+looked_up Post Dropped posts None digit (is, _) = is
+
+-- One digit more, or none and the end.
+abbrev pub on_digit : ℕ → ℕ → List ℕ → Option ℕ → Read ℕ
+on_digit more code rest (Some digit) = hex more (code * 16 + digit) rest
+on_digit more code rest None = None
+
+pub one_digit : (list : List ℕ) (at more code : ℕ) (byte digit : Option ℕ) → byte ≡ get_elem? list at
+    → digit ≡ digit_of byte
+    → hex (more + 1) code (drop at list) ≡ on_digit more code (drop (at + 1) list) digit
+one_digit list at more code None digit got is =
+    let one_more : more + 1 ≡ suc more = omega in
+    ap (λ n. hex n code (drop at list)) one_more ∙ ap (hex (suc more) code) (nothing list at (sym got))
+      ∙ ap (on_digit more code (drop (at + 1) list)) (sym is)
+one_digit list at more code (Some byte) digit got is =
+    let one_more : more + 1 ≡ suc more = omega in
+    ap (λ n. hex n code (drop at list)) one_more ∙ ap (hex (suc more) code) (ahead list at byte (sym got))
+      ∙ by_digit (hex_digit byte) ∙ ap (on_digit more code (drop (at + 1) list)) (sym is)
+  where
+    by_digit : (digit : Option ℕ) → elim digit [
+        | Some digit ↦ hex more (code * 16 + digit) (drop (at + 1) list)
+        | None ↦ None
+      ] ≡ on_digit more code (drop (at + 1) list) digit
+    by_digit (Some _) = refl
+    by_digit None = refl
+
+abbrev pub is_some_of : Option ℕ → ℕ → Bool
+is_some_of None _ = false
+is_some_of (Some byte) wanted = eqb byte wanted
+
+pub next_says : (list : List ℕ) (at wanted : ℕ) (answer : Bool) (got : Option ℕ) → got ≡ get_elem? list at
+    → answer ≡ is_some_of got wanted → is_next wanted (drop at list) ≡ answer
+next_says list at wanted answer None got is = ap (is_next wanted) (nothing list at (sym got)) ∙ sym is
+next_says list at wanted answer (Some byte) got is = ap (is_next wanted) (ahead list at byte (sym got)) ∙ sym is
+
+pub next_taken : (list : List ℕ) (at wanted : ℕ) → is_next wanted (drop at list) ≡ true
+    → drop at list ≡ wanted ∷ drop (at + 1) list
+next_taken list at wanted is = split (get_elem? list at) refl
+  where
+    split : (got : Option ℕ) → get_elem? list at ≡ got → drop at list ≡ wanted ∷ drop (at + 1) list
+    split None got = absurd (cc only (sym (ap (is_next wanted) (nothing list at got)) ∙ is))
+    split (Some byte) got =
+        let same : eqb byte wanted ≡ true = sym (ap (is_next wanted) (ahead list at byte got)) ∙ is in
+        let so : byte ≡ wanted = grind_qf only same in
+        ahead list at byte got ∙ ap (λ byte. byte ∷ drop (at + 1) list) so
+
+-- `==` of two bytes.
+pub same_byte : (x y : ℕ) → is_eq (nat_cmp x y) ≡ eqb x y
+same_byte x y = by_order (eqb x y) refl
+  where
+    equal : eqb x y ≡ true → x ≡ y
+    equal is = grind_qf only is
+
+    apart : eqb x y ≡ false → x ≢ y
+    apart is = grind_qf only is
+
+    by_order : (answer : Bool) → eqb x y ≡ answer → is_eq (nat_cmp x y) ≡ answer
+    by_order true is = nat-same {0} (equal is)
+    by_order false is = nat-differ {0} (apart is)
+
+pub and_true : (it : Bool) → (it && true) ≡ it
+and_true true = refl
+and_true false = refl
+
+pub through : {E : Type 0} (read other : List ℕ → Read ℕ) (before from : Parser) (result : Result ℕ E) (after : Parser)
+    → read (left before) ≡ other (left from) → Answers other from result after → Answers read before result after
+through read other before from (Ok _) after same is = same ∙ is
+through read other before from (Err _) after same is = same ∙ is
+
+pub answered : {E : Type 0} (read : List ℕ → Read ℕ) (before after : Parser) (result : Result ℕ E) (value : ℕ)
+    → result ≡ Ok value → Answers read before result after → read (left before) ≡ Some (value, left after)
+answered read before after result value is answers = subst (λ result. Answers read before result after) is answers
+
+-- A character for a code below 0x110000, unless it is half of a pair.
+abbrev pub scalar : ℕ → List ℕ → Read ℕ
+scalar code rest = cond (between 0xd800 0xdfff code) None (cond (ltb code 0x110000) (Some (code, rest)) None)
+
+pub finish : {E : Type 0} {error : E} (before after : Parser) (code : ℕ) (got : Option ℕ) (result : Result ℕ E)
+    → ((c : ℕ) → got ≡ Some c ↔ (c ≡ code × IsScalar code))
+    → result ≡ elim got [ Some value ↦ Ok value | None ↦ Err error ]
+    → unicode (left before) ≡ scalar code (left after)
+    → Answers unicode before result after
+finish before after code (Some c) result gives is reads =
+    subst (λ result. Answers unicode before result after) (sym is)
+      (reads ∙ valid c code (left after) ((gives c).0 refl))
+  where
+    valid : (c code : ℕ) (rest : List ℕ) → c ≡ code × IsScalar code → scalar code rest ≡ Some (c, rest)
+    valid c code rest (same, fits) = grind (same, fits)
+finish before after code None result gives is reads =
+    subst (λ result. Answers unicode before result after) (sym is)
+      (reads ∙ invalid code (left after) (λ valid. absurd (cc only ((gives code).1 (refl, valid)))))
+  where
+    invalid : (code : ℕ) (rest : List ℕ) → (IsScalar code → ⊥) → scalar code rest ≡ None
+    invalid code rest not = grind (not)
+
+pub alone : (code : ℕ) (rest : List ℕ) → code < 2 ^ 16 → (0xd800 ≤ code → 0xdbff < code)
+    → from_unit (Some (code, rest)) ≡ scalar code rest
+alone code rest small outside = grind (small, outside)
+
+pub pair : (high low : ℕ) (list middle rest : List ℕ) → list ≡ 0x5c ∷ 0x75 ∷ middle
+    → hex 4 0 middle ≡ Some (low, rest)
+    → 0xd800 ≤ high × high ≤ 0xdbff → 0xdc00 ≤ low × low ≤ 0xdfff
+    → from_unit (Some (high, list)) ≡ scalar (0x10000 + (high - 0xd800) * 0x400 + (low - 0xdc00)) rest
+pair high low list middle rest marks second first_half second_half =
+    ap (λ list. from_unit (Some (high, list))) marks
+      ∙ first_step (second_escape high (0x5c ∷ 0x75 ∷ middle)) first_half
+      ∙ ap (low_half high) second
+      ∙ last_step first_half second_half
+  where
+    first_step : (then : Read ℕ) → 0xd800 ≤ high × high ≤ 0xdbff
+        → cond (between 0xd800 0xdbff high) then
+            (cond (between 0xdc00 0xdfff high) None (Some (high, 0x5c ∷ 0x75 ∷ middle))) ≡ then
+    first_step then half = grind only half
+
+    last_step : 0xd800 ≤ high × high ≤ 0xdbff → 0xdc00 ≤ low × low ≤ 0xdfff
+        → low_half high (Some (low, rest)) ≡ scalar (0x10000 + (high - 0xd800) * 0x400 + (low - 0xdc00)) rest
+    last_step half other = grind only (half, other)
+
+-- The escapes of one letter.
+abbrev pub letter : ℕ → Option ℕ
+letter byte =
+    cond (eqb byte 0x22 || eqb byte 0x5c || eqb byte 0x2f) (Some byte)
+      (cond (eqb byte 0x62) (Some 0x08) (cond (eqb byte 0x66) (Some 0x0c) (cond (eqb byte 0x6e) (Some 0x0a)
+        (cond (eqb byte 0x72) (Some 0x0d) (cond (eqb byte 0x74) (Some 0x09) None)))))
+
+pub simple : (byte ch : ℕ) (rest : List ℕ) → letter byte ≡ Some ch → escape (byte ∷ rest) ≡ Some (ch, rest)
+simple byte ch rest is = grind only is
+
+pub plain : (byte : ℕ) → (byte ≡ 0x22) ⊎ ((byte ≡ 0x5c) ⊎ (byte ≡ 0x2f)) → letter byte ≡ Some byte
+plain byte (inl is) = grind only is
+plain byte (inr (inl is)) = grind only is
+plain byte (inr (inr is)) = grind only is
+
+-- ---- Strings
+
+abbrev pub is_itself : ℕ → Bool
+is_itself byte = leb 0x20 byte && not (eqb byte 0x22) && not (eqb byte 0x5c)
+
+abbrev pub itself_next : Option ℕ → Bool
+itself_next (Some byte) = is_itself byte
+itself_next None = false
+
+-- What `is_some_and` with that gives.
+pub asked {𝓁} : (Post : ℕ → Bool → Type 𝓁) (Dropped : Type 𝓁)
+    → ((byte : ℕ) (answer : Bool) → Post byte answer → answer ≡ is_itself byte)
+    → (got : Option ℕ) (answer : Bool) → elim got [ Some byte ↦ Post byte answer | None ↦ (answer ≡ false) × Dropped ]
+    → answer ≡ itself_next got
+asked Post Dropped posts (Some byte) answer post = posts byte answer post
+asked Post Dropped posts None answer (is, _) = is
+
+pub shorter : (list : List ℕ) (at : ℕ) (got : Option ℕ) → got ≡ get_elem? list at → itself_next got ≡ true
+    → at + 1 ≤ length list
+shorter list at None is good = absurd (cc only good)
+shorter list at (Some byte) is good = grind only (is, get_elem?-eq-none)
+
+pub taken_one_more : (list : List ℕ) (from at byte : ℕ) → from ≤ at → get_elem? list at ≡ Some byte
+    → drop from (take (at + 1) list) ≡ drop from (take at list) ++ byte ∷ []
+taken_one_more list from at byte after is =
+    let count : at + 1 ≡ suc at = omega in
+    let long : at < length list = grind only (is, get_elem?-eq-none) in
+    let none_cut : from - length (take at list) ≡ 0 = omega only (length-take_of_le at list (omega only long), after) in
+    ap (λ n. drop from (take n list)) count ∙ ap (drop from) (take_at list at is) 
+      ∙ drop-append from (take at list) (byte ∷ [])
+      ∙ ap (λ n. drop from (take at list) ++ drop n (byte ∷ []))
+          none_cut
+
+pub one_byte : (list : List ℕ) (from at : ℕ) (got : Option ℕ) → from ≤ at → got ≡ get_elem? list at → itself_next got ≡ true
+    → ((text rest : List ℕ) → IsString (drop at list) text rest
+      → IsString (drop from list) (drop from (take at list) ++ text) rest)
+    → (text rest : List ℕ) → IsString (drop (at + 1) list) text rest
+    → IsString (drop from list) (drop from (take (at + 1) list) ++ text) rest
+one_byte list from at None after is good so_far text rest string = absurd (cc only good)
+one_byte list from at (Some byte) after is good so_far text rest string =
+    let (large, not_quote, not_backslash) = parts byte good in
+    let here = subst (λ list. IsString list (byte ∷ text) rest) (sym (ahead list at byte (sym is)))
+      (itself byte (drop (at + 1) list) text rest large not_quote not_backslash string) in
+    subst (λ text. IsString (drop from list) text rest)
+      (sym (append_assoc (drop from (take at list)) (byte ∷ []) text)
+        ∙ ap (λ front. front ++ text) (sym (taken_one_more list from at byte after (sym is))))
+      (so_far (byte ∷ text) rest here)
+  where
+    parts : (byte : ℕ) → is_itself byte ≡ true → 0x20 ≤ byte × (byte ≢ 0x22) × (byte ≢ 0x5c)
+    parts byte good = grind only good

@@ -1,9 +1,11 @@
 -- Where the parser stands: always between two characters of the text, and never further back than before.
-from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Text.Str use IsBoundary
+from Rattle.core.specs.Text.Utf8 use encode
 from Rattle.json.types use Parser
-from RattleGenerated.Prelude use Bool, List, Option, Some, [], length, ltb, true, ◌&&◌, ◌∷◌, ◌≡◌
+from RattleGenerated.Prelude use Bool, Err, List, Ok, Option, Result, Some, [], cond, drop, eqb, false, leb, length, ltb, true, ◌&&◌, ◌||◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌
 from native.List use get_elem?
+from std.Option use none
 
 abbrev pub next : Parser → Option ℕ
 next it = get_elem? it.text.now it.at
@@ -21,3 +23,78 @@ is_ascii (byte ∷ rest) = ltb byte 128 && is_ascii rest
 -- Before a byte of ASCII, which may be stepped over.
 abbrev pub AtAscii : Parser → Type 0
 AtAscii it = (it.at < length it.text.now) × Good it × IsBoundary it.text.now (it.at + 1)
+
+-- ---- What is read, as functions of the bytes that are left. Each gives the value and what is left after it.
+
+abbrev pub left : Parser → List ℕ
+left it = drop it.at it.text.now
+
+abbrev pub is_next : ℕ → List ℕ → Bool
+is_next _ [] = false
+is_next wanted (byte ∷ _) = eqb byte wanted
+
+abbrev pub Read : Type 0 → Type 0
+Read A = Option (A × List ℕ)
+
+-- The answer of a function of the parser is what `read` says of the bytes that were left.
+abbrev pub Answers : {E : Type 0} → (List ℕ → Read ℕ) → (before : Parser) → Result ℕ E → (after : Parser) → Type 0
+Answers read before (Ok value) after = read (left before) ≡ Some (value, left after)
+Answers read before (Err _) after = read (left before) ≡ none
+
+abbrev pub between : ℕ → ℕ → ℕ → Bool
+between low high it = leb low it && leb it high
+
+abbrev pub hex_digit : ℕ → Option ℕ
+hex_digit byte =
+    cond (between 0x30 0x39 byte) (Some (byte - 0x30))
+      (cond (between 0x41 0x46 byte) (Some (byte - 0x37))
+        (cond (between 0x61 0x66 byte) (Some (byte - 0x57)) none))
+
+-- So many digits more, after those that made `code`.
+abbrev pub hex : ℕ → ℕ → List ℕ → Read ℕ
+hex zero code list = Some (code, list)
+hex (suc more) code [] = none
+hex (suc more) code (byte ∷ rest) = elim (hex_digit byte) [
+  | Some digit ↦ hex more (code * 16 + digit) rest
+  | none ↦ none
+]
+
+-- The second half of a character beyond U+FFFF, whose first half is `high`.
+abbrev pub low_half : ℕ → Read ℕ → Read ℕ
+low_half high (Some (low, rest)) =
+    cond (between 0xdc00 0xdfff low) (Some (0x10000 + (high - 0xd800) * 0x400 + (low - 0xdc00), rest)) none
+low_half high none = none
+
+abbrev pub second_escape : ℕ → List ℕ → Read ℕ
+second_escape high (backslash ∷ u ∷ rest) =
+    cond (eqb backslash 0x5c && eqb u 0x75) (low_half high (hex 4 0 rest)) none
+second_escape _ _ = none
+
+abbrev pub from_unit : Read ℕ → Read ℕ
+from_unit none = none
+from_unit (Some (code, rest)) =
+    cond (between 0xd800 0xdbff code) (second_escape code rest) (cond (between 0xdc00 0xdfff code) none (Some (code, rest)))
+
+-- After a backslash and a `u`.
+abbrev pub unicode : List ℕ → Read ℕ
+unicode list = from_unit (hex 4 0 list)
+
+-- After a backslash.
+abbrev pub escape : List ℕ → Read ℕ
+escape [] = none
+escape (byte ∷ rest) =
+    cond (eqb byte 0x22 || eqb byte 0x5c || eqb byte 0x2f) (Some (byte, rest))
+      (cond (eqb byte 0x62) (Some (0x08, rest))
+        (cond (eqb byte 0x66) (Some (0x0c, rest))
+          (cond (eqb byte 0x6e) (Some (0x0a, rest))
+            (cond (eqb byte 0x72) (Some (0x0d, rest))
+              (cond (eqb byte 0x74) (Some (0x09, rest)) (cond (eqb byte 0x75) (unicode rest) none))))))
+
+-- What stands between two quotes is this text. The three lists are what comes after the first quote, the bytes of the
+-- text in UTF-8, and what is left after the last quote.
+pub data IsString : (list text rest : List ℕ) → Type 0 where
+  ends : (rest : List ℕ) → IsString (0x22 ∷ rest) [] rest
+  itself : (byte : ℕ) (list text rest : List ℕ) → 0x20 ≤ byte → byte ≢ 0x22 → byte ≢ 0x5c → IsString list text rest
+      → IsString (byte ∷ list) (byte ∷ text) rest
+  escaped : (char : ℕ) (list next text rest : List ℕ) → escape list ≡ Some (char, next) → IsString next text rest
+      → IsString (0x5c ∷ list) (encode char ++ text) rest
