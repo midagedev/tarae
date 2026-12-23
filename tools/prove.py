@@ -5,7 +5,7 @@ prove.py --broken [CRATE]...: breaks each proved function as proof/CRATE/broken 
 A folder of proof/ is a crate for Rattle's prover. Its lib.rt.in has the contracts, and takes the code from crates/, so
 that no proof is of an old copy:
 
-  // item FILE NAME    that constant, struct or enum, without its attributes
+  // item FILE NAME    that constant, struct or enum, without its attributes; MODULE::NAME for one in a module
   // body FILE         after a function's signature and contract, the body of the function with that signature
 
 FILE is below crates/. The rest is Rattle's: specs/ says what the contracts mean, and proofs/ has the proofs.
@@ -153,8 +153,14 @@ def functions(text):
             yield signature_of(text[found.start() : opens.start()]), opens.start(), matching(text, opens.start())
 
 
-def item(file, name):
+def item(file, path):
     text = read(os.path.join(HERE, "crates", file))
+    *modules, name = path.split("::")
+    for module in modules:
+        opens = re.search(rf"^[ \t]*(?:pub(?:\([a-z]+\))? )?mod {module} \{{", text, re.M)
+        if not opens:
+            fail(f"{file} has no module {module}")
+        text = text[opens.end() : matching(text, opens.end() - 1) - 1]
     found = re.findall(
         rf"^[ \t]*((?:pub(?:\([a-z]+\))? )?(?:const {name}\b(?:\[[^\]]*\]|[^;\[])*;|(?:struct|enum) {name}\b[^;{{]*[;{{]))", text, re.M
     )

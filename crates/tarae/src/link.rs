@@ -5,13 +5,13 @@
 //! doesn't block, what it won't take is kept here in whole frames, and there is a limit, past which input is refused
 //! before any of it is taken.
 
-use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use crate::queue::Queue;
 use crate::sys::{c, proc};
 use crate::wire::{self, Parsed, to_daemon, to_keeper};
 
@@ -29,11 +29,8 @@ pub struct Link {
 struct Out {
     /// `None` once the keeper is gone.
     stream: Option<UnixStream>,
-    /// Frames that the socket hasn't taken, oldest first, and how much of the first one it has.
-    frames: VecDeque<Vec<u8>>,
-    sent: usize,
-    /// The bytes in `frames`, without `sent`.
-    left: usize,
+    /// What the socket hasn't taken.
+    queue: Queue,
     /// A thread is waiting to write them.
     writing: bool,
     /// Input that was accepted here and that the keeper hasn't reported as taken by the program.
@@ -60,9 +57,7 @@ impl Link {
         Ok(Arc::new(Link {
             out: Mutex::new(Out {
                 stream,
-                frames: VecDeque::new(),
-                sent: 0,
-                left: 0,
+                queue: Queue::new(),
                 writing: false,
                 unread: 0,
                 reports: false,
@@ -136,13 +131,8 @@ impl Link {
         wire::frame(to_keeper::RESIZE, &size.concat(), &mut framed);
         let mut out = self.open()?;
         // Somebody who drags a window's edge doesn't fill the queue: a size still to be sent is replaced.
-        let untouched = out.frames.len() > 1 || out.sent == 0;
-        let is_size = |kind| matches!(kind, to_keeper::RESIZE | to_keeper::RESIZE_PIXELS);
-        if untouched && out.frames.back().is_some_and(|last| is_size(last[0])) {
-            let last = out.frames.pop_back().map_or(0, |last| last.len());
-            out.left -= last;
-        }
-        out.push_framed(framed);
+        out.queue.take_back_size();
+        out.queue.push(framed);
         self.write(out)
     }
 
@@ -164,13 +154,13 @@ impl Link {
     /// is stuck already.
     pub fn hand_over(&self, patience: Duration) {
         let deadline = Instant::now() + patience;
-        while self.lock().left > 0 && Instant::now() < deadline {
+        while self.lock().queue.left() > 0 && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(1));
         }
     }
 
     pub fn is_backed_up(&self) -> bool {
-        self.lock().left > 0
+        self.lock().queue.left() > 0
     }
 
     pub fn close(&self) {
@@ -183,7 +173,7 @@ impl Link {
             return Ok(());
         }
         out.flush()?;
-        if out.left == 0 {
+        if out.queue.left() == 0 {
             return Ok(());
         }
         // Without a descriptor or a thread to spare, what was taken stays in line for the next call, or for
@@ -200,7 +190,7 @@ impl Link {
                 loop {
                     wait_for(&stream, c::POLLOUT, 500);
                     let mut out = link.lock();
-                    if out.flush().is_err() || out.left == 0 {
+                    if out.flush().is_err() || out.queue.left() == 0 {
                         out.writing = false;
                         return;
                     }
@@ -216,18 +206,17 @@ impl Link {
 impl Out {
     fn waiting(&self) -> usize {
         // Without reports, what the keeper has may have been read long ago.
-        if self.reports { self.unread } else { self.left }
+        if self.reports {
+            self.unread
+        } else {
+            self.queue.left()
+        }
     }
 
     fn push(&mut self, kind: u8, payload: &[u8]) {
         let mut framed = Vec::with_capacity(payload.len() + wire::FRAME_HEADER);
         wire::frame(kind, payload, &mut framed);
-        self.push_framed(framed);
-    }
-
-    fn push_framed(&mut self, framed: Vec<u8>) {
-        self.left += framed.len();
-        self.frames.push_back(framed);
+        self.queue.push(framed);
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -235,16 +224,9 @@ impl Out {
             self.close();
             return Err(ended());
         };
-        while let Some(frame) = self.frames.front() {
-            match stream.write(&frame[self.sent..]) {
-                Ok(n) if n > 0 => {
-                    self.sent += n;
-                    self.left -= n;
-                    if self.sent == frame.len() {
-                        self.frames.pop_front();
-                        self.sent = 0;
-                    }
-                }
+        while let Some(next) = self.queue.next() {
+            match stream.write(next) {
+                Ok(n) if n > 0 => self.queue.advance(n),
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(()),
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 Ok(_) => {
@@ -262,9 +244,7 @@ impl Out {
 
     fn close(&mut self) {
         self.stream = None;
-        self.frames.clear();
-        self.sent = 0;
-        self.left = 0;
+        self.queue.clear();
     }
 }
 
@@ -317,10 +297,10 @@ impl Ears {
             }
             let stranded = {
                 let mut out = self.link.lock();
-                if out.left > 0 && !out.writing {
+                if out.queue.left() > 0 && !out.writing {
                     let _ = out.flush();
                 }
-                out.left > 0 && !out.writing
+                out.queue.left() > 0 && !out.writing
             };
             let events = if stranded {
                 c::POLLIN | c::POLLOUT

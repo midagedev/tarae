@@ -1,0 +1,57 @@
+//! What is on its way from the daemon to a keeper.
+
+#![total]
+#![targets("aarch64-macos", "x86_64-linux")]
+
+use std::collections::VecDeque;
+
+mod to_keeper {
+    // item tarae/src/wire.rs to_keeper::RESIZE
+    // item tarae/src/wire.rs to_keeper::RESIZE_PIXELS
+}
+
+#[derive(Drop)]
+// item tarae/src/queue.rs Queue
+
+impl Queue {
+    pub fn new() -> Queue
+        ensures sound { specs.IsSound result }
+        ensures empty { specs.waiting result ≡ [] }
+    // body tarae/src/queue.rs
+
+    pub fn left(&self) -> usize
+        requires { specs.IsSound self.now }
+        ensures { result ≡ length (specs.waiting self.now) }
+    // body tarae/src/queue.rs
+
+    pub fn push(&mut self, frame: Vec<u8>)
+        requires { specs.IsSound self.old }
+        requires some { 0 < length frame }
+        requires fits { length (specs.waiting self.old) + length frame < 2 ^ 64 }
+        ensures sound { specs.IsSound self.new }
+        ensures adds { specs.waiting self.new ≡ specs.waiting self.old ++ frame }
+    // body tarae/src/queue.rs
+
+    pub fn next(&self) -> Option<&[u8]>
+        requires { specs.IsSound self.now }
+        ensures { specs.IsNext self.now result }
+    // body tarae/src/queue.rs
+
+    pub fn advance(&mut self, count: usize)
+        requires { specs.IsSound self.old }
+        requires sent { count ≤ length (specs.next self.old) }
+        ensures sound { specs.IsSound self.new }
+        ensures sends { specs.waiting self.new ≡ drop count (specs.waiting self.old) }
+    // body tarae/src/queue.rs
+
+    pub fn take_back_size(&mut self)
+        requires { specs.IsSound self.old }
+        ensures sound { specs.IsSound self.new }
+        ensures takes { specs.TakesBack self.old self.new }
+    // body tarae/src/queue.rs
+
+    pub fn clear(&mut self)
+        ensures sound { specs.IsSound self.new }
+        ensures empty { specs.waiting self.new ≡ [] }
+    // body tarae/src/queue.rs
+}

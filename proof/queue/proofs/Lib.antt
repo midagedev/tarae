@@ -1,0 +1,132 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Frames
+
+from Prim.Native.Nat use ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.queue.crate.needs use
+    impl-Queue-advance-returns-clause-sends-goal, impl-Queue-next-returns-goal, impl-Queue-push-returns-clause-adds-goal,
+    impl-Queue-push-returns-clause-sound-goal, impl-Queue-take_back_size-in_bounds-value-goal,
+    impl-Queue-take_back_size-overflow_sub-left-goal, impl-Queue-take_back_size-returns-clause-sound-goal,
+    impl-Queue-take_back_size-returns-clause-takes-goal
+from Rattle.queue.crate.proofs.Frames use
+    next_part, got, front_is, next_part, kind_is_size, last_some, pushed, sent_part, sent_whole, size_fits, split_last, taken_back, unchanged
+from Rattle.queue.specs use IsSize
+from RattleGenerated.Prelude use drop, inl, inr, length, take, ◌∷◌, ◌≡◌
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto)
+
+pub impl-Queue-push-returns-clause-sound {𝓁} : impl-Queue-push-returns-clause-sound-goal {𝓁}
+impl-Queue-push-returns-clause-sound known =
+    (pushed known.args.self.old known.args.self.new known.args.frame known.requires.unnamed-1 known.requires.some
+      (ap (λ it. it.frames) known.end-self ∙ known.push_back.ensures.value) (ap (λ it. it.sent) known.end-self)
+      (ap (λ it. it.left) known.end-self ∙ ap (λ n. known.args.self.old.left + n) known.len.ensures.value)).0
+
+pub impl-Queue-push-returns-clause-adds {𝓁} : impl-Queue-push-returns-clause-adds-goal {𝓁}
+impl-Queue-push-returns-clause-adds known =
+    (pushed known.args.self.old known.args.self.new known.args.frame known.requires.unnamed-1 known.requires.some
+      (ap (λ it. it.frames) known.end-self ∙ known.push_back.ensures.value) (ap (λ it. it.sent) known.end-self)
+      (ap (λ it. it.left) known.end-self ∙ ap (λ n. known.args.self.old.left + n) known.len.ensures.value)).1
+
+pub impl-Queue-next-returns {𝓁} : impl-Queue-next-returns-goal {𝓁}
+impl-Queue-next-returns known =
+    let queue = known.args.self.now in
+    let frame = known.in_ok-frame.field-0.now in
+    let are : queue.frames ≡ frame ∷ drop 1 queue.frames = front_is queue.frames frame (got _ _ known.front-frame.ensures.value known.in_ok-frame.is).1 in
+    let part : known.index.result.now ≡ drop queue.sent frame =
+      known.index.ensures.value ∙ ap (drop queue.sent) known.deref.ensures.value in
+    next_part queue frame (drop 1 queue.frames) known.index.result.now known.requires are part
+
+pub impl-Queue-advance-returns-clause-sends {𝓁} : impl-Queue-advance-returns-clause-sends-goal {𝓁}
+impl-Queue-advance-returns-clause-sends known =
+    let old = known.args.self.old in
+    let new = known.args.self.new in
+    let frame = known.in-Some.field-0.now in
+    let are : old.frames ≡ frame ∷ drop 1 old.frames = front_is old.frames frame (got _ _ known.front-frame.ensures.value known.in-Some.is).1 in
+    elim known.if-sent-whole.branch [
+      | inl way ↦ sent_whole old new frame (drop 1 old.frames) known.args.count known.requires.unnamed-1 are
+          (way.if-sent-whole.is ∙ known.len-whole.ensures.value)
+          (ap (λ it. it.frames) known.end-self ∙ way.self-frames-is ∙ way.pop_front.ensures.rest)
+          (ap (λ it. it.sent) known.end-self ∙ way.self-sent-is)
+      | inr way ↦ sent_part old new frame (drop 1 old.frames) known.args.count known.requires.unnamed-1 are
+          (ap (λ it. it.frames) known.end-self ∙ way.self-frames-is)
+          (ap (λ it. it.sent) known.end-self ∙ way.self-sent-is)
+    ]
+
+pub impl-Queue-take_back_size-in_bounds-value {𝓁} : impl-Queue-take_back_size-in_bounds-value-goal {𝓁}
+impl-Queue-take_back_size-in_bounds-value known =
+    let old = known.args.self.old in
+    let last = known.in-Some.field-0.now in
+    let found = (got _ _ known.back-last.ensures.value known.in-Some.is).1 in
+    subst (λ list. 0 < length list) (sym known.deref-kind.ensures.value) (last_some old.frames last known.requires.0 found)
+
+pub impl-Queue-take_back_size-overflow_sub-left {𝓁} : impl-Queue-take_back_size-overflow_sub-left-goal {𝓁}
+impl-Queue-take_back_size-overflow_sub-left known =
+    let old = known.args.self.old in
+    let last = known.in-Some.field-0.now in
+    let found = (got _ _ known.back-last.ensures.value known.in-Some.is).1 in
+    let untouched : length old.frames ≡ 1 → old.sent ≤ 0 = λ one. elim known.not-then-len-eq1.branch [
+      | inl way ↦ absurd (way.if-len-eq1.is (known.len.ensures.value ∙ one))
+      | inr way ↦ way.if-sent-gt0.is
+    ] in
+    omega only (known.len-then-kind-eq4.ensures.value,
+      size_fits old (take (length old.frames - 1) old.frames) last known.requires (split_last old.frames last found)
+        untouched)
+
+pub impl-Queue-take_back_size-returns-clause-sound {𝓁} : impl-Queue-take_back_size-returns-clause-sound-goal {𝓁}
+impl-Queue-take_back_size-returns-clause-sound known =
+    let old = known.args.self.old in
+    let last = known.in-Some.field-0.now in
+    let found = (got _ _ known.back-last.ensures.value known.in-Some.is).1 in
+    let untouched : length old.frames ≡ 1 → old.sent ≤ 0 = λ one. elim known.not-then-len-eq1.branch [
+      | inl way ↦ absurd (way.if-len-eq1.is (known.len.ensures.value ∙ one))
+      | inr way ↦ way.if-sent-gt0.is
+    ] in
+    let new = known.args.self.new in
+    elim known.after-if-kind-eq2.branch [
+      | inl way ↦
+          let size : IsSize last = kind_is_size last known.element-value.value (ap (λ list. get_elem? list 0) (sym known.deref-kind.ensures.value) ∙ known.element-value.is) (elim way.after-if-kind-eq2-2.branch [
+            | inl it ↦ inl it.if-kind-eq2.is
+            | inr it ↦ inr it.if-kind-eq4.is
+          ]) in
+          (taken_back old new (take (length old.frames - 1) old.frames) last known.requires
+            (split_last old.frames last found) untouched size
+            (ap (λ it. it.frames) known.end-self ∙ way.self-frames-is ∙ way.pop_back.ensures.rest)
+            (ap (λ it. it.sent) known.end-self)
+            (ap (λ it. it.left) known.end-self ∙ way.self-left-is
+              ∙ ap (λ n. old.left - n) way.len-then-kind-eq4.ensures.value)).0
+      | inr way ↦ (unchanged old new known.requires
+          (ap (λ it. it.frames) known.end-self ∙ way.self-frames-is) (ap (λ it. it.sent) known.end-self)
+          (ap (λ it. it.left) known.end-self ∙ way.self-left-is)).0
+    ]
+
+pub impl-Queue-take_back_size-returns-clause-takes {𝓁} : impl-Queue-take_back_size-returns-clause-takes-goal {𝓁}
+impl-Queue-take_back_size-returns-clause-takes known =
+    let old = known.args.self.old in
+    let last = known.in-Some.field-0.now in
+    let found = (got _ _ known.back-last.ensures.value known.in-Some.is).1 in
+    let untouched : length old.frames ≡ 1 → old.sent ≤ 0 = λ one. elim known.not-then-len-eq1.branch [
+      | inl way ↦ absurd (way.if-len-eq1.is (known.len.ensures.value ∙ one))
+      | inr way ↦ way.if-sent-gt0.is
+    ] in
+    let new = known.args.self.new in
+    elim known.after-if-kind-eq2.branch [
+      | inl way ↦
+          let size : IsSize last = kind_is_size last known.element-value.value (ap (λ list. get_elem? list 0) (sym known.deref-kind.ensures.value) ∙ known.element-value.is) (elim way.after-if-kind-eq2-2.branch [
+            | inl it ↦ inl it.if-kind-eq2.is
+            | inr it ↦ inr it.if-kind-eq4.is
+          ]) in
+          (taken_back old new (take (length old.frames - 1) old.frames) last known.requires
+            (split_last old.frames last found) untouched size
+            (ap (λ it. it.frames) known.end-self ∙ way.self-frames-is ∙ way.pop_back.ensures.rest)
+            (ap (λ it. it.sent) known.end-self)
+            (ap (λ it. it.left) known.end-self ∙ way.self-left-is
+              ∙ ap (λ n. old.left - n) way.len-then-kind-eq4.ensures.value)).1
+      | inr way ↦ (unchanged old new known.requires
+          (ap (λ it. it.frames) known.end-self ∙ way.self-frames-is) (ap (λ it. it.sent) known.end-self)
+          (ap (λ it. it.left) known.end-self ∙ way.self-left-is)).1
+    ]
+

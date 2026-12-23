@@ -1,0 +1,16 @@
+# FUNCTION: FROM @@ TO, one place of the code and what comes instead. tools/prove.py --broken expects a refusal.
+new: sent: 0 @@ sent: 1
+new: left: 0 @@ left: 1
+left: self.left @@ self.sent
+push: self.left += frame.len(); @@ self.left += frame.len(); self.left = 0;
+push: self.frames.push_back(frame); @@ self.frames.push_back(frame); self.sent = 0;
+next: &frame[self.sent..] @@ &frame[0..]
+advance: self.sent += count; @@ self.sent = count;
+advance: self.left -= count; @@ self.left -= 0;
+advance: if self.sent == whole { @@ if self.sent >= count {
+advance: self.sent = 0; @@ self.sent = 1;
+take_back_size: self.frames.len() == 1 && self.sent > 0 @@ self.frames.len() == 1 && self.sent > 0 && self.left == 0
+take_back_size: kind == to_keeper::RESIZE_PIXELS @@ kind != to_keeper::RESIZE_PIXELS
+take_back_size: self.left -= last.len(); @@ self.left -= 1;
+clear: self.sent = 0; @@ self.sent = 1;
+clear: self.left = 0; @@ self.left += 0;

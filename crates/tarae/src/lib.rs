@@ -16,6 +16,7 @@ mod host;
 pub mod json;
 pub mod keeper;
 pub mod link;
+mod queue;
 mod resume;
 pub mod session;
 pub mod sys;
