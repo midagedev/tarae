@@ -1,141 +1,298 @@
--- What begins with a report does so in one way, and what a person types is none.
+-- The bytes that are judged one after the other are reports, and all reports are judged so.
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.loan.specs use
-    AreReports, Begins, IsCut, IsReport, after_end, button_of, first, focus_in, focus_out, has_end, is_end, is_motion,
-    nothing, number, turned_dark, turned_light
+    AreReports, IsBegun, IsMotion, IsReport, IsWhere, after, answer, are_digits, ends, first, focus_in, focus_out, in_place, is_digit,
+    is_end, is_key, is_motion, is_place, judged, number, run, turned_dark, turned_light
+from Rattle.loan.types use Button, Csi, Dark, Esc, Nothing, OldButton, OldX, OldY, Place, Report
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, refl, take, true, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
-from native.List use length-append
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, refl, take, true, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
 from std.List use append-nil, append_assoc
 from std.Path use ap, subst, sym, ◌∙◌
 
-number_ends : (most so_far : ℕ) (body : List ℕ) (last : ℕ) (rest : List ℕ) → is_end last ≡ true
-    → number most so_far (body ++ last ∷ rest) ≡ number most so_far body
-number_ends zero so_far body last rest ends = refl
-number_ends (suc most) so_far [] last rest ends = grind
-number_ends (suc most) so_far (byte ∷ body) last rest ends = grind (number_ends most (so_far * 10 + (byte - 48)) body last rest ends)
+-- ---- In pieces it is the same
 
-after_whole : (body : List ℕ) (last : ℕ) (rest : List ℕ) → has_end body ≡ false → is_end last ≡ true
-    → after_end (body ++ last ∷ rest) ≡ rest
-after_whole [] last rest none ends = grind
-after_whole (byte ∷ body) last rest none ends = grind (after_whole body last rest)
+abbrev pub on : Option Report → List ℕ → Option Report
+on at bytes = elim at [ Some report ↦ run report bytes | None ↦ None ]
 
-after_cut : (body : List ℕ) → has_end body ≡ false → after_end body ≡ []
-after_cut [] none = refl
-after_cut (byte ∷ body) none = grind (after_cut body)
+abbrev pub settled : Report → (key : Bool) → Bool × Report
+settled report key = cond key (true, Nothing) (false, report)
 
--- Either there is no end, or this is what it cuts the bytes into.
-cut_at_end : (bytes : List ℕ) → (has_end bytes ≡ false)
-    ⊎ ((body : List ℕ) × (last : ℕ) × (bytes ≡ body ++ last ∷ after_end bytes) × (has_end body ≡ false) × (is_end last ≡ true))
-cut_at_end [] = inl refl
-cut_at_end (byte ∷ rest) = here (is_end byte) refl (cut_at_end rest)
+pub run_on : (report : Report) (front back : List ℕ) → run report (front ++ back) ≡ on (run report front) back
+run_on report [] back = refl
+run_on report (byte ∷ front) back = next (after report byte) (λ then. run_on then front back)
   where
-    here : (ends : Bool) → is_end byte ≡ ends
-        → (has_end rest ≡ false)
-          ⊎ ((body : List ℕ) × (last : ℕ) × (rest ≡ body ++ last ∷ after_end rest) × (has_end body ≡ false) × (is_end last ≡ true))
-        → (has_end (byte ∷ rest) ≡ false)
-          ⊎ ((body : List ℕ) × (last : ℕ) × (byte ∷ rest ≡ body ++ last ∷ after_end (byte ∷ rest)) × (has_end body ≡ false) × (is_end last ≡ true))
-    here true ends _ = inr ([], byte, grind, refl, ends)
-    here false ends (inl none) = inl grind
-    here false ends (inr (body, last, whole, none, end)) = inr (byte ∷ body, last, grind, grind, end)
+    next : (it : Option Report) → ((then : Report) → run then (front ++ back) ≡ on (run then front) back)
+        → elim it [ Some then ↦ run then (front ++ back) | None ↦ None ] ≡ on (elim it [ Some then ↦ run then front | None ↦ None ]) back
+    next (Some then) more = more then
+    next None more = refl
 
-pub mouse_begins : (body : List ℕ) → is_motion (button_of body) ≡ true → Begins (27 ∷ 91 ∷ 60 ∷ body) (after_end body)
-mouse_begins body motion = elim (cut_at_end body) [
-  | inl none ↦ inr (inl (body, refl, none, motion), after_cut body none)
-  | inr (front, last, whole, none, ends) ↦
-    let same : button_of body ≡ button_of front = ap button_of whole ∙ number_ends 4 0 front last (after_end body) ends in
-    inl (27 ∷ 91 ∷ 60 ∷ (front ++ last ∷ []),
-      inr (inr (inr (inr (inl (front, last, refl, none, ends, ap is_motion (sym same) ∙ motion))))),
-      ap (λ it. 27 ∷ 91 ∷ 60 ∷ it) (whole ∙ sym (append_assoc front (last ∷ []) (after_end body))))
-]
+-- ---- Numbers and places
 
-pub old_mouse_begins : (button : ℕ) (place : List ℕ) → is_motion (button - 32) ≡ true
-    → Begins (27 ∷ 91 ∷ 77 ∷ button ∷ place) (drop 2 place)
-old_mouse_begins button [] motion = inr (inr (inl (button, refl, motion)), refl)
-old_mouse_begins button (x ∷ []) motion = inr (inr (inr (button, x, refl, motion)), refl)
-old_mouse_begins button (x ∷ y ∷ rest) motion =
-    inl (27 ∷ 91 ∷ 77 ∷ button ∷ x ∷ y ∷ [], inr (inr (inr (inr (inr (button, x, y, refl, motion))))), refl)
+grows : (so_far : ℕ) (digits : List ℕ) → so_far ≤ number so_far digits
+grows so_far [] = omega
+grows so_far (byte ∷ rest) = omega (grows (so_far * 10 + (byte - 48)) rest)
 
--- What comes after the report, as a function, so that there is one answer.
-old_mouse : List ℕ → List ℕ
-old_mouse [] = []
-old_mouse (button ∷ place) = drop 2 place
+number_runs : (so_far : ℕ) (digits rest : List ℕ) → are_digits digits ≡ true → number so_far digits < 1000
+    → run (Button so_far) (digits ++ rest) ≡ run (Button (number so_far digits)) rest
+number_runs so_far [] rest all small = refl
+number_runs so_far (byte ∷ digits) rest all small =
+    let next = so_far * 10 + (byte - 48) in
+    let is : is_digit byte ≡ true = grind only all in
+    let others : are_digits digits ≡ true = grind only all in
+    let fits : so_far < 100 = omega (grows next digits, small) in
+    let one : after (Button so_far) byte ≡ Some (Button next) = grind only (is, fits) in
+    ap (λ it. on it (digits ++ rest)) one ∙ number_runs next digits rest others small
 
-after : List ℕ → List ℕ
-after (escape ∷ bracket ∷ kind ∷ rest) =
-    cond (eqb kind 60) (after_end rest) (cond (eqb kind 77) (old_mouse rest) (cond (eqb kind 63) (drop 6 rest) rest))
-after _ = []
+place_runs : (place rest : List ℕ) → is_place place ≡ true → run Place (place ++ rest) ≡ run Place rest
+place_runs [] rest all = refl
+place_runs (byte ∷ place) rest all =
+    let one : after Place byte ≡ Some Place = grind only all in
+    let others : is_place place ≡ true = grind only all in
+    ap (λ it. on it (place ++ rest)) one ∙ place_runs place rest others
 
-is_after : (bytes rest : List ℕ) → Begins bytes rest → after bytes ≡ rest
-unfolding after old_mouse
-is_after bytes rest (inl (report, inl is, whole)) = ap after (whole ∙ ap (λ it. it ++ rest) is)
-is_after bytes rest (inl (report, inr (inl is), whole)) = ap after (whole ∙ ap (λ it. it ++ rest) is)
-is_after bytes rest (inl (report, inr (inr (inl is)), whole)) = ap after (whole ∙ ap (λ it. it ++ rest) is)
-is_after bytes rest (inl (report, inr (inr (inr (inl is))), whole)) = ap after (whole ∙ ap (λ it. it ++ rest) is)
-is_after bytes rest (inl (report, inr (inr (inr (inr (inl (body, last, is, none, ends, _))))), whole)) =
-    ap after (whole ∙ ap (λ it. it ++ rest) is) ∙ ap after_end (append_assoc body (last ∷ []) rest)
-      ∙ after_whole body last rest none ends
-is_after bytes rest (inl (report, inr (inr (inr (inr (inr (button, x, y, is, _))))), whole)) =
-    ap after (whole ∙ ap (λ it. it ++ rest) is)
-is_after bytes rest (inr (inl (body, is, none, _), empty)) = ap after is ∙ after_cut body none ∙ sym empty
-is_after bytes rest (inr (inr (inl (button, is, _)), empty)) = ap after is ∙ sym empty
-is_after bytes rest (inr (inr (inr (button, x, is, _)), empty)) = ap after is ∙ sym empty
+number_and : (so_far : ℕ) (digits : List ℕ) (byte : ℕ) → number so_far (digits ++ byte ∷ []) ≡ number so_far digits * 10 + (byte - 48)
+number_and so_far [] byte = refl
+number_and so_far (one ∷ digits) byte = number_and (so_far * 10 + (one - 48)) digits byte
 
-escapes : (bytes rest : List ℕ) → Begins bytes rest → (more : List ℕ) × (bytes ≡ 27 ∷ more)
-escapes bytes rest (inl (report, inl is, whole)) = (_, whole ∙ ap (λ it. it ++ rest) is)
-escapes bytes rest (inl (report, inr (inl is), whole)) = (_, whole ∙ ap (λ it. it ++ rest) is)
-escapes bytes rest (inl (report, inr (inr (inl is)), whole)) = (_, whole ∙ ap (λ it. it ++ rest) is)
-escapes bytes rest (inl (report, inr (inr (inr (inl is))), whole)) = (_, whole ∙ ap (λ it. it ++ rest) is)
-escapes bytes rest (inl (report, inr (inr (inr (inr (inl (_, _, is, _, _, _))))), whole)) = (_, whole ∙ ap (λ it. it ++ rest) is)
-escapes bytes rest (inl (report, inr (inr (inr (inr (inr (_, _, _, is, _))))), whole)) = (_, whole ∙ ap (λ it. it ++ rest) is)
-escapes bytes rest (inr (inl (_, is, _, _), _)) = (_, is)
-escapes bytes rest (inr (inr (inl (_, is, _)), _)) = (_, is)
-escapes bytes rest (inr (inr (inr (_, _, is, _)), _)) = (_, is)
+digits_and : (digits : List ℕ) (byte : ℕ) → are_digits digits ≡ true → is_digit byte ≡ true → are_digits (digits ++ byte ∷ []) ≡ true
+digits_and [] byte all is = grind only is
+digits_and (one ∷ digits) byte all is =
+    let others = digits_and digits byte in
+    grind only (all, is, others)
 
-pub some_first : (bytes : List ℕ) → AreReports bytes → (bytes ≡ []) ⊎ ((rest : List ℕ) × Begins bytes rest × AreReports rest)
-some_first _ nothing = inl refl
-some_first _ (first bytes rest begins more) = inr (rest, begins, more)
+place_and : (place : List ℕ) (byte : ℕ) → is_place place ≡ true → (is_digit byte || eqb byte 59) ≡ true → is_place (place ++ byte ∷ []) ≡ true
+place_and [] byte all is = grind only is
+place_and (one ∷ place) byte all is =
+    let others = place_and place byte in
+    grind only (all, is, others)
 
--- After a report come only reports, so one in front of what a person typed doesn't hide it.
-pub rest_too : (bytes rest : List ℕ) → AreReports bytes → Begins bytes rest → AreReports rest
-rest_too bytes rest all begins = elim (some_first bytes all) [
-  | inl empty ↦ let (more, is) = escapes bytes rest begins in absurd grind
-  | inr (other, begins_too, more) ↦ subst AreReports (sym (is_after bytes other begins_too) ∙ is_after bytes rest begins) more
-]
+-- ---- Each report is judged to be one
 
--- Typing and pasting always count: what begins with another byte than ESC is no row of reports.
-pub typed_is_use : (byte : ℕ) (rest : List ℕ) → byte ≢ 27 → AreReports (byte ∷ rest) → ⊥
-typed_is_use byte rest other all = elim (some_first (byte ∷ rest) all) [
-  | inl empty ↦ absurd grind
-  | inr (after_it, begins, _) ↦ let (more, is) = escapes (byte ∷ rest) after_it begins in absurd grind
-]
+button_runs : (button rest : List ℕ) → IsMotion button → run Nothing (27 ∷ 91 ∷ 60 ∷ (button ++ rest)) ≡ run (Button (number 0 button)) rest
+button_runs button rest (all, small, _) = number_runs 0 button rest all small
 
-pub first_four : (most so_far : ℕ) (report : List ℕ) → number most so_far (take most report) ≡ number most so_far report
-first_four zero so_far report = refl
-first_four (suc most) so_far [] = refl
-first_four (suc most) so_far (byte ∷ rest) = grind (first_four most (so_far * 10 + (byte - 48)) rest)
+semicolon : (button : ℕ) → is_motion button ≡ true → after (Button button) 59 ≡ Some Place
+semicolon button motion = grind only motion
 
-length_after : (bytes : List ℕ) → length (after_end bytes) ≤ length bytes
-length_after [] = omega
-length_after (byte ∷ rest) = grind (length_after rest)
+end_of : (byte : ℕ) → is_end byte ≡ true → after Place byte ≡ Some Nothing
+end_of byte is = grind only is
 
-length_drop : (count : ℕ) (bytes : List ℕ) → length (drop count bytes) ≤ length bytes
-length_drop zero bytes = omega
-length_drop (suc count) [] = omega
-length_drop (suc count) (byte ∷ rest) = grind (length_drop count rest)
+end_at_once : (button byte : ℕ) → is_motion button ≡ true → is_end byte ≡ true → after (Button button) byte ≡ Some Nothing
+end_at_once button byte motion is = grind only (motion, is)
 
--- A report takes at least its ESC, so a row of them ends.
-pub takes_some : (bytes rest : List ℕ) → Begins bytes rest → length rest < length bytes
-takes_some bytes rest begins =
-    let (more, is) = escapes bytes rest begins in
-    elim begins [
-      | inl (report, is_one, whole) ↦
-        let (tail, starts) = escapes report [] (inl (report, is_one, sym (append-nil report))) in
-        grind (length-append)
-      | inr (cut, empty) ↦ grind
+pub report_runs : (bytes : List ℕ) → IsReport bytes → run Nothing bytes ≡ Some Nothing
+report_runs bytes (inl is) = ap (run Nothing) is
+report_runs bytes (inr (inl is)) = ap (run Nothing) is
+report_runs bytes (inr (inr (inl is))) = ap (run Nothing) is
+report_runs bytes (inr (inr (inr (inl is)))) = ap (run Nothing) is
+report_runs bytes (inr (inr (inr (inr (inl (button, place, last, is, motion, inl none, end)))))) =
+    ap (run Nothing) (is ∙ ap (λ it. 27 ∷ 91 ∷ 60 ∷ (button ++ (it ++ last ∷ []))) none) ∙ button_runs button (last ∷ []) motion
+      ∙ ap (λ it. on it []) (end_at_once (number 0 button) last motion.2 end)
+report_runs bytes (inr (inr (inr (inr (inl (button, place, last, is, motion, inr (rest, starts, all), end)))))) =
+    ap (run Nothing) (is ∙ ap (λ it. 27 ∷ 91 ∷ 60 ∷ (button ++ (it ++ last ∷ []))) starts)
+      ∙ button_runs button (59 ∷ (rest ++ last ∷ [])) motion
+      ∙ ap (λ it. on it (rest ++ last ∷ [])) (semicolon (number 0 button) motion.2)
+      ∙ place_runs rest (last ∷ []) all
+      ∙ ap (λ it. on it []) (end_of last end)
+report_runs bytes (inr (inr (inr (inr (inr (button, x, y, is, motion)))))) =
+    ap (run Nothing) is ∙ ap (λ it. on (cond {A = Option Report} it (Some OldX) None) (x ∷ y ∷ [])) motion
+
+dark_runs : (at : ℕ) → 3 ≤ at → at < 9 → (run Nothing (take at turned_dark) ≡ Some (Dark at)) × (run Nothing (take at turned_light) ≡ Some (Dark at))
+dark_runs (suc (suc (suc zero))) low high = (refl, refl)
+dark_runs (suc (suc (suc (suc zero)))) low high = (refl, refl)
+dark_runs (suc (suc (suc (suc (suc zero))))) low high = (refl, refl)
+dark_runs (suc (suc (suc (suc (suc (suc zero)))))) low high = (refl, refl)
+dark_runs (suc (suc (suc (suc (suc (suc (suc zero))))))) low high = (refl, refl)
+dark_runs (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) low high = (refl, refl)
+dark_runs (suc (suc (suc (suc (suc (suc (suc (suc (suc more))))))))) low high = absurd omega
+dark_runs zero low high = absurd omega
+dark_runs (suc zero) low high = absurd omega
+dark_runs (suc (suc zero)) low high = absurd omega
+
+pub begun_runs : (report : Report) (bytes : List ℕ) → IsBegun report bytes → run Nothing bytes ≡ Some report
+begun_runs Nothing bytes is = ap (run Nothing) is
+begun_runs Esc bytes is = ap (run Nothing) is
+begun_runs Csi bytes is = ap (run Nothing) is
+begun_runs (Dark at) bytes (low, high, inl is) = ap (run Nothing) is ∙ (dark_runs at low high).0
+begun_runs (Dark at) bytes (low, high, inr is) = ap (run Nothing) is ∙ (dark_runs at low high).1
+begun_runs (Button button) bytes (digits, is, all, value, small) =
+    ap (run Nothing) (is ∙ ap (λ it. 27 ∷ 91 ∷ 60 ∷ it) (sym (append-nil digits)))
+      ∙ number_runs 0 digits [] all (omega (value, small)) ∙ ap (λ it. Some (Button it)) value
+begun_runs Place bytes (button, rest, is, motion, all) =
+    ap (run Nothing) is ∙ button_runs button (59 ∷ rest) motion
+      ∙ ap (λ it. on it rest) (semicolon (number 0 button) motion.2)
+      ∙ ap (run Place) (sym (append-nil rest)) ∙ place_runs rest [] all
+begun_runs OldButton bytes is = ap (run Nothing) is
+begun_runs OldX bytes (button, is, motion) = ap (run Nothing) is ∙ ap (λ it. on (cond {A = Option Report} it (Some OldX) None) []) motion
+begun_runs OldY bytes (button, x, is, motion) = ap (run Nothing) is ∙ ap (λ it. on (cond {A = Option Report} it (Some OldX) None) (x ∷ [])) motion
+
+pub reports_run : (bytes : List ℕ) (begun : Report) → AreReports bytes begun → run Nothing bytes ≡ Some begun
+reports_run _ _ (ends bytes begun is) = begun_runs begun bytes is
+reports_run _ _ (first bytes report rest begun one whole more) =
+    ap (run Nothing) whole ∙ run_on Nothing report rest ∙ ap (λ it. on it rest) (report_runs report one)
+      ∙ reports_run rest begun more
+
+-- ---- And nothing else is
+
+-- One byte more ends the report, or there is more of its beginning.
+abbrev Goes : Report → List ℕ → Type 0
+Goes next bytes = IsBegun next bytes ⊎ ((next ≡ Nothing) × IsReport bytes)
+
+is_some : {next then : Report} → Some next ≡ Some then → next ≡ then
+is_some same = grind only same
+
+to_goes : (next then : Report) (bytes : List ℕ) → Some then ≡ Some next → Goes then bytes → Goes next bytes
+to_goes next then bytes same goes = subst (λ it. Goes it bytes) (is_some same) goes
+
+-- What a place goes on with.
+in_place_goes : (button : List ℕ) (place : List ℕ) (byte : ℕ) (next : Report) (bytes : List ℕ)
+    → bytes ≡ 27 ∷ 91 ∷ 60 ∷ (button ++ place) → IsMotion button → IsWhere place
+    → (place ≡ [] → is_digit byte ≡ false)
+    → in_place byte ≡ Some next → Goes next (bytes ++ byte ∷ [])
+in_place_goes button place byte next bytes is motion there apart goes =
+    let whole : bytes ++ byte ∷ [] ≡ 27 ∷ 91 ∷ 60 ∷ (button ++ (place ++ byte ∷ [])) =
+      ap (λ it. it ++ byte ∷ []) is ∙ ap (λ it. 27 ∷ 91 ∷ 60 ∷ it) (append_assoc button place (byte ∷ [])) in
+    by (is_digit byte || eqb byte 59) refl (is_end byte) refl whole there
+  where
+    by : (goes_on : Bool) → (is_digit byte || eqb byte 59) ≡ goes_on → (end : Bool) → is_end byte ≡ end
+        → bytes ++ byte ∷ [] ≡ 27 ∷ 91 ∷ 60 ∷ (button ++ (place ++ byte ∷ [])) → IsWhere place → Goes next (bytes ++ byte ∷ [])
+    by true on _ _ whole (inl none) =
+        let one : byte ≡ 59 = grind only (on, apart none) in
+        let then : Some Place ≡ Some next = grind only (on, goes) in
+        to_goes next Place _ then
+          (inl (button, [], whole ∙ ap (λ it. 27 ∷ 91 ∷ 60 ∷ (button ++ (it ++ byte ∷ []))) none ∙ ap (λ it. 27 ∷ 91 ∷ 60 ∷ (button ++ (it ∷ []))) one,
+            motion, refl))
+    by true on _ _ whole (inr (rest, starts, all)) =
+        let then : Some Place ≡ Some next = grind only (on, goes) in
+        to_goes next Place _ then
+          (inl (button, rest ++ byte ∷ [], whole ∙ ap (λ it. 27 ∷ 91 ∷ 60 ∷ (button ++ (it ++ byte ∷ []))) starts,
+            motion, place_and rest byte all on))
+    by false on true end whole there =
+        let then : Some Nothing ≡ Some next = grind only (on, end, goes) in
+        to_goes next Nothing _ then (inr (refl, inr (inr (inr (inr (inl (button, place, byte, whole, motion, there, end)))))))
+    by false on false end whole there = absurd (grind only (on, end, goes))
+
+dark_goes : (at byte : ℕ) (next : Report) (bytes : List ℕ) → IsBegun (Dark at) bytes → after (Dark at) byte ≡ Some next
+    → Goes next (bytes ++ byte ∷ [])
+dark_goes (suc (suc (suc zero))) byte next bytes (low, high, is) goes =
+    to_goes next (Dark 4) _ (grind only goes) (inl (omega, omega, inl (grind only (goes, is))))
+dark_goes (suc (suc (suc (suc zero)))) byte next bytes (low, high, is) goes =
+    to_goes next (Dark 5) _ (grind only goes) (inl (omega, omega, inl (grind only (goes, is))))
+dark_goes (suc (suc (suc (suc (suc zero))))) byte next bytes (low, high, is) goes =
+    to_goes next (Dark 6) _ (grind only goes) (inl (omega, omega, inl (grind only (goes, is))))
+dark_goes (suc (suc (suc (suc (suc (suc zero)))))) byte next bytes (low, high, is) goes =
+    to_goes next (Dark 7) _ (grind only goes) (inl (omega, omega, inl (grind only (goes, is))))
+dark_goes (suc (suc (suc (suc (suc (suc (suc zero))))))) byte next bytes (low, high, is) goes =
+    let cases : (byte ≡ 49) ⊎ (byte ≡ 50) = grind only goes in
+    to_goes next (Dark 8) _ (grind only goes) (inl (omega, omega, elim cases [
+      | inl one ↦ inl (grind only (one, is))
+      | inr two ↦ inr (grind only (two, is))
+    ]))
+dark_goes (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) byte next bytes (low, high, is) goes =
+    let last : byte ≡ 110 = grind only goes in
+    to_goes next Nothing _ (grind only goes) (inr (refl, elim is [
+      | inl dark ↦ inr (inr (inl (ap (λ it. it ++ byte ∷ []) dark ∙ ap (λ it. take 8 turned_dark ++ it ∷ []) last)))
+      | inr light ↦ inr (inr (inr (inl (ap (λ it. it ++ byte ∷ []) light ∙ ap (λ it. take 8 turned_light ++ it ∷ []) last))))
+    ]))
+dark_goes (suc (suc (suc (suc (suc (suc (suc (suc (suc more))))))))) byte next bytes (low, high, is) goes = absurd omega
+dark_goes zero byte next bytes (low, high, is) goes = absurd omega
+dark_goes (suc zero) byte next bytes (low, high, is) goes = absurd omega
+dark_goes (suc (suc zero)) byte next bytes (low, high, is) goes = absurd omega
+
+button_goes : (button byte : ℕ) (next : Report) (bytes : List ℕ) → IsBegun (Button button) bytes → after (Button button) byte ≡ Some next
+    → Goes next (bytes ++ byte ∷ [])
+button_goes button byte next bytes (digits, is, all, value, small) goes = by (is_digit byte) refl
+  where
+    by : (digit : Bool) → is_digit byte ≡ digit → Goes next (bytes ++ byte ∷ [])
+    by true one =
+        let fits : button < 100 = grind only (goes, one) in
+        let then : Some (Button (button * 10 + (byte - 48))) ≡ Some next = grind only (goes, one, fits) in
+        let more : number 0 (digits ++ byte ∷ []) ≡ button * 10 + (byte - 48) = number_and 0 digits byte ∙ ap (λ it. it * 10 + (byte - 48)) value in
+        let low : byte ≤ 57 = grind only one in
+        to_goes next (Button (button * 10 + (byte - 48))) _ then
+          (inl (digits ++ byte ∷ [], ap (λ it. it ++ byte ∷ []) is, digits_and digits byte all one, more, omega (fits, low)))
+    by false one =
+        let motion : is_motion button ≡ true = grind only (goes, one) in
+        let then : in_place byte ≡ Some next = grind only (goes, one, motion) in
+        in_place_goes digits [] byte next bytes (is ∙ ap (λ it. 27 ∷ 91 ∷ 60 ∷ it) (sym (append-nil digits)))
+          (all, omega (value, small), ap is_motion value ∙ motion) (inl refl) (λ _. one) then
+
+csi_goes : (byte : ℕ) (next : Report) (bytes : List ℕ) → bytes ≡ 27 ∷ 91 ∷ [] → after Csi byte ≡ Some next → Goes next (bytes ++ byte ∷ [])
+csi_goes byte next bytes is goes =
+    let cases : (byte ≡ 73) ⊎ (byte ≡ 79) ⊎ (byte ≡ 63) ⊎ (byte ≡ 60) ⊎ (byte ≡ 77) = grind only goes in
+    let with_it = λ (it : ℕ) (same : byte ≡ it). ap (λ it. it ++ byte ∷ []) is ∙ ap (λ it. 27 ∷ 91 ∷ it ∷ []) same in
+    elim cases [
+      | inl one ↦ to_goes next Nothing _ (grind only (goes, one)) (inr (refl, inl (with_it 73 one)))
+      | inr (inl one) ↦ to_goes next Nothing _ (grind only (goes, one)) (inr (refl, inr (inl (with_it 79 one))))
+      | inr (inr (inl one)) ↦ to_goes next (Dark 3) _ (grind only (goes, one)) (inl (omega, omega, inl (with_it 63 one)))
+      | inr (inr (inr (inl one))) ↦ to_goes next (Button 0) _ (grind only (goes, one)) (inl ([], with_it 60 one, refl, refl, omega))
+      | inr (inr (inr (inr one))) ↦ to_goes next OldButton _ (grind only (goes, one)) (inl (with_it 77 one))
     ]
 
-pub begins_as : (bytes same rest left : List ℕ) → bytes ≡ same → left ≡ rest → Begins same left → Begins bytes rest
-begins_as bytes same rest left is left_is begins =
-    subst (λ it. Begins it rest) (sym is) (subst (λ it. Begins same it) left_is begins)
+step : (report : Report) (byte : ℕ) (next : Report) (bytes : List ℕ) → IsBegun report bytes → after report byte ≡ Some next
+    → Goes next (bytes ++ byte ∷ [])
+step Nothing byte next bytes is goes =
+    let one : byte ≡ 27 = grind only goes in
+    to_goes next Esc _ (grind only goes) (inl (ap (λ it. it ++ byte ∷ []) is ∙ ap (λ it. it ∷ []) one))
+step Esc byte next bytes is goes =
+    let one : byte ≡ 91 = grind only goes in
+    to_goes next Csi _ (grind only goes) (inl (ap (λ it. it ++ byte ∷ []) is ∙ ap (λ it. 27 ∷ it ∷ []) one))
+step Csi byte next bytes is goes = csi_goes byte next bytes is goes
+step (Dark at) byte next bytes is goes = dark_goes at byte next bytes is goes
+step (Button button) byte next bytes is goes = button_goes button byte next bytes is goes
+step Place byte next bytes (button, rest, is, motion, all) goes =
+    in_place_goes button (59 ∷ rest) byte next bytes is motion (inr (rest, refl, all)) (λ none. absurd (grind only none)) goes
+step OldButton byte next bytes is goes =
+    to_goes next OldX _ (grind only goes) (inl (byte, ap (λ it. it ++ byte ∷ []) is, grind only goes))
+step OldX byte next bytes (button, is, motion) goes =
+    to_goes next OldY _ goes (inl (button, byte, ap (λ it. it ++ byte ∷ []) is, motion))
+step OldY byte next bytes (button, x, is, motion) goes =
+    to_goes next Nothing _ goes (inr (refl, inr (inr (inr (inr (inr (button, x, byte, ap (λ it. it ++ byte ∷ []) is, motion)))))))
+
+pub run_reports : (report : Report) (before bytes : List ℕ) (begun : Report) → IsBegun report before → run report bytes ≡ Some begun
+    → AreReports (before ++ bytes) begun
+run_reports report before [] begun is runs =
+    ends _ begun (subst (λ it. IsBegun begun it) (sym (append-nil before)) (subst (λ it. IsBegun it before) (is_some runs) is))
+run_reports report before (byte ∷ rest) begun is runs =
+    by (after report byte) refl runs (λ next was. run_reports next (before ++ byte ∷ []) rest begun was) (run_reports Nothing [] rest begun refl)
+  where
+    by : (next : Option Report) → after report byte ≡ next → on next rest ≡ Some begun
+        → ((next : Report) → IsBegun next (before ++ byte ∷ []) → run next rest ≡ Some begun → AreReports ((before ++ byte ∷ []) ++ rest) begun)
+        → (run Nothing rest ≡ Some begun → AreReports rest begun)
+        → AreReports (before ++ byte ∷ rest) begun
+    by None goes runs going anew = absurd (grind only runs)
+    by (Some next) goes runs going anew =
+        let whole = append_assoc before (byte ∷ []) rest in
+        elim (step report byte next before is goes) [
+          | inl more ↦ subst (λ it. AreReports it begun) whole (going next more runs)
+          | inr (nothing, one) ↦ first _ (before ++ byte ∷ []) rest begun one (sym whole) (anew (subst (λ it. run it rest ≡ Some begun) nothing runs))
+        ]
+
+-- What comes after a beginning is judged as the two together.
+pub same_run : (report : Report) (before bytes : List ℕ) → IsBegun report before → run Nothing (before ++ bytes) ≡ run report bytes
+same_run report before bytes is = run_on Nothing before bytes ∙ ap (λ it. on it bytes) (begun_runs report before is)
+
+pub no_use : (answered : Option Report) (report : Report) → (answer answered).0 ≡ false → (answer answered).1 ≡ report
+    → (answered ≡ Some report) × (is_key report ≡ false)
+no_use None report is same = absurd (grind only is)
+no_use (Some it) report is same = by (is_key it) refl
+  where
+    by : (key : Bool) → is_key it ≡ key → (Some it ≡ Some report) × (is_key report ≡ false)
+    by true key = absurd (grind only (ap (λ at. (settled it at).0) (sym key) ∙ is))
+    by false key =
+        let one : it ≡ report = ap (λ at. (settled it at).1) (sym key) ∙ same in
+        (ap (λ it. Some it) one, ap is_key (sym one) ∙ key)
+
+pub a_use : (answered : Option Report) (report : Report) → (answer answered).0 ≡ true → answered ≡ Some report → is_key report ≡ true
+a_use answered report is same = by (is_key report) refl
+  where
+    by : (key : Bool) → is_key report ≡ key → is_key report ≡ true
+    by true key = key
+    by false key =
+        absurd (grind only (ap (λ at. (settled report at).0) (sym key) ∙ ap (λ it. (answer it).0) (sym same) ∙ is))
+
+-- Typing and pasting always count, unless a report was cut before them.
+pub typed_is_use : (byte : ℕ) (rest : List ℕ) → byte ≢ 27 → (judged Nothing (byte ∷ rest)).0 ≡ true
+typed_is_use byte rest other =
+    let none : after Nothing byte ≡ None = grind only other in
+    ap (λ it. (answer (on it rest)).0) none

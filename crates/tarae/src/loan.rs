@@ -95,77 +95,105 @@ impl Loan {
     }
 }
 
-/// Whether a person did something with these bytes. A terminal also reports by itself that it has the focus, that it has turned
-/// dark, or where the pointer passes over it.
-pub fn is_use(mut bytes: &[u8]) -> bool {
-    while !bytes.is_empty() {
-        match own_report(bytes) {
-            Some(rest) => bytes = rest,
-            None => return true,
-        }
-    }
-    false
+/// What a terminal has begun to report by itself. A read can end anywhere, so each connection keeps this between two of them.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Report {
+    #[default]
+    Nothing,
+    Esc,
+    Csi,
+    /// That it is dark or light now, up to this byte of `dark_report`.
+    Dark(usize),
+    /// The mouse, up to the digits of its button.
+    Button(u16),
+    /// The pointer moved, and the digits and `;` of where to follow.
+    Place,
+    /// The mouse in its old form, of which three bytes are left, or two, or one.
+    OldButton,
+    OldX,
+    OldY,
 }
 
-/// What comes after the report that `bytes` begin with, if a terminal makes such a one by itself.
-fn own_report(bytes: &[u8]) -> Option<&[u8]> {
-    if let Some(rest) = bytes.strip_prefix(tarae_vt::dark_report(true)) {
-        return Some(rest);
-    }
-    if let Some(rest) = bytes.strip_prefix(tarae_vt::dark_report(false)) {
-        return Some(rest);
-    }
-    match bytes {
-        [0x1b, b'[', b'I' | b'O', rest @ ..] => Some(rest),
-        [0x1b, b'[', b'<', report @ ..] => {
-            if is_motion(button_of(report)) {
-                Some(after_end(report))
-            } else {
-                None
+impl Report {
+    /// Whether a person did something with these bytes, which follow those that it was asked about before. A terminal also
+    /// reports by itself that it has the focus, that it has turned dark, or where the pointer passes over it.
+    ///
+    /// ESC is a key, so a read that ends with it or with `ESC [` is a use at once. If a report was cut there, that is wrong.
+    pub fn is_use(&mut self, bytes: &[u8]) -> bool {
+        let mut report = *self;
+        *self = Report::Nothing;
+        for &b in bytes {
+            match report.after(b) {
+                Some(next) => report = next,
+                None => return true,
             }
         }
-        [0x1b, b'[', b'M', button, place @ ..] => {
-            if is_motion(u32::from(button.saturating_sub(32))) {
-                Some(place.get(2..).unwrap_or_default())
-            } else {
-                None
-            }
+        if matches!(report, Report::Esc | Report::Csi) {
+            return true;
         }
-        _ => None,
+        *self = report;
+        false
+    }
+
+    /// `None` if no terminal goes on like this by itself.
+    fn after(self, b: u8) -> Option<Report> {
+        match self {
+            Report::Nothing if b == 0x1b => Some(Report::Esc),
+            Report::Esc if b == b'[' => Some(Report::Csi),
+            Report::Csi => match b {
+                b'I' | b'O' => Some(Report::Nothing),
+                b'?' => Some(Report::Dark(3)),
+                b'<' => Some(Report::Button(0)),
+                b'M' => Some(Report::OldButton),
+                _ => None,
+            },
+            Report::Dark(at) => {
+                let (dark, light) = (tarae_vt::dark_report(true), tarae_vt::dark_report(false));
+                if dark.get(at) != Some(&b) && light.get(at) != Some(&b) {
+                    None
+                } else if at + 1 < dark.len() {
+                    Some(Report::Dark(at + 1))
+                } else {
+                    Some(Report::Nothing)
+                }
+            }
+            Report::Button(button) => {
+                if !b.is_ascii_digit() {
+                    if is_motion(button) { in_place(b) } else { None }
+                } else if button < 100 {
+                    Some(Report::Button(button * 10 + u16::from(b - b'0')))
+                } else {
+                    None
+                }
+            }
+            Report::Place => in_place(b),
+            Report::OldButton if is_motion(u16::from(b.saturating_sub(32))) => Some(Report::OldX),
+            Report::OldX => Some(Report::OldY),
+            Report::OldY => Some(Report::Nothing),
+            _ => None,
+        }
     }
 }
 
-fn is_motion(button: u32) -> bool {
+fn is_motion(button: u16) -> bool {
     button & 32 != 0 && button & 64 == 0
 }
 
-/// The number that `report` begins with, of four digits at most.
-fn button_of(report: &[u8]) -> u32 {
-    let mut button = 0;
-    for &b in &report[..report.len().min(4)] {
-        if !b.is_ascii_digit() {
-            break;
-        }
-        button = button * 10 + u32::from(b - b'0');
+fn in_place(b: u8) -> Option<Report> {
+    match b {
+        b'0'..=b'9' | b';' => Some(Report::Place),
+        b'M' | b'm' => Some(Report::Nothing),
+        _ => None,
     }
-    button
-}
-
-/// What comes after the `M` or `m`. A read may end before it.
-fn after_end(report: &[u8]) -> &[u8] {
-    let mut rest = report;
-    while let [b, after @ ..] = rest {
-        rest = after;
-        if matches!(*b, b'M' | b'm') {
-            break;
-        }
-    }
-    rest
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn is_use(bytes: &[u8]) -> bool {
+        Report::default().is_use(bytes)
+    }
 
     #[test]
     fn what_a_terminal_says_by_itself_is_no_use_of_it() {
@@ -190,12 +218,40 @@ mod tests {
             b"\x1b[A",
             b"\x1b[<0;10;4M",
             b"\x1b[<64;10;4M",
+            b"\x1b[<1600;10;4M",
             b"\x1b[M !!",
             b"\x1b[M`!!",
             b"\x1b[200~x\x1b[201~",
             b"\x1b[<35;10;4Ma",
             b"\x1b[<35;10;4M\x1b[<0;10;4M",
             b"\x1b[I\r",
+        ] {
+            assert!(is_use(bytes), "{bytes:?}");
+        }
+    }
+
+    #[test]
+    fn a_report_cut_between_two_reads_is_no_use_either() {
+        let bytes = b"\x1b[<35;10;4M\x1b[I\x1b[?997;1n\x1b[MC!!";
+        for (at, _) in bytes.iter().enumerate() {
+            let (first, second) = bytes.split_at(at);
+            // There a person may have pressed the key.
+            if first.ends_with(b"\x1b") || first.ends_with(b"\x1b[") {
+                continue;
+            }
+            let mut report = Report::default();
+            assert!(!report.is_use(first), "{first:?}");
+            assert!(!report.is_use(second), "{second:?} after {first:?}");
+            assert!(report.is_use(b"4"), "{bytes:?} and a key");
+        }
+    }
+
+    #[test]
+    fn what_is_typed_after_a_report_without_an_end_is_a_use() {
+        for bytes in [
+            &b"\x1b[<35;10;4\r"[..],
+            b"\x1b[<35;10;4hello",
+            b"\x1b[<35\x1b[<0;10;4M",
         ] {
             assert!(is_use(bytes), "{bytes:?}");
         }

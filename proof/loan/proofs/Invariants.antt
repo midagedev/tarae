@@ -1,28 +1,13 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
-from Rattle.loan.crate.given use after_end-given, button_of-given, is_use-given
-from Rattle.loan.specs use AreReports, after_end as after, button_of as button, number
-from RattleGenerated.Prelude use length, ◌↔◌, ◌≡◌, ◌⊎◌
+from Rattle.loan.crate.given use impl-Report-is_use-given
+from Rattle.loan.specs use run
+from Rattle.loan.types use Nothing
+from RattleGenerated.Prelude use ◌≡◌
 
-abbrev pub is_use {𝓁} : is_use-given {𝓁, _}
-is_use = record {
-  loop-bytes = λ now. AreReports now.args.bytes.now ↔ AreReports now.bytes.now;
-  loop-bytes-measure = λ now. length now.bytes;
-}
-
-abbrev pub after_end {𝓁} : after_end-given {𝓁, _}
-after_end = record {
-  loop-rest = λ now. after now.rest.now ≡ after now.report.now;
-  loop-rest-measure = λ now. length now.rest;
-}
-
--- `left` digits may still come.
-abbrev pub button_of {𝓁} : button_of-given {𝓁, _}
-button_of = record {
-  loop-b = λ now. (left : ℕ) × (length now.b-iterator ≤ left)
-      × (number left now.button now.b-iterator ≡ button now.report.now)
-      × ((left ≡ 4 × now.button < 1) ⊎ (left ≡ 3 × now.button < 10) ⊎ (left ≡ 2 × now.button < 100)
-        ⊎ (left ≡ 1 × now.button < 1000) ⊎ (left ≡ 0));
+abbrev pub impl-Report-is_use {𝓁} : impl-Report-is_use-given {𝓁, _}
+impl-Report-is_use = record {
+  loop-b = λ now. (now.self.old ≡ Nothing)
+      × (run now.report now.b-iterator ≡ run now.args.self.old now.args.bytes.now);
 }

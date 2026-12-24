@@ -49,24 +49,32 @@ impl Loan {
     // body tarae/src/loan.rs
 }
 
-pub fn is_use(mut bytes: &[u8]) -> bool
-    ensures used { result ≡ true → specs.AreReports bytes.now → ⊥ }
-    ensures reports { result ≡ false → specs.AreReports bytes.now }
-// body tarae/src/loan.rs
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+// item tarae/src/loan.rs Report
 
-fn own_report(bytes: &[u8]) -> Option<&[u8]>
-    ensures report { (rest : _) → result ≡ Some rest → specs.Begins bytes.now rest.now }
-    ensures none { result ≡ None → (rest : List ℕ) → specs.Begins bytes.now rest → ⊥ }
-// body tarae/src/loan.rs
+impl Report {
+    pub fn is_use(&mut self, bytes: &[u8]) -> bool
+        ensures reports {
+            (before : List ℕ) → specs.IsBegun self.old before → result ≡ false
+            → specs.AreReports (before ++ bytes.now) self.new × (specs.is_key self.new ≡ false)
+        }
+        ensures used {
+            (before : List ℕ) → specs.IsBegun self.old before → result ≡ true
+            → (begun : _) → specs.AreReports (before ++ bytes.now) begun → specs.is_key begun ≡ true
+        }
+        ensures anew { result ≡ true → self.new ≡ types.Nothing }
+        ensures judged { (result ≡ (specs.judged self.old bytes.now).0) × (self.new ≡ (specs.judged self.old bytes.now).1) }
+    // body tarae/src/loan.rs
 
-fn is_motion(button: u32) -> bool
+    fn after(self, b: u8) -> Option<Report>
+        ensures { result ≡ specs.after self b }
+    // body tarae/src/loan.rs
+}
+
+fn is_motion(button: u16) -> bool
     ensures { result ≡ specs.is_motion button }
 // body tarae/src/loan.rs
 
-fn button_of(report: &[u8]) -> u32
-    ensures { result ≡ specs.button_of report.now }
-// body tarae/src/loan.rs
-
-fn after_end(report: &[u8]) -> &[u8]
-    ensures { result.now ≡ specs.after_end report.now }
+fn in_place(b: u8) -> Option<Report>
+    ensures { result ≡ specs.in_place b }
 // body tarae/src/loan.rs

@@ -6,14 +6,17 @@ leaves: *it != client @@ *it == client
 leaves: *it != client @@ *it < client
 whose: (None, _) => whose::HOME @@ (None, _) => whose::LENT
 whose: if guest == client @@ if guest != client
-is_use: None => return true @@ None => return false
-own_report: Some(place.get(2..).unwrap_or_default()) @@ Some(place.get(3..).unwrap_or_default())
-own_report: button.saturating_sub(32) @@ button.saturating_sub(0)
-own_report: Some(after_end(report)) @@ Some(report)
-own_report: tarae_vt::dark_report(false) @@ tarae_vt::dark_report(true)
 is_motion:  && button & 64 == 0 @@ 
 is_motion: button & 32 != 0 @@ button & 32 == 0
-button_of: .min(4) @@ .min(3)
-button_of: button * 10 @@ button * 8
-after_end: b'M' | b'm' @@ b'M'
-after_end: rest = after; @@ rest = rest;
+is_use: *self = report; @@
+is_use: let mut report = *self; @@ let mut report = Report::Nothing;
+is_use: None => return true @@ None => return false
+is_use: Report::Esc | Report::Csi @@ Report::Esc
+in_place: _ => None @@ _ => Some(Report::Place)
+in_place: b'M' | b'm' @@ b'M'
+after: Report::Dark(3) @@ Report::Dark(2)
+after: b'I' | b'O' @@ b'I'
+after: at + 1 < dark.len() @@ at < dark.len()
+after: button < 100 @@ button < 10
+after: b.saturating_sub(32) @@ b
+after: Report::OldX => Some(Report::OldY) @@ Report::OldX => Some(Report::Nothing)

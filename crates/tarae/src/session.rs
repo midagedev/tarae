@@ -1559,7 +1559,7 @@ mod tests {
         for modes in [old, sgr, utf8] {
             for released in [false, true] {
                 let bytes = mouse_report(&modes, 0, (4, 2), released).unwrap();
-                assert!(loan::is_use(&bytes), "{bytes:?}");
+                assert!(loan::Report::default().is_use(&bytes), "{bytes:?}");
             }
         }
     }

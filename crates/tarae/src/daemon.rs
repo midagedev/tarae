@@ -848,6 +848,7 @@ fn attach(
         std::thread::Builder::new()
             .name("attached".into())
             .spawn(move || {
+                let mut report = loan::Report::default();
                 while let Ok((kind, payload)) = crate::attach::read_frame(&mut requests) {
                     let done = match (kind, payload.as_slice()) {
                         (from_client::REPAINT, _) => {
@@ -863,7 +864,7 @@ fn attach(
                             Ok(())
                         }
                         (from_client::INPUT, bytes) => {
-                            if !guest && loan::is_use(bytes) {
+                            if !guest && report.is_use(bytes) {
                                 session.is_used();
                             }
                             session.typed_by_person(bytes, || left.load(Ordering::Acquire))

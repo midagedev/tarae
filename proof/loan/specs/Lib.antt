@@ -1,8 +1,9 @@
 -- What a terminal reports by itself, and who follows the output.
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
-from Rattle.loan.types use Loan
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.loan.types use Button, Csi, Dark, Esc, Loan, Nothing, OldButton, OldX, OldY, Place, Report
 from RattleGenerated.Prelude use
-    Bool, List, [], bit_and, cond, eqb, false, leb, not, true, ⊤, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌, ◌⊎◌
+    Bool, List, None, Option, Some, [], bit_and, cond, eqb, false, leb, ltb, not, take, true, ⊤, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from native.List use get_elem?
 
 -- `ESC [ I` and `ESC [ O`: the terminal has the focus, or has lost it.
 abbrev pub focus_in : List ℕ
@@ -26,52 +27,101 @@ is_motion button = not (eqb (bit_and button 32) 0) && eqb (bit_and button 64) 0
 abbrev pub is_end : ℕ → Bool
 is_end byte = eqb byte 77 || eqb byte 109
 
-abbrev pub has_end : List ℕ → Bool
-has_end [] = false
-has_end (byte ∷ rest) = is_end byte || has_end rest
-
 abbrev pub is_digit : ℕ → Bool
 is_digit byte = leb 48 byte && leb byte 57
 
--- The number that `most` digits at most give, after those that gave `so_far`.
-abbrev pub number : (most so_far : ℕ) → List ℕ → ℕ
-number zero so_far _ = so_far
-number (suc most) so_far [] = so_far
-number (suc most) so_far (byte ∷ rest) =
-    cond (is_digit byte) (number most (so_far * 10 + (byte - 48)) rest) so_far
+abbrev pub are_digits : List ℕ → Bool
+are_digits [] = true
+are_digits (byte ∷ rest) = is_digit byte && are_digits rest
 
-abbrev pub button_of : List ℕ → ℕ
-button_of report = number 4 0 report
+-- The number that these digits give, after those that gave `so_far`.
+abbrev pub number : (so_far : ℕ) → List ℕ → ℕ
+number so_far [] = so_far
+number so_far (byte ∷ rest) = number (so_far * 10 + (byte - 48)) rest
 
-abbrev pub after_end : List ℕ → List ℕ
-after_end [] = []
-after_end (byte ∷ rest) = cond (is_end byte) rest (after_end rest)
+-- Digits and `;`
+abbrev pub is_place : List ℕ → Bool
+is_place [] = true
+is_place (byte ∷ rest) = (is_digit byte || eqb byte 59) && is_place rest
 
--- A whole report.
--- The mouse's is `ESC [ < button ; x ; y M`, or `m` at the end. Nothing is asked of what stands between the button and the end.
+-- The digits of a button with which the mouse moved.
+abbrev pub IsMotion : List ℕ → Type 0
+IsMotion digits = (are_digits digits ≡ true) × number 0 digits < 1000 × (is_motion (number 0 digits) ≡ true)
+
+-- `;` and then digits and more `;`, or nothing.
+abbrev pub IsWhere : List ℕ → Type 0
+IsWhere place = (place ≡ []) ⊎ ((rest : List ℕ) × (place ≡ 59 ∷ rest) × (is_place rest ≡ true))
+
+-- What a terminal reports by itself, whole.
+-- The mouse's is `ESC [ < button ; x ; y M`, or `m` at the end. How many numbers follow the button isn't said.
 -- Its old form is `ESC [ M` and three bytes, of which the first is the button and 32.
 abbrev pub IsReport : List ℕ → Type 0
 IsReport bytes =
     (bytes ≡ focus_in) ⊎ (bytes ≡ focus_out) ⊎ (bytes ≡ turned_dark) ⊎ (bytes ≡ turned_light)
-      ⊎ ((body : List ℕ) × (last : ℕ) × (bytes ≡ 27 ∷ 91 ∷ 60 ∷ (body ++ last ∷ []))
-        × (has_end body ≡ false) × (is_end last ≡ true) × (is_motion (button_of body) ≡ true))
+      ⊎ ((button place : List ℕ) × (last : ℕ) × (bytes ≡ 27 ∷ 91 ∷ 60 ∷ (button ++ (place ++ last ∷ [])))
+        × IsMotion button × IsWhere place × (is_end last ≡ true))
       ⊎ ((button x y : ℕ) × (bytes ≡ 27 ∷ 91 ∷ 77 ∷ button ∷ x ∷ y ∷ []) × (is_motion (button - 32) ≡ true))
 
--- A report of the mouse that is cut off after its button.
-abbrev pub IsCut : List ℕ → Type 0
-IsCut bytes =
-    ((body : List ℕ) × (bytes ≡ 27 ∷ 91 ∷ 60 ∷ body) × (has_end body ≡ false) × (is_motion (button_of body) ≡ true))
-      ⊎ ((button : ℕ) × (bytes ≡ 27 ∷ 91 ∷ 77 ∷ button ∷ []) × (is_motion (button - 32) ≡ true))
-      ⊎ ((button x : ℕ) × (bytes ≡ 27 ∷ 91 ∷ 77 ∷ button ∷ x ∷ []) × (is_motion (button - 32) ≡ true))
+-- `bytes` are the beginning of a report that is kept as this.
+abbrev pub IsBegun : Report → (bytes : List ℕ) → Type 0
+IsBegun Nothing bytes = bytes ≡ []
+IsBegun Esc bytes = bytes ≡ 27 ∷ []
+IsBegun Csi bytes = bytes ≡ 27 ∷ 91 ∷ []
+IsBegun (Dark at) bytes = (3 ≤ at) × (at < 9) × ((bytes ≡ take at turned_dark) ⊎ (bytes ≡ take at turned_light))
+IsBegun (Button button) bytes =
+    (digits : List ℕ) × (bytes ≡ 27 ∷ 91 ∷ 60 ∷ digits) × (are_digits digits ≡ true) × (number 0 digits ≡ button) × (button < 1000)
+IsBegun Place bytes =
+    (button rest : List ℕ) × (bytes ≡ 27 ∷ 91 ∷ 60 ∷ (button ++ 59 ∷ rest)) × IsMotion button × (is_place rest ≡ true)
+IsBegun OldButton bytes = bytes ≡ 27 ∷ 91 ∷ 77 ∷ []
+IsBegun OldX bytes = (button : ℕ) × (bytes ≡ 27 ∷ 91 ∷ 77 ∷ button ∷ []) × (is_motion (button - 32) ≡ true)
+IsBegun OldY bytes = (button x : ℕ) × (bytes ≡ 27 ∷ 91 ∷ 77 ∷ button ∷ x ∷ []) × (is_motion (button - 32) ≡ true)
 
--- `bytes` are a report and then `rest`, or one that is cut off.
-abbrev pub Begins : (bytes rest : List ℕ) → Type 0
-Begins bytes rest = ((report : List ℕ) × IsReport report × (bytes ≡ report ++ rest)) ⊎ (IsCut bytes × (rest ≡ []))
+-- Whole reports one after the other and then what is kept as `begun`, which can be nothing. There is nothing else.
+pub data AreReports : List ℕ → (begun : Report) → Type 0 where
+  ends : (bytes : List ℕ) (begun : Report) → IsBegun begun bytes → AreReports bytes begun
+  first : (bytes report rest : List ℕ) (begun : Report) → IsReport report → bytes ≡ report ++ rest → AreReports rest begun
+    → AreReports bytes begun
 
--- Reports one after the other and nothing else, of which the last may be cut off.
-pub data AreReports : List ℕ → Type 0 where
-  nothing : AreReports []
-  first : (bytes rest : List ℕ) → Begins bytes rest → AreReports rest → AreReports bytes
+-- What a person can have pressed: ESC, or it and `[`.
+abbrev pub is_key : Report → Bool
+is_key Esc = true
+is_key Csi = true
+is_key _ = false
+
+-- The same byte by byte, which `proofs/Reports.antt` proves to be the reports above.
+abbrev pub is_at : List ℕ → (at byte : ℕ) → Bool
+is_at report at byte = elim (get_elem? report at) [ Some there ↦ eqb there byte | None ↦ false ]
+
+abbrev pub in_place : ℕ → Option Report
+in_place byte = cond (is_digit byte || eqb byte 59) (Some Place) (cond (is_end byte) (Some Nothing) None)
+
+abbrev pub after : Report → ℕ → Option Report
+after Nothing byte = cond (eqb byte 27) (Some Esc) None
+after Esc byte = cond (eqb byte 91) (Some Csi) None
+after Csi byte =
+    cond (eqb byte 73 || eqb byte 79) (Some Nothing)
+      (cond (eqb byte 63) (Some (Dark 3)) (cond (eqb byte 60) (Some (Button 0)) (cond (eqb byte 77) (Some OldButton) None)))
+after (Dark at) byte =
+    cond (is_at turned_dark at byte || is_at turned_light at byte) (Some (cond (ltb (at + 1) 9) (Dark (at + 1)) Nothing)) None
+after (Button button) byte =
+    cond (is_digit byte) (cond (ltb button 100) (Some (Button (button * 10 + (byte - 48)))) None)
+      (cond (is_motion button) (in_place byte) None)
+after Place byte = in_place byte
+after OldButton byte = cond (is_motion (byte - 32)) (Some OldX) None
+after OldX _ = Some OldY
+after OldY _ = Some Nothing
+
+abbrev pub run : Report → List ℕ → Option Report
+run report [] = Some report
+run report (byte ∷ rest) = elim (after report byte) [ Some next ↦ run next rest | None ↦ None ]
+
+abbrev pub answer : Option Report → Bool × Report
+answer (Some report) = cond (is_key report) (true, Nothing) (false, report)
+answer None = (true, Nothing)
+
+-- Whether a read is a use, and what is kept for the next.
+abbrev pub judged : Report → List ℕ → Bool × Report
+judged report bytes = answer (run report bytes)
 
 abbrev pub has_client : ℕ → List (ℕ × ⊤) → Bool
 has_client _ [] = false

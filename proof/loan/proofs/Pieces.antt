@@ -1,0 +1,63 @@
+-- Where a stream is cut into reads makes no difference, but for a cut after ESC or `ESC [`.
+from Prim.Native.Nat use ℕ
+from Rattle.loan.crate.proofs.Reports use no_use, on, run_on, settled
+from Rattle.loan.specs use answer, is_key, judged, run
+from Rattle.loan.types use Nothing, Report
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false, inl, inr, refl, true, ⊤, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from std.List use append-nil
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev pub joined : List (List ℕ) → List ℕ
+joined [] = []
+joined (read ∷ rest) = read ++ joined rest
+
+-- Whether one of these reads counts as a use, each judged with what the ones before it left.
+abbrev pub some_use : Report → List (List ℕ) → Bool
+some_use report [] = false
+some_use report (read ∷ rest) = (judged report read).0 || some_use (judged report read).1 rest
+
+-- No read but the last ends with an ESC or `ESC [` that could go on as a report.
+abbrev pub NotCutAtKey : Report → List (List ℕ) → Type 0
+NotCutAtKey report [] = ⊤
+NotCutAtKey report (read ∷ []) = ⊤
+NotCutAtKey report (read ∷ next ∷ rest) =
+    ((begun : Report) → run report read ≡ Some begun → is_key begun ≡ false) × NotCutAtKey (judged report read).1 (next ∷ rest)
+
+kept : (report : Report) (read : List ℕ) (begun : Report) → run report read ≡ Some begun → is_key begun ≡ false
+    → judged report read ≡ (false, begun)
+kept report read begun runs key = ap answer runs ∙ ap (settled begun) key
+
+-- A use of the whole is a use in one of the reads, wherever they are cut.
+pub none_missed : (report : Report) (reads : List (List ℕ)) → is_key report ≡ false → some_use report reads ≡ false
+    → (judged report (joined reads)).0 ≡ false
+none_missed report [] key none = ap (λ it. (settled report it).0) key
+none_missed report (read ∷ rest) key none =
+    let first : (judged report read).0 ≡ false = grind only none in
+    let others : some_use (judged report read).1 rest ≡ false = grind only none in
+    let (runs, still) = no_use (run report read) (judged report read).1 first refl in
+    ap (λ it. (answer it).0) (run_on report read (joined rest) ∙ ap (λ it. on it (joined rest)) runs)
+      ∙ none_missed (judged report read).1 rest still others
+
+pub in_pieces : (report : Report) (reads : List (List ℕ)) → is_key report ≡ false → NotCutAtKey report reads
+    → some_use report reads ≡ (judged report (joined reads)).0
+in_pieces report [] key cuts = sym (ap (λ it. (settled report it).0) key)
+in_pieces report (read ∷ []) key cuts =
+    let alone : (judged report read).0 || false ≡ (judged report read).0 = grind in
+    alone ∙ ap (λ it. (judged report it).0) (sym (append-nil read))
+in_pieces report (read ∷ next ∷ rest) key (cut, cuts) =
+    by (run report read) refl (in_pieces (judged report read).1 (next ∷ rest))
+  where
+    by : (it : Option Report) → run report read ≡ it
+        → (is_key (judged report read).1 ≡ false → NotCutAtKey (judged report read).1 (next ∷ rest)
+          → some_use (judged report read).1 (next ∷ rest) ≡ (judged (judged report read).1 (joined (next ∷ rest))).0)
+        → some_use report (read ∷ next ∷ rest) ≡ (judged report (joined (read ∷ next ∷ rest))).0
+    by None runs then =
+        ap (λ it. (answer it).0 || some_use (answer it).1 (next ∷ rest)) runs
+          ∙ sym (ap (λ it. (answer it).0) (run_on report read (joined (next ∷ rest)) ∙ ap (λ it. on it (joined (next ∷ rest))) runs))
+    by (Some begun) runs then =
+        let judged_so = kept report read begun runs (cut begun runs) in
+        let now = ap (λ it. it.1) judged_so in
+        ap (λ it. it.0 || some_use (judged report read).1 (next ∷ rest)) judged_so
+          ∙ then (ap is_key now ∙ cut begun runs) cuts
+          ∙ ap (λ it. (judged it (joined (next ∷ rest))).0) now
+          ∙ sym (ap (λ it. (answer it).0) (run_on report read (joined (next ∷ rest)) ∙ ap (λ it. on it (joined (next ∷ rest))) runs))
