@@ -7,6 +7,10 @@ that no proof is of an old copy:
 
   // item FILE NAME    that constant, struct or enum, without its attributes; MODULE::NAME for one in a module
   // body FILE         after a function's signature and contract, the body of the function with that signature
+  // shared NAME       what several crates use: proof/shared/NAME.rt.in at this place, NAME.antt as a file of specs/, and
+                       NAME.proof.antt as one of proofs/, each if it is there
+  // body FILE in CRATE, or { .. }    in such a file: CRATE proves the body, and others have this stand-in for it, with
+                       the same contract
 
 FILE is below crates/. The rest is Rattle's: specs/ says what the contracts mean, and proofs/ has the proofs.
 
@@ -121,7 +125,9 @@ def watch(peak):
 
 
 def signature_of(text):
-    """The same for two signatures that differ in `pub` and in where their lines break."""
+    """The same for two signatures that differ in `pub`, in where their lines break, and in bounds that only Rattle has."""
+    text = re.sub(r"(\w): Drop\b(?! *\+)|(\w): Drop \+", lambda it: it.group(1) or it.group(2) + ":", text)
+    text = re.sub(r" \+ (Unconditional|Drop)\b", "", text)
     text = re.sub(r"^\s*pub(\([a-z]+\))?\s+", "", text)
     text = re.sub(r"\s+", " ", text).strip()
     return re.sub(r",? ?([)>\]])", r"\1", re.sub(r"([(<\[]) ", r"\1", text))
@@ -172,10 +178,25 @@ def item(file, path):
     return found[0]
 
 
+SHARED = re.compile(r"^// shared (\w+)$", re.M)
+
+
+def shared(name, kind):
+    path = os.path.join(PROOF, "shared", name + kind)
+    return read(path) if os.path.exists(path) else ""
+
+
+def contracts(name):
+    text = SHARED.sub(lambda it: shared(it.group(1), ".rt.in"), read(os.path.join(PROOF, name, "lib.rt.in")))
+    # Where a function's own proof is, its body is the code's.
+    text = re.sub(rf"(// body \S+) in {name}, or \{{.*", r"\1", text)
+    return re.sub(r"// body \S+ in \w+, or (\{.*)", r"\1", text)
+
+
 def source(name, breaks=()):
     """The crate's lib.rt, with (function, from, to) of `breaks` replaced in the code."""
     out, asked, left = [], None, {it[0]: it for it in breaks}
-    lines = read(os.path.join(PROOF, name, "lib.rt.in")).splitlines()
+    lines = contracts(name).splitlines()
     for number, line in enumerate(lines):
         words = line.split()
         if words[:2] == ["//", "item"]:
@@ -211,6 +232,10 @@ def crate(name, breaks=(), within="crates"):
     shutil.rmtree(folder, ignore_errors=True)
     shutil.copytree(os.path.join(PROOF, name, "proofs"), os.path.join(folder, "proofs"))
     shutil.copytree(os.path.join(PROOF, name, "specs"), os.path.join(folder, "specs"))
+    for it in SHARED.findall(read(os.path.join(PROOF, name, "lib.rt.in"))):
+        for kind, into in ((".antt", "specs"), (".proof.antt", "proofs")):
+            if text := shared(it, kind):
+                write(os.path.join(folder, into, it.capitalize() + ".antt"), text)
     write(os.path.join(folder, "src", "lib.rt"), source(name, breaks))
     return folder
 
@@ -227,8 +252,11 @@ def prove(name, folder, tools):
 
 
 def proved_functions(name):
-    lines = read(os.path.join(PROOF, name, "lib.rt.in"))
-    return [it.group(1) for it in FUNCTION.finditer(lines)]
+    """Those whose body comes from the code. Any other in lib.rt.in is a stand-in."""
+    lines = contracts(name)
+    found = list(FUNCTION.finditer(lines))
+    ends = [it.start() for it in found[1:]] + [len(lines)]
+    return [it.group(1) for it, end in zip(found, ends) if "// body " in lines[it.end():end]]
 
 
 # ---- What has to fail
@@ -304,7 +332,7 @@ def main():
     names = [it for it in names if it != "--broken"]
     if any(it.startswith("-") for it in names):
         fail(__doc__)
-    names = names or sorted(it for it in os.listdir(PROOF) if os.path.isdir(os.path.join(PROOF, it)))
+    names = names or sorted(it for it in os.listdir(PROOF) if os.path.exists(os.path.join(PROOF, it, "lib.rt.in")))
     os.makedirs(AT, exist_ok=True)
     tools = assuming(compiler()), logic()
     peak = [0.0]

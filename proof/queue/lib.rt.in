@@ -3,9 +3,13 @@
 #![total]
 #![targets("aarch64-macos", "x86_64-linux")]
 
+// shared grow
+
 use std::collections::VecDeque;
 
 mod wire {
+    use super::Grow;
+
     // item tarae/src/wire.rs FRAME_HEADER
     // item tarae/src/wire.rs FRAME_MAX
     // item tarae/src/wire.rs INPUT_ROOM

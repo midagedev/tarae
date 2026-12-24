@@ -1,0 +1,13 @@
+trait Grow<T> {
+    ghost grown: { Self → T → Self };
+
+    fn put(&mut self, item: T)
+        ensures { self.new ≡ grown self.old item };
+}
+
+impl<T> Grow<T> for Vec<T> {
+    ghost grown = { λ old item. old ++ [ item ] };
+
+    fn put(&mut self, item: T)
+    // body tarae-vt/src/lists.rs
+}

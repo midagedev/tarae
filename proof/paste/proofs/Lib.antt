@@ -31,7 +31,7 @@ bracketed-loop-bytes-preserved-2 known =
       grind only (known.if-b-eq10.branch, known.not-then-b-eq13.branch, known.next.ensures.value, known.in-Some.is) in
     let keeps_on : NoClose (lines text) → list ++ byte ∷ ahead ≡ opening ++ lines text =
       λ whole. ap (λ it. list ++ it) (sym step) ∙ keeps whole in
-    let pushed : known.borrow-push.new ≡ list ++ byte ∷ [] = known.push.ensures.value in
+    let pushed : known.borrow-put.new ≡ list ++ byte ∷ [] = known.put.ensures.value in
     let seen : known.deref.result.now ≡ list ++ byte ∷ [] = grind only (known.deref.ensures.value, pushed) in
     let says : known.ends_with.result ≡ list_eq eqb closing (tail_of (list ++ byte ∷ [])) =
       known.ends_with.ensures.value ∙ ap (λ eq. list_eq eq closing (tail_of known.deref.result.now)) nat_eq_is_eqb

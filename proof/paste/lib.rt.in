@@ -3,6 +3,8 @@
 #![total]
 #![targets("aarch64-macos", "x86_64-linux")]
 
+// shared grow
+
 pub fn bracketed(text: &str) -> Vec<u8>
     ensures opens { (body : List ℕ) × (result ≡ specs.opening ++ body ++ specs.closing) }
     ensures closes { (before after : List ℕ) → result ≡ before ++ specs.closing ++ after → after ≡ [] }
