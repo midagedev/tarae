@@ -89,7 +89,8 @@ the tokens, how a report of OSC 7501 is taken apart and kept, that a checkpoint 
 ## What stands in the way
 
 - **The values of JSON's arrays and objects.** Rattle's specs can't look into a type that contains itself through a
-  `BTreeMap`, as `Value` does. In the first of these a spec can name `Leaf`, in the second it is not there:
+  `BTreeMap`. `Value` holds a `Table`, which a contract sees as that map; whether it can be done with the table's own list was
+  not tried yet. In the first of these a spec can name `Leaf`, in the second it is not there:
 
   ```rust
   pub enum Tree { Leaf(u8), Node(Vec<Tree>) }

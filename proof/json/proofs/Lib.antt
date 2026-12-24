@@ -4,6 +4,8 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Between
 pub mod Reading
 pub mod Numbers
+pub mod Table
+pub mod TableInsert
 
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌≤◌, ◌%◌
 from Rattle.core.specs.Lemmas.Auto use auto
@@ -42,6 +44,12 @@ from native.List use length-drop
 from Rattle.core.specs.Text.Utf8 use encode
 from std.List use append-nil, append_assoc
 from std.Path use ap, subst, sym, ◌∙◌
+
+pub from Rattle.json.crate.proofs.TableInsert use
+    impl-Table-K-V-2-place-returns-clause-finds,
+    impl-Table-K-V-3-insert-invariant_of-self,
+    impl-Table-K-V-3-insert-returns-clause-old,
+    impl-Table-K-V-3-insert-returns-clause-puts
 
 pub ruleset default_tactic = (auto)
 
@@ -272,7 +280,7 @@ impl-Parser-string-loop-self-preserved known =
           ∙ ap (λ front. front ++ (encode char ++ text))
               (ap (λ run. out ++ run) (sym known.index.ensures.value) ∙ sym known.push_str.ensures.value)
           ∙ sym (append_assoc known.borrow-push_str.new (encode char) text)
-          ∙ ap (λ front. front ++ text) (sym known.push.ensures.value)) whole)
+          ∙ ap (λ front. front ++ text) (sym known.put.ensures.value)) whole)
 
 -- ---- Numbers
 

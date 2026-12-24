@@ -1,8 +1,12 @@
 //! The JSON parser, which reads what any program sends to the daemon.
 
+#![total]
 #![targets("aarch64-macos", "x86_64-linux")]
 
-use std::collections::BTreeMap;
+// shared grow
+// shared growtext
+// shared table
+// shared table_insert
 
 // item tarae/src/json.rs MAX_DEPTH
 
@@ -25,7 +29,6 @@ pub fn parse(text: &str) -> Result<Value, String>
 type Parsed<T> = Result<T, &'static str>;
 
 impl Parser<'_> {
-    #[total]
     fn peek(&self) -> Option<u8>
         ensures { result ≡ specs.next self.now }
         ensures between { (byte : ℕ) → specs.next self.now ≡ Some byte → byte < 128 → specs.AtAscii self.now }
@@ -33,7 +36,6 @@ impl Parser<'_> {
         ensures ends { specs.next self.now ≡ None → self.now.at ≤ length self.now.text.now → specs.Good self.now }
     // body tarae/src/json.rs
 
-    #[total]
     fn eat(&mut self, byte: u8) -> bool
         requires { specs.Good self.old }
         ensures good { byte < 128 → specs.Steps self.old self.new }
@@ -43,7 +45,6 @@ impl Parser<'_> {
         ensures takes { result ≡ true → specs.left self.old ≡ byte ∷ specs.left self.new }
     // body tarae/src/json.rs
 
-    #[total]
     fn space(&mut self)
         requires { specs.Good self.old }
         ensures { specs.Steps self.old self.new }
@@ -81,42 +82,36 @@ impl Parser<'_> {
         ensures { specs.Steps self.old self.new }
     // body tarae/src/json.rs
 
-    #[total]
     fn digits(&mut self) -> Parsed<()>
         requires { specs.Good self.old }
         ensures reads { result ≡ Ok tt → specs.Reads specs.SomeDigits self.old self.new }
         ensures steps { specs.Steps self.old self.new }
     // body tarae/src/json.rs
 
-    #[total]
     fn whole(&mut self) -> Parsed<()>
         requires { specs.Good self.old }
         ensures reads { result ≡ Ok tt → specs.Reads specs.IsWhole self.old self.new }
         ensures steps { specs.Steps self.old self.new }
     // body tarae/src/json.rs
 
-    #[total]
     fn fraction(&mut self) -> Parsed<()>
         requires { specs.Good self.old }
         ensures reads { result ≡ Ok tt → specs.Reads specs.IsFraction self.old self.new }
         ensures steps { specs.Steps self.old self.new }
     // body tarae/src/json.rs
 
-    #[total]
     fn exponent(&mut self) -> Parsed<()>
         requires { specs.Good self.old }
         ensures reads { result ≡ Ok tt → specs.Reads specs.IsExponent self.old self.new }
         ensures steps { specs.Steps self.old self.new }
     // body tarae/src/json.rs
 
-    #[total]
     fn number(&mut self) -> Parsed<Number>
         requires { specs.Good self.old }
         ensures reads { (number : _) → result ≡ Ok number → specs.Reads (specs.IsNumber number) self.old self.new }
         ensures steps { specs.Steps self.old self.new }
     // body tarae/src/json.rs
 
-    #[total]
     fn string(&mut self) -> Parsed<String>
         requires { specs.AtAscii self.old }
         ensures reads {
@@ -126,21 +121,18 @@ impl Parser<'_> {
         ensures steps { specs.Steps self.old self.new }
     // body tarae/src/json.rs
 
-    #[total]
     fn escape(&mut self) -> Parsed<char>
         requires { specs.Good self.old }
         ensures reads { specs.Answers specs.escape self.old result self.new }
         ensures steps { specs.Steps self.old self.new }
     // body tarae/src/json.rs
 
-    #[total]
     fn unicode(&mut self) -> Parsed<char>
         requires { specs.Good self.old }
         ensures reads { specs.Answers specs.unicode self.old result self.new }
         ensures steps { specs.Steps self.old self.new }
     // body tarae/src/json.rs
 
-    #[total]
     fn hex4(&mut self) -> Parsed<u32>
         requires { specs.Good self.old }
         ensures reads { specs.Answers (specs.hex 4 0) self.old result self.new }

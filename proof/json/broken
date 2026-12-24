@@ -22,7 +22,7 @@ unicode: second - 0xdc00 @@ second - 0xdc01
 hex4: code * 16 + digit @@ code * 256 + digit
 hex4: self.at += 1; @@ self.at += 2;
 string: byte != b'"' @@ byte != b'\''
-string: out.push(self.escape()?); @@ self.escape()?; out.push(' ');
+string: out.put(self.escape()?); @@ self.escape()?; out.put(' ');
 escape: '\u{8}' @@ '\u{7}'
 escape: b'r' => '\r' @@ b'r' => '\n'
 unicode: 0x10000 + @@ 0x1000 +
