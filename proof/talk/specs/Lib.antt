@@ -1,0 +1,50 @@
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌^◌, ◌<◌
+from Rattle.core.specs.Numbers.Bits use little_endian
+from Rattle.core.specs.Numbers.Int use Fits, unsigned
+from Rattle.talk.types use Order, Size
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, length, ℤ, ◌&&◌, ◌++◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from native.List use get_or
+
+-- A frame's bytes: its kind, the length in four bytes, the lowest first, and the payload.
+abbrev pub framed : ℕ → List ℕ → List ℕ
+framed kind payload = kind ∷ little_endian 4 (length payload) ++ payload
+
+abbrev pub AreU16 : ℕ × ℕ → Type 0
+AreU16 (one, other) = (one < 2 ^ 16) × (other < 2 ^ 16)
+
+abbrev pub IsI32 : ℤ → Type 0
+IsI32 = Fits 32
+
+abbrev pub two_numbers : ℕ × ℕ → List ℕ
+two_numbers (one, other) = little_endian 2 one ++ little_endian 2 other
+
+-- What `i32::to_le_bytes` gives, which is what `Link::signal` sends.
+abbrev pub signal_bytes : ℤ → List ℕ
+signal_bytes signal = little_endian 4 (unsigned 32 signal)
+
+abbrev pub size : ℕ × ℕ → Option (ℕ × ℕ) → Order
+size cells pixels = Size cells pixels
+
+-- INPUT of any length, RESIZE and SIGNAL of four bytes and RESIZE_PIXELS of eight.
+abbrev pub IsKnown : (kind len : ℕ) → Type 0
+IsKnown kind len =
+    (kind ≡ 1) ⊎ ((kind ≡ 2) × (len ≡ 4)) ⊎ ((kind ≡ 4) × (len ≡ 8)) ⊎ ((kind ≡ 3) × (len ≡ 4))
+
+abbrev pub two : List ℕ → ℕ → ℕ
+two bytes at = get_or bytes at 0 + 256 * get_or bytes (at + 1) 0
+
+-- With pixels, those first, and the plain size after it in any case.
+abbrev pub sizes : ℕ × ℕ → Option (ℕ × ℕ) → List ℕ
+sizes cells None = framed 2 (two_numbers cells)
+sizes cells (Some pixels) = framed 4 (two_numbers cells ++ two_numbers pixels) ++ framed 2 (two_numbers cells)
+
+-- ---- What a terminal is set to
+
+abbrev pub same : ℕ × ℕ → Option (ℕ × ℕ) → Bool
+same _ None = false
+same (cols, rows) (Some (cols', rows')) = eqb cols' cols && eqb rows' rows
+
+-- What the keeper remembers, and the pixels it sets, if it sets any.
+abbrev pub pixels_to_set : (last : Option (ℕ × ℕ)) (cells : ℕ × ℕ) → Option (ℕ × ℕ) → Option (ℕ × ℕ) × Option (ℕ × ℕ)
+pixels_to_set last cells (Some pixels) = (Some cells, Some pixels)
+pixels_to_set last cells None = cond (same cells last) (last, None) (None, Some (0, 0))

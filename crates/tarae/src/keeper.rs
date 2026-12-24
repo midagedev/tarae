@@ -18,7 +18,7 @@ use crate::inbox::Inbox;
 use crate::resume;
 use crate::sys::listener::Listener;
 use crate::sys::{c, pty};
-use crate::wire::{self, Parsed, Spec, to_daemon, to_keeper};
+use crate::wire::{self, Order, Parsed, Spec, to_daemon};
 
 /// Input accepted from the daemon but not yet taken by the program. Past this the keeper stops reading the
 /// daemon, signals included. A daemon that listens to `TAKEN` never lets it come to that; this is for one that
@@ -490,35 +490,20 @@ impl Keeper {
     }
 
     fn obey(&mut self, kind: u8, payload: &[u8]) {
-        match kind {
-            to_keeper::INPUT if self.master_open => self.input.push(payload),
+        match wire::order(kind, payload) {
+            Some(Order::Input(bytes)) if self.master_open => self.input.push(bytes),
             // The program let go of its terminal and runs on: nobody will read this.
-            to_keeper::INPUT => {
-                let said = self.input.gone(payload.len());
+            Some(Order::Input(bytes)) => {
+                let said = self.input.gone(bytes.len());
                 self.say_taken(said);
             }
-            to_keeper::RESIZE if payload.len() == 4 => {
-                let cols = u16::from_le_bytes([payload[0], payload[1]]);
-                let rows = u16::from_le_bytes([payload[2], payload[3]]);
-                // The size in pixels came just before, and setting it to 0 would be another change for the program.
-                if self.sized_in_pixels != Some((cols, rows)) {
-                    self.sized_in_pixels = None;
-                    let _ = pty::resize(&self.master, cols, rows, (0, 0));
+            Some(Order::Size { cells, pixels }) => {
+                if let Some(pixels) = pixels_to_set(&mut self.sized_in_pixels, cells, pixels) {
+                    let _ = pty::resize(&self.master, cells.0, cells.1, pixels);
                 }
             }
-            to_keeper::RESIZE_PIXELS if payload.len() == 8 => {
-                let at = |i: usize| u16::from_le_bytes([payload[i], payload[i + 1]]);
-                let (cols, rows) = (at(0), at(2));
-                self.sized_in_pixels = Some((cols, rows));
-                let _ = pty::resize(&self.master, cols, rows, (at(4), at(6)));
-            }
-            to_keeper::SIGNAL if payload.len() == 4 => {
-                self.signal_program(i32::from_le_bytes([
-                    payload[0], payload[1], payload[2], payload[3],
-                ]));
-            }
-            // A newer daemon may know frames this keeper does not.
-            _ => {}
+            Some(Order::Signal(signal)) => self.signal_program(signal),
+            None => {}
         }
     }
 
@@ -537,6 +522,25 @@ impl Keeper {
         wire::frame(kind, payload, &mut daemon.outbox);
         daemon.write();
     }
+}
+
+/// The width and height that the terminal gets with a size of `cells`, or `None` if it stays as it is.
+/// `last` is `Keeper::sized_in_pixels`.
+fn pixels_to_set(
+    last: &mut Option<(u16, u16)>,
+    cells: (u16, u16),
+    pixels: Option<(u16, u16)>,
+) -> Option<(u16, u16)> {
+    if pixels.is_some() {
+        *last = Some(cells);
+        return pixels;
+    }
+    // The size in pixels came just before, and setting it to 0 would be another change for the program.
+    if *last == Some(cells) {
+        return None;
+    }
+    *last = None;
+    Some((0, 0))
 }
 
 fn pollfd(fd: RawFd, events: std::ffi::c_short) -> c::pollfd {

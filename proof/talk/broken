@@ -1,0 +1,20 @@
+# FUNCTION: FROM @@ TO, one place of the code and what comes instead. tools/prove.py --broken expects a refusal.
+frame: payload.len() as u32 @@ out.len() as u32
+order: kind == to_keeper::INPUT @@ kind <= to_keeper::INPUT
+order: kind == to_keeper::RESIZE && payload.len() == 4 @@ kind == to_keeper::RESIZE && payload.len() >= 4
+order: pixels: None, @@ pixels: Some((0, 0)),
+order: payload.len() == 8 @@ payload.len() >= 6
+order: Some((two(payload, 4), two(payload, 6))) @@ Some((two(payload, 6), two(payload, 4)))
+order: kind == to_keeper::SIGNAL && payload.len() == 4 @@ kind == to_keeper::SIGNAL
+order: [payload[0], payload[1], payload[2], payload[3]] @@ [payload[0], payload[1], payload[2], 0]
+two: from_le_bytes @@ from_be_bytes
+two: bytes[at + 1] @@ bytes[at]
+sizes: frame(to_keeper::RESIZE, &[a, b, c, d], &mut framed); @@ if pixels.is_none() { frame(to_keeper::RESIZE, &[a, b, c, d], &mut framed); }
+sizes: [a, b, c, d, e, f, g, h] @@ [a, b, c, d, g, h, e, f]
+sizes: frame(to_keeper::RESIZE_PIXELS @@ frame(to_keeper::RESIZE
+count: first_chunk::<4>()? @@ last_chunk::<4>()?
+count: from_le_bytes @@ from_be_bytes
+pixels_to_set: *last = Some(cells); @@
+pixels_to_set: *last == Some(cells) @@ last.is_some()
+pixels_to_set: *last = None; @@
+pixels_to_set: Some((0, 0)) @@ None

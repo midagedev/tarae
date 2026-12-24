@@ -1,0 +1,112 @@
+-- What the terminal's size is after the frames of sizes that a keeper was sent.
+from Prim.Native.Nat use ℕ
+from Rattle.talk.specs use framed, pixels_to_set, same, sizes, two_numbers
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false, refl, true, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌, inl, inr
+from std.List use append-nil
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- One frame of a size, as `order` gives it: the cells, and the pixels if it is of those.
+abbrev pub Told : Type 0
+Told = (ℕ × ℕ) × Option (ℕ × ℕ)
+
+pub record Terminal : Type 0 where
+  pub cells : ℕ × ℕ
+  pub pixels : ℕ × ℕ
+
+-- The keeper and its terminal: what it remembers, and what `pty::resize` has set.
+pub record Side : Type 0 where
+  pub last : Option (ℕ × ℕ)
+  pub terminal : Terminal
+
+abbrev pub set : Terminal → ℕ × ℕ → Option (ℕ × ℕ) → Terminal
+set terminal _ None = terminal
+set _ cells (Some pixels) = record { cells = cells; pixels = pixels }
+
+abbrev pub hear : Side → Told → Side
+hear side (cells, pixels) =
+    let (last, chosen) = pixels_to_set side.last cells pixels in
+    record { last = last; terminal = set side.terminal cells chosen }
+
+abbrev pub hear_all : Side → List Told → Side
+hear_all side [] = side
+hear_all side (one ∷ rest) = hear_all (hear side one) rest
+
+-- The frames that `sizes` writes, as orders, and their bytes.
+abbrev pub told : ℕ × ℕ → Option (ℕ × ℕ) → List Told
+told cells None = (cells, None) ∷ []
+told cells (Some pixels) = (cells, Some pixels) ∷ (cells, None) ∷ []
+
+abbrev pub bytes_of : Told → List ℕ
+bytes_of (cells, None) = framed 2 (two_numbers cells)
+bytes_of (cells, Some pixels) = framed 4 (two_numbers cells ++ two_numbers pixels)
+
+abbrev pub all_bytes : List Told → List ℕ
+all_bytes [] = []
+all_bytes (one ∷ rest) = bytes_of one ++ all_bytes rest
+
+pub these_frames : (cells : ℕ × ℕ) (pixels : Option (ℕ × ℕ)) → sizes cells pixels ≡ all_bytes (told cells pixels)
+these_frames cells None = sym (append-nil (framed 2 (two_numbers cells)))
+these_frames cells (Some pixels) =
+    ap (λ it. framed 4 (two_numbers cells ++ two_numbers pixels) ++ it) (sym (append-nil (framed 2 (two_numbers cells))))
+
+same_as_itself : (cells : ℕ × ℕ) → same cells (Some cells) ≡ true
+same_as_itself (cols, rows) = grind
+
+-- With pixels, the terminal has both whatever was before: the plain size after them doesn't take them away.
+pub has_pixels : (side : Side) (cells pixels : ℕ × ℕ)
+    → (hear_all side (told cells (Some pixels))).terminal ≡ record { cells = cells; pixels = pixels }
+has_pixels side cells pixels = rw (same_as_itself cells) refl
+
+-- What it remembers is a size that the terminal has. At the start it remembers nothing.
+abbrev pub IsTrue : Side → Type 0
+IsTrue side = (sized : ℕ × ℕ) → side.last ≡ Some sized → side.terminal.cells ≡ sized
+
+abbrev zeroed : ℕ × ℕ → Side
+zeroed cells = record { last = None; terminal = record { cells = cells; pixels = (0, 0) } }
+
+never : (cells : ℕ × ℕ) → IsTrue (zeroed cells)
+never cells sized is = absurd (cc only is)
+
+same_is : (cells sized : ℕ × ℕ) → same cells (Some sized) ≡ true → sized ≡ cells
+same_is (cols, rows) (cols', rows') is = grind only is
+
+-- A plain size that it remembers changes nothing, and another sets the pixels to 0.
+plain : (side : Side) (cells : ℕ × ℕ)
+    → ((side.last ≡ Some cells) × (hear side (cells, None) ≡ side)) ⊎ (hear side (cells, None) ≡ zeroed cells)
+plain side cells = go side.last refl
+  where
+    go : (last : Option (ℕ × ℕ)) → side.last ≡ last
+        → ((side.last ≡ Some cells) × (hear side (cells, None) ≡ side)) ⊎ (hear side (cells, None) ≡ zeroed cells)
+    go None is = inr (rw is refl)
+    go (Some sized) is = cut (same cells (Some sized)) refl
+      where
+        cut : (known : Bool) → same cells (Some sized) ≡ known
+            → ((side.last ≡ Some cells) × (hear side (cells, None) ≡ side)) ⊎ (hear side (cells, None) ≡ zeroed cells)
+        cut true known = inl (is ∙ ap Some (same_is cells sized known), quiet)
+          where
+            quiet : hear side (cells, None) ≡ side
+            quiet = ap (λ last. hear (record side { last = last }) (cells, None)) is ∙ rw known (ap (λ last. record side { last = last }) (sym is))
+        cut false known = inr (ap (λ last. hear (record side { last = last }) (cells, None)) is ∙ rw known refl)
+
+pub stays_true : (side : Side) (one : Told) → IsTrue side → IsTrue (hear side one)
+stays_true side (cells, Some pixels) was = λ sized is. grind only is
+stays_true side (cells, None) was = elim (plain side cells) [
+    | inl (_, same) ↦ subst IsTrue (sym same) was
+    | inr new ↦ subst IsTrue (sym new) (never cells)
+  ]
+
+-- So after any size, in pixels or not, the terminal has these columns and rows, also if the keeper set nothing.
+pub has_cells : (side : Side) (one : Told) → IsTrue side → (hear side one).terminal.cells ≡ one.0
+has_cells side (cells, Some pixels) was = refl
+has_cells side (cells, None) was = elim (plain side cells) [
+    | inl (known, same) ↦ ap (λ it. it.terminal.cells) same ∙ was cells known
+    | inr new ↦ ap (λ it. it.terminal.cells) new
+  ]
+
+-- A plain size that isn't the one it remembers sets the pixels to 0, so none stay that belong to another size.
+pub no_old_pixels : (side : Side) (cells : ℕ × ℕ) → side.last ≢ Some cells
+    → (hear side (cells, None)).terminal ≡ record { cells = cells; pixels = (0, 0) }
+no_old_pixels side cells other = elim (plain side cells) [
+    | inl (known, _) ↦ absurd (other known)
+    | inr new ↦ ap (λ it. it.terminal) new
+  ]

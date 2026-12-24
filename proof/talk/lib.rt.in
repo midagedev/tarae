@@ -1,0 +1,61 @@
+//! What the daemon and a keeper tell each other inside of the frames.
+
+#![total]
+#![targets("aarch64-macos", "x86_64-linux")]
+
+ghost { from Rattle.core.specs.Numbers.Bits use little_endian };
+
+mod to_keeper {
+    // item tarae/src/wire.rs to_keeper::INPUT
+    // item tarae/src/wire.rs to_keeper::RESIZE
+    // item tarae/src/wire.rs to_keeper::SIGNAL
+    // item tarae/src/wire.rs to_keeper::RESIZE_PIXELS
+}
+
+// item tarae/src/wire.rs FRAME_MAX
+
+pub fn frame(kind: u8, payload: &[u8], out: &mut Vec<u8>)
+    requires { length payload.now ≤ types.FRAME_MAX }
+    ensures { out.new ≡ out.old ++ specs.framed kind payload.now }
+// body tarae/src/wire.rs
+
+#[derive(Drop)]
+// item tarae/src/wire.rs Order
+
+pub fn order(kind: u8, payload: &[u8]) -> Option<Order<'_>>
+    ensures input { kind ≡ types.to_keeper-INPUT → result ≡ Some (types.Input payload) }
+    ensures size {
+        (cells : ℕ × ℕ) → specs.AreU16 cells → kind ≡ types.to_keeper-RESIZE → payload.now ≡ specs.two_numbers cells
+        → result ≡ Some (specs.size cells None)
+    }
+    ensures pixels {
+        (cells pixels : ℕ × ℕ) → specs.AreU16 cells → specs.AreU16 pixels
+        → kind ≡ types.to_keeper-RESIZE_PIXELS → payload.now ≡ specs.two_numbers cells ++ specs.two_numbers pixels
+        → result ≡ Some (specs.size cells (Some pixels))
+    }
+    ensures signal {
+        (signal : ℤ) → specs.IsI32 signal → kind ≡ types.to_keeper-SIGNAL → payload.now ≡ specs.signal_bytes signal
+        → result ≡ Some (types.Signal signal)
+    }
+    ensures nothing { result ≡ None ↔ ¬ specs.IsKnown kind (length payload.now) }
+// body tarae/src/wire.rs
+
+fn two(bytes: &[u8], at: usize) -> u16
+    requires { at + 1 < length bytes.now }
+    ensures { result ≡ specs.two bytes.now at }
+// body tarae/src/wire.rs
+
+pub fn sizes(cells: (u16, u16), pixels: Option<(u16, u16)>) -> Vec<u8>
+    ensures { result ≡ specs.sizes cells pixels }
+// body tarae/src/wire.rs
+
+pub fn count(payload: &[u8]) -> Option<usize>
+    ensures reads {
+        (n : ℕ) (more : List ℕ) → n < 2 ^ 32 → payload.now ≡ little_endian 4 n ++ more → result ≡ Some n
+    }
+    ensures nothing { result ≡ None ↔ length payload.now < 4 }
+// body tarae/src/wire.rs
+
+fn pixels_to_set(last: &mut Option<(u16, u16)>, cells: (u16, u16), pixels: Option<(u16, u16)>) -> Option<(u16, u16)>
+    ensures { (last.new, result) ≡ specs.pixels_to_set last.old cells pixels }
+// body tarae/src/keeper.rs

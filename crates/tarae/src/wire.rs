@@ -119,6 +119,64 @@ pub fn parse(buf: &[u8]) -> Parsed<'_> {
     }
 }
 
+/// What a frame from the daemon asks of a keeper.
+pub enum Order<'a> {
+    Input(&'a [u8]),
+    /// Columns and rows, and with `RESIZE_PIXELS` also the width and height.
+    Size {
+        cells: (u16, u16),
+        pixels: Option<(u16, u16)>,
+    },
+    Signal(i32),
+}
+
+/// `None` for a frame that this keeper doesn't know, as a newer daemon may send one.
+pub fn order(kind: u8, payload: &[u8]) -> Option<Order<'_>> {
+    if kind == to_keeper::INPUT {
+        return Some(Order::Input(payload));
+    }
+    if kind == to_keeper::RESIZE && payload.len() == 4 {
+        return Some(Order::Size {
+            cells: (two(payload, 0), two(payload, 2)),
+            pixels: None,
+        });
+    }
+    if kind == to_keeper::RESIZE_PIXELS && payload.len() == 8 {
+        return Some(Order::Size {
+            cells: (two(payload, 0), two(payload, 2)),
+            pixels: Some((two(payload, 4), two(payload, 6))),
+        });
+    }
+    if kind == to_keeper::SIGNAL && payload.len() == 4 {
+        let signal = [payload[0], payload[1], payload[2], payload[3]];
+        return Some(Order::Signal(i32::from_le_bytes(signal)));
+    }
+    None
+}
+
+fn two(bytes: &[u8], at: usize) -> u16 {
+    u16::from_le_bytes([bytes[at], bytes[at + 1]])
+}
+
+/// The frames that tell a keeper a size of the terminal. The one in pixels comes first, see `RESIZE_PIXELS`.
+pub fn sizes(cells: (u16, u16), pixels: Option<(u16, u16)>) -> Vec<u8> {
+    let mut framed = Vec::new();
+    let ([a, b], [c, d]) = (cells.0.to_le_bytes(), cells.1.to_le_bytes());
+    if let Some((width, height)) = pixels {
+        let ([e, f], [g, h]) = (width.to_le_bytes(), height.to_le_bytes());
+        let size = [a, b, c, d, e, f, g, h];
+        frame(to_keeper::RESIZE_PIXELS, &size, &mut framed);
+    }
+    frame(to_keeper::RESIZE, &[a, b, c, d], &mut framed);
+    framed
+}
+
+/// The number in a `HOLDS` or `TAKEN`.
+pub fn count(payload: &[u8]) -> Option<usize> {
+    let bytes = payload.first_chunk::<4>()?;
+    Some(u32::from_le_bytes(*bytes) as usize)
+}
+
 /// Everything a keeper needs to become a session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Spec {

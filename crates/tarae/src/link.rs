@@ -105,13 +105,7 @@ impl Link {
         pixels: Option<(u16, u16)>,
     ) -> io::Result<()> {
         // Both frames as one entry of the queue, as they belong together.
-        let mut framed = Vec::new();
-        if let Some((width, height)) = pixels {
-            let size = [cols, rows, width, height].map(u16::to_le_bytes);
-            wire::frame(to_keeper::RESIZE_PIXELS, &size.concat(), &mut framed);
-        }
-        let size = [cols, rows].map(u16::to_le_bytes);
-        wire::frame(to_keeper::RESIZE, &size.concat(), &mut framed);
+        let framed = wire::sizes((cols, rows), pixels);
         let mut out = self.open()?;
         // Somebody who drags a window's edge doesn't fill the queue: a size still to be sent is replaced.
         out.queue.take_back_size();
@@ -237,13 +231,10 @@ impl Ears {
         loop {
             match self.inbox.next() {
                 Parsed::Frame { kind, payload, .. } => {
-                    let count = payload
-                        .get(..4)
-                        .map(|n| u32::from_le_bytes([n[0], n[1], n[2], n[3]]) as usize);
                     if kind == to_daemon::RESUME_TOKEN {
                         return Heard::ResumeToken(payload.to_vec());
                     }
-                    match (kind, count) {
+                    match (kind, wire::count(payload)) {
                         (to_daemon::GONE, _) => return Heard::Gone,
                         (to_daemon::HOLDS, Some(held)) => {
                             self.link.lock().unread.holds(held);
