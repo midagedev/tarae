@@ -12,6 +12,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use tarae_vt::lists;
+
 use tarae_ring::{ChildState, Writer};
 use tarae_vt::TaskStatus;
 use tarae_vt::table::Table;
@@ -684,12 +686,12 @@ impl Daemon {
                 self.sessions().insert(id.clone(), Arc::clone(&session));
                 // Others may have been said since it was opened, when it wasn't among the sessions yet.
                 session.recolor();
-                self.starting().retain(|it| *it != id);
+                lists::keep(&mut self.starting(), |it| *it != id);
                 self.host.bell.ring();
                 Ok(json!({"id": id, "pid": pid}))
             }
             Err(e) => {
-                self.starting().retain(|it| *it != id);
+                lists::keep(&mut self.starting(), |it| *it != id);
                 let _ = std::fs::remove_dir_all(&dir);
                 Err(refuse("spawn_failed", e.to_string()))
             }

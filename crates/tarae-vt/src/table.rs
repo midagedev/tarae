@@ -5,6 +5,8 @@
 
 use std::cmp::Ordering;
 
+use crate::lists;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Table<K, V> {
     all: Vec<(K, V)>,
@@ -71,7 +73,7 @@ impl<K, V> Table<K, V> {
     }
 
     pub fn retain(&mut self, mut keep: impl FnMut(&K, &V) -> bool) {
-        self.all.retain(|it| keep(&it.0, &it.1));
+        lists::keep(&mut self.all, |it| keep(&it.0, &it.1));
     }
 }
 

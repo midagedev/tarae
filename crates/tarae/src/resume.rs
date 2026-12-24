@@ -9,6 +9,8 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use tarae_vt::lists;
+
 use crate::json::{self, Value, json};
 use crate::sys::{c, proc};
 
@@ -446,7 +448,7 @@ impl Resume {
         {
             return;
         }
-        self.last.retain(|(it, _)| *it != pid);
+        lists::keep(&mut self.last, |(it, _)| *it != pid);
         if self.last.len() == MAX_LAST {
             self.last.remove(0);
         }

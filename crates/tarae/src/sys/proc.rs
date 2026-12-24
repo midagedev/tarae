@@ -8,6 +8,8 @@
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 
+use tarae_vt::lists;
+
 use super::c;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,7 +32,7 @@ impl Processes {
     }
 
     fn of(mut all: Vec<Proc>) -> Processes {
-        all.sort_by_key(|p| p.ppid);
+        lists::sort_by_key(&mut all, |p| p.ppid);
         Processes(all)
     }
 

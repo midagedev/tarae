@@ -11,6 +11,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use tarae_vt::lists;
+
 use tarae_ring::{Backing, ChildState, Lapped, Modes as LatchedModes, Reader};
 use tarae_vt::{
     BlockedKind, Effect, Modes, MouseMode, SessionState, SnapshotOpts, StatusSource, TaskState,
@@ -864,7 +866,7 @@ impl Session {
     }
 
     pub fn leaves(&self, client: u64) {
-        self.change_view(|viewers| viewers.here.retain(|(it, _)| *it != client));
+        self.change_view(|viewers| lists::keep(&mut viewers.here, |(it, _)| *it != client));
     }
 
     fn change_view<T>(&self, change: impl FnOnce(&mut Viewers) -> T) -> T {

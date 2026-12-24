@@ -8,6 +8,8 @@ use std::ffi::OsString;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 
+use tarae_vt::lists;
+
 pub const SPEC_VERSION: u8 = 1;
 
 /// Frame kinds, daemon to keeper.
@@ -145,7 +147,7 @@ impl Spec {
     /// Drops the environment, but for what `KEPT` names. Whether there was something to drop.
     pub fn forget_environment(&mut self) -> bool {
         let before = self.env.len();
-        self.env.retain(|pair| is_kept(pair.as_os_str().as_bytes()));
+        lists::keep(&mut self.env, |pair| is_kept(pair.as_os_str().as_bytes()));
         self.env.len() < before
     }
 

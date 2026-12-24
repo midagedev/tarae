@@ -24,6 +24,7 @@
 
 mod cell;
 mod core;
+pub mod lists;
 mod picture;
 mod scan;
 mod snapshot;

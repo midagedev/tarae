@@ -10,6 +10,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use tarae_vt::lists;
+
 /// A guest that joins again within this time, as after a short break of the network, finds the size as it was.
 pub const GRACE: Duration = Duration::from_secs(3);
 
@@ -72,7 +74,7 @@ impl Loan {
     }
 
     pub fn leaves(&mut self, client: u64) {
-        self.clients.retain(|(it, _)| *it != client);
+        lists::keep(&mut self.clients, |(it, _)| *it != client);
     }
 
     /// `by` made the change and knows of it.
