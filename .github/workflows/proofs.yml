@@ -14,6 +14,11 @@ jobs:
   prove:
     runs-on: macos-latest
     timeout-minutes: 60
+    # A quarter of the crates of proof/ each: all of them take longer than an hour.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
     env:
       RELEASE: https://github.com/punnerud/rattle-macos/releases/download/rattle-native-aarch64-macos-2026-12-22b
       SHA256: 05f614ad5bede6a1458276c4a89bca8214e7f8834dce2878b129820a6de05654
@@ -25,7 +30,7 @@ jobs:
         with:
           persist-credentials: false
       # What was checked of the library, which takes most of the first run.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/prove
           key: proofs-${{ hashFiles('tools/prove.py') }}-${{ hashFiles('proof/**', 'crates/**/*.rs') }}
@@ -37,7 +42,24 @@ jobs:
           echo "$SHA256  compiler/rattle" | shasum -a 256 -c
           chmod +x compiler/rattle
           echo "RATTLE=$PWD/compiler/rattle" >> "$GITHUB_ENV"
+      # Those with the most broken places first, dealt out one by one.
+      - name: Which crates
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          for it in proof/*/lib.rt.in; do
+            it=$(basename "$(dirname "$it")")
+            echo "$(cat "proof/$it/broken" 2>/dev/null | wc -l) $it"
+          done | sort -k1,1nr -k2 | awk -v part="$PART" 'NR % 4 == part { print $2 }' > part.txt
+          cat part.txt
+          test -s part.txt
       - name: Prove
-        run: python3 tools/prove.py
+        run: xargs python3 tools/prove.py < part.txt
+      # Before the slow step, which may not come to its end.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.part == 0
+        with:
+          path: target/prove
+          key: proofs-${{ hashFiles('tools/prove.py') }}-${{ hashFiles('proof/**', 'crates/**/*.rs') }}
       - name: Refuse what is broken
-        run: python3 tools/prove.py --broken
+        run: xargs python3 tools/prove.py --broken < part.txt
