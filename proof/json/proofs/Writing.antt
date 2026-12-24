@@ -1,0 +1,190 @@
+-- What is written for a string, piece by piece.
+from Rattle.json.crate.proofs.Reading use taken_one_more
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_at
+from Rattle.core.specs.Text.Utf8 use encode
+from Rattle.json.specs use
+    Added, HasWritten, IsString, IsWritten, Quotes, Writes, all_itself, ends, escape, escaped, is_itself, itself, no_control
+use Rattle.std.specs.Fmt as fmt
+from Rattle.std.specs.Fmt use Formatter
+from RattleGenerated.Prelude use
+    Err, List, Ok, Result, Some, [], drop, false, length, min, refl, take, true, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ⊤
+from native.List use get_elem?, take-append-drop, take-take
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- What the formatter has
+
+-- `write_str`'s promise, for a formatter that writes to a `String`.
+abbrev pub Wrote : {E : Type 0} → List ℕ → (before after : Formatter (List ℕ)) → Result ⊤ E → Type 0
+Wrote bytes before after result = fmt.Writes (λ it. Some it) (λ _. Some false) bytes before after result
+
+pub no_error : {E : Type 0} (bytes : List ℕ) (before after : Formatter (List ℕ)) (result : Result ⊤ E)
+    → Wrote bytes before after result → result ≡ Ok tt
+no_error bytes before after (Ok _) wrote = refl
+no_error bytes before after (Err _) wrote = absurd (cc only ((wrote.0 refl).1.1 refl))
+
+pub added : {E : Type 0} (bytes : List ℕ) (before after : Formatter (List ℕ)) (result : Result ⊤ E)
+    → Wrote bytes before after result → Added bytes before after
+added bytes before after (Ok _) wrote =
+    ((wrote.0 refl).0, λ plain.
+      let there = wrote.1 refl plain refl in
+      (there.0, same (there.1 before.out.old refl)))
+  where
+    same : {one other : List ℕ} → Some one ≡ Some other → one ≡ other
+    same is = cc only is
+added bytes before after (Err _) wrote = absurd (cc only ((wrote.0 refl).1.1 refl))
+
+pub added_both : (one other : List ℕ) (before middle after : Formatter (List ℕ)) → Added one before middle
+    → Added other middle after → Added (one ++ other) before after
+added_both one other before middle after first second =
+    (second.0 ∙ first.0, λ plain.
+      let here = first.1 plain in
+      let there = second.1 here.0 in
+      (there.0, there.1 ∙ ap (λ it. it ++ other) here.1 ∙ append_assoc before.out.old one other))
+
+-- ---- What stands for what
+
+pub none_above : (one other : List ℕ) → no_control one ≡ true → no_control other ≡ true → no_control (one ++ other) ≡ true
+none_above [] other _ fine = fine
+none_above (byte ∷ one) other good fine =
+    let rest = none_above one other (grind only good) fine in
+    grind only (good, rest)
+
+pub quotes_both : (text more run other : List ℕ) → Quotes text run → Quotes more other
+    → Quotes (text ++ more) (run ++ other)
+quotes_both text more run other first second list tail rest string =
+    subst (λ bytes. IsString bytes ((text ++ more) ++ tail) rest) (sym (append_assoc run other list))
+      (subst (λ it. IsString (run ++ (other ++ list)) it rest) (sym (append_assoc text more tail))
+        (first (other ++ list) (more ++ tail) rest (second list tail rest string)))
+
+parts : (byte : ℕ) → is_itself byte ≡ true → 0x20 ≤ byte × (byte ≢ 0x22) × (byte ≢ 0x5c)
+parts byte good = grind only good
+
+pub quotes_itself : (run : List ℕ) → all_itself run ≡ true → Quotes run run
+quotes_itself [] _ list tail rest string = string
+quotes_itself (byte ∷ run) good list tail rest string =
+    let (large, not_quote, not_backslash) = parts byte (grind only good) in
+    itself byte (run ++ list) (run ++ tail) rest large not_quote not_backslash
+      (quotes_itself run (grind only good) list tail rest string)
+
+pub itself_above : (run : List ℕ) → all_itself run ≡ true → no_control run ≡ true
+itself_above [] _ = refl
+itself_above (byte ∷ run) good =
+    let rest = itself_above run (grind only good) in
+    grind only (good, rest)
+
+pub all_both : (one other : List ℕ) → all_itself one ≡ true → all_itself other ≡ true → all_itself (one ++ other) ≡ true
+all_both [] other _ fine = fine
+all_both (byte ∷ one) other good fine =
+    let rest = all_both one other (grind only good) fine in
+    grind only (good, rest)
+
+-- `run` is a backslash and what the parser takes for this byte of ASCII.
+abbrev pub Escapes : (byte : ℕ) (run : List ℕ) → Type 0
+Escapes byte run =
+    (run ≡ 0x5c ∷ drop 1 run) × ((rest : List ℕ) → escape (drop 1 run ++ rest) ≡ Some (byte, rest))
+      × (no_control run ≡ true) × (byte < 128)
+
+pub quotes_escape : (byte : ℕ) (run : List ℕ) → Escapes byte run → Quotes (byte ∷ []) run
+quotes_escape byte run (backslash, reads, _, small) list tail rest string =
+    let one : encode byte ≡ byte ∷ [] = grind only small in
+    subst (λ run. IsString (run ++ list) (byte ∷ tail) rest) (sym backslash)
+      (subst (λ front. IsString (0x5c ∷ drop 1 run ++ list) (front ++ tail) rest) one
+        (escaped byte (drop 1 run ++ list) list tail rest (reads list) string))
+
+pub quote : Escapes 0x22 (0x5c ∷ 0x22 ∷ [])
+quote = (refl, λ _. refl, refl, omega)
+
+pub backslash : Escapes 0x5c (0x5c ∷ 0x5c ∷ [])
+backslash = (refl, λ _. refl, refl, omega)
+
+pub backspace : Escapes 8 (0x5c ∷ 0x62 ∷ [])
+backspace = (refl, λ _. refl, refl, omega)
+
+pub form_feed : Escapes 12 (0x5c ∷ 0x66 ∷ [])
+form_feed = (refl, λ _. refl, refl, omega)
+
+pub line_feed : Escapes 10 (0x5c ∷ 0x6e ∷ [])
+line_feed = (refl, λ _. refl, refl, omega)
+
+pub return : Escapes 13 (0x5c ∷ 0x72 ∷ [])
+return = (refl, λ _. refl, refl, omega)
+
+pub tab : Escapes 9 (0x5c ∷ 0x74 ∷ [])
+tab = (refl, λ _. refl, refl, omega)
+
+-- ---- The loop
+
+pub first_left : (text : List ℕ) (at byte : ℕ) (rest : List ℕ) → drop at text ≡ byte ∷ rest
+    → (get_elem? text at ≡ Some byte) × (rest ≡ drop (at + 1) text) × (at + 1 ≤ length text)
+first_left [] zero byte rest is = absurd (cc only is)
+first_left [] (suc at) byte rest is = absurd (cc only is)
+first_left (first ∷ text) zero byte rest is =
+    let one : zero + 1 ≡ suc zero = omega in
+    (grind only is, grind only is ∙ ap (λ n. drop n (first ∷ text)) (sym one), omega)
+first_left (first ∷ text) (suc at) byte rest is =
+    let there = first_left text at byte rest is in
+    let next : suc at + 1 ≡ suc (at + 1) = omega in
+    (there.0, there.1 ∙ ap (λ n. drop n (first ∷ text)) (sym next), omega only (there.2))
+
+pub none_left : (text : List ℕ) (at : ℕ) → drop at text ≡ [] → length text ≤ at
+none_left [] at _ = omega
+none_left (first ∷ text) zero is = absurd (cc only is)
+none_left (first ∷ text) (suc at) is = omega only (none_left text at is)
+
+pub one_itself : (text : List ℕ) (from at byte : ℕ) → from ≤ at → get_elem? text at ≡ Some byte → is_itself byte ≡ true
+    → all_itself (drop from (take at text)) ≡ true → all_itself (drop from (take (at + 1) text)) ≡ true
+one_itself text from at byte order is fine good =
+    let alone : all_itself (byte ∷ []) ≡ true = grind only fine in
+    ap all_itself (taken_one_more text from at byte order is) ∙ all_both (drop from (take at text)) (byte ∷ []) good alone
+
+pub nothing_between : (text : List ℕ) (from : ℕ) → drop from (take from text) ≡ []
+nothing_between text zero = refl
+nothing_between [] (suc from) = refl
+nothing_between (first ∷ text) (suc from) = nothing_between text from
+
+up_to : (text : List ℕ) (from at : ℕ) → from ≤ at → take at text ≡ take from text ++ drop from (take at text)
+up_to text from at after =
+    let least : min from at ≡ from = grind only after in
+    sym (take-append-drop from (take at text))
+      ∙ ap (λ front. front ++ drop from (take at text)) (take-take from at text ∙ ap (λ n. take n text) least)
+
+-- The piece that needs no escape, and one escape.
+pub goes_on : (text : List ℕ) (from at byte : ℕ) (run : List ℕ) (start before middle after : Formatter (List ℕ))
+    → from ≤ at → get_elem? text at ≡ Some byte → all_itself (drop from (take at text)) ≡ true → Escapes byte run
+    → HasWritten (take from text) start before → Added (drop from (take at text)) before middle → Added run middle after
+    → HasWritten (take (at + 1) text) start after
+goes_on text from at byte run start before middle after order is good fits (done, has, quoted, above) first second =
+    let piece = drop from (take at text) in
+    let next : at + 1 ≡ suc at = omega in
+    let whole : take (at + 1) text ≡ take from text ++ (piece ++ byte ∷ []) =
+      ap (λ n. take n text) next ∙ take_at text at is ∙ ap (λ front. front ++ byte ∷ []) (up_to text from at order)
+        ∙ append_assoc (take from text) piece (byte ∷ []) in
+    (done ++ (piece ++ run),
+      added_both (0x22 ∷ done) (piece ++ run) start before after has (added_both piece run before middle after first second),
+      subst (λ text. Quotes text (done ++ (piece ++ run))) (sym whole)
+        (quotes_both (take from text) (piece ++ byte ∷ []) done (piece ++ run) quoted
+          (quotes_both piece (byte ∷ []) piece run (quotes_itself piece good) (quotes_escape byte run fits))),
+      none_above done (piece ++ run) above (none_above piece run (itself_above piece good) fits.2))
+
+pub finishes : {E : Type 0} (text : List ℕ) (from : ℕ) (start before middle after : Formatter (List ℕ)) (result : Result ⊤ E)
+    → all_itself (drop from text) ≡ true → HasWritten (take from text) start before → Added (drop from text) before middle
+    → Added (0x22 ∷ []) middle after → result ≡ Ok tt → Writes (IsWritten text) start result after
+finishes text from start before middle after result good (done, has, quoted, above) first second fine =
+    let piece = drop from text in
+    let run = done ++ (piece ++ 0x22 ∷ []) in
+    let all = added_both (0x22 ∷ done) (piece ++ 0x22 ∷ []) start before after has
+      (added_both piece (0x22 ∷ []) before middle after first second) in
+    let joined : (rest : List ℕ) → run ++ rest ≡ (done ++ piece) ++ (0x22 ∷ rest) = λ rest.
+      ap (λ it. it ++ rest) (sym (append_assoc done piece (0x22 ∷ []))) ∙ append_assoc (done ++ piece) (0x22 ∷ []) rest in
+    let string : (rest : List ℕ) → IsString (run ++ rest) text rest = λ rest.
+      subst (λ list. IsString list text rest) (sym (joined rest))
+        (subst (λ text. IsString ((done ++ piece) ++ (0x22 ∷ rest)) text rest)
+          (append-nil (take from text ++ piece) ∙ take-append-drop from text)
+          (quotes_both (take from text) piece done piece quoted (quotes_itself piece good) (0x22 ∷ rest) [] rest (ends rest))) in
+    (fine, all.0, λ plain.
+      let there = all.1 plain in
+      (there.0, 0x22 ∷ run,
+        (run, refl, string, none_above done (piece ++ 0x22 ∷ []) above (none_above piece (0x22 ∷ []) (itself_above piece good) refl)),
+        there.1))

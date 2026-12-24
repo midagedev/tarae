@@ -1,4 +1,4 @@
-//! The JSON parser, which reads what any program sends to the daemon.
+//! The JSON parser, which reads what any program sends to the daemon, and the writer of strings.
 
 #![total]
 #![targets("aarch64-macos", "x86_64-linux")]
@@ -7,6 +7,8 @@
 // shared growtext
 // shared table
 // shared table_insert
+
+use std::fmt;
 
 // item tarae/src/json.rs MAX_DEPTH
 
@@ -17,6 +19,12 @@
 #[partial]
 #[never_panics]
 // item tarae/src/json.rs Value
+
+// item tarae/src/json.rs CONTROLS
+
+fn write_string(f: &mut fmt::Formatter<'_>, text: &str) -> fmt::Result
+    ensures { specs.Writes (specs.IsWritten text.now) f.old result f.new }
+// body tarae/src/json.rs
 
 #[partial]
 #[never_panics]
@@ -118,6 +126,7 @@ impl Parser<'_> {
             (text : List ℕ) → result ≡ Ok text
             → specs.IsString (drop (self.old.at + 1) self.old.text.now) text (specs.left self.new)
         }
+        ensures accepts { specs.Accepts self.old result self.new }
         ensures steps { specs.Steps self.old self.new }
     // body tarae/src/json.rs
 

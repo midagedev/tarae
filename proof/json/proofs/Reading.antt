@@ -5,7 +5,7 @@ from Rattle.core.specs.Text.Char use digit_value
 from Rattle.core.specs.Derive.Paths use nat-differ, nat-same
 from Rattle.core.specs.Traits.Cmp use is_eq, nat_cmp
 from Rattle.core.specs.Text.Utf8 use IsScalar
-from Rattle.json.specs use Answers, IsString, itself, Read, between, escape, unicode, from_unit, hex, hex_digit, is_next, left, low_half, next, second_escape
+from Rattle.json.specs use Answers, IsString, itself, Read, between, escape, unicode, from_unit, hex, hex_digit, is_itself, is_next, left, low_half, next, second_escape
 from Rattle.json.types use Parser
 from RattleGenerated.Prelude use
     inl, inr, ◌⊎◌, Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, leb, length, not, take, ◌++◌, ltb, refl, true, ◌&&◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌
@@ -182,9 +182,6 @@ plain byte (inr (inl is)) = grind only is
 plain byte (inr (inr is)) = grind only is
 
 -- ---- Strings
-
-abbrev pub is_itself : ℕ → Bool
-is_itself byte = leb 0x20 byte && not (eqb byte 0x22) && not (eqb byte 0x5c)
 
 abbrev pub itself_next : Option ℕ → Bool
 itself_next (Some byte) = is_itself byte

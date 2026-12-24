@@ -5,9 +5,10 @@ from Rattle.core.specs.Text.Utf8 use encode
 from Rattle.core.specs.Numbers.Decimal use AreDigits, value_after
 from Rattle.core.specs.Numbers.FloatText use binary64, float_of
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.std.specs.Fmt use Formatter
 from Rattle.json.types use Float, Negative, Number-Type, Parser, Unsigned
 from RattleIntegers.Integer use pos, ◌+ℤ◌
-from RattleGenerated.Prelude use Bool, Err, List, Ok, Option, Result, Some, [], cond, drop, eqb, false, leb, length, ltb, true, ◌&&◌, ◌||◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from RattleGenerated.Prelude use Bool, Err, List, Ok, Option, Result, Some, [], cond, drop, eqb, false, leb, length, ltb, not, true, ◌&&◌, ◌||◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
 from native.List use get_elem?
 from std.Option use none, some
 
@@ -152,3 +153,59 @@ pub data IsString : (list text rest : List ℕ) → Type 0 where
       → IsString (byte ∷ list) (byte ∷ text) rest
   escaped : (char : ℕ) (list next text rest : List ℕ) → escape list ≡ Some (char, next) → IsString next text rest
       → IsString (0x5c ∷ list) (encode char ++ text) rest
+
+-- If a string comes after the quote on which the parser stands, its text is the answer, and what follows it is left.
+abbrev pub Accepts : {E : Type 0} → (before : Parser) → Result (List ℕ) E → (after : Parser) → Type 0
+Accepts before result after =
+    (text rest : List ℕ) → IsString (drop (before.at + 1) before.text.now) text rest
+      → (result ≡ Ok text) × (left after ≡ rest)
+
+-- ---- What is written
+
+-- Nothing below a space: no line feed, no escape sequence of a terminal.
+abbrev pub no_control : List ℕ → Bool
+no_control [] = true
+no_control (byte ∷ rest) = leb 0x20 byte && no_control rest
+
+-- A quote and a string of JSON that is this text, whatever comes after it.
+abbrev pub IsWritten : (text bytes : List ℕ) → Type 0
+IsWritten text bytes =
+    (list : List ℕ) × (bytes ≡ 0x22 ∷ list) × ((rest : List ℕ) → IsString (list ++ rest) text rest)
+      × (no_control bytes ≡ true)
+
+-- It is no error, and bytes that fit were added to what `f` had. Only of a formatter without options, as `{}` gives it,
+-- does the library say what is added.
+abbrev pub Writes : {E : Type 0} (Fits : List ℕ → Type 0) (before : Formatter (List ℕ)) → Result (Unit {0}) E
+    → (after : Formatter (List ℕ)) → Type 0
+Writes Fits before result after =
+    (result ≡ Ok tt) × (after.out.new ≡ before.out.new)
+      × (before.is_plain ≡ true
+          → (after.is_plain ≡ true) × (bytes : List ℕ) × Fits bytes × (after.out.old ≡ before.out.old ++ bytes))
+
+-- ---- For the loop that writes
+
+abbrev pub is_itself : ℕ → Bool
+is_itself byte = leb 0x20 byte && not (eqb byte 0x22) && not (eqb byte 0x5c)
+
+abbrev pub all_itself : List ℕ → Bool
+all_itself [] = true
+all_itself (byte ∷ rest) = is_itself byte && all_itself rest
+
+abbrev pub Added : List ℕ → (before after : Formatter (List ℕ)) → Type 0
+Added bytes before after =
+    (after.out.new ≡ before.out.new)
+      × (before.is_plain ≡ true → (after.is_plain ≡ true) × (after.out.old ≡ before.out.old ++ bytes))
+
+-- `run` stands for `text`, whatever string follows.
+abbrev pub Quotes : (text run : List ℕ) → Type 0
+Quotes text run = (list tail rest : List ℕ) → IsString list tail rest → IsString (run ++ list) (text ++ tail) rest
+
+abbrev pub HasWritten : (text : List ℕ) (before after : Formatter (List ℕ)) → Type 0
+HasWritten text before after =
+    (run : List ℕ) × Added (0x22 ∷ run) before after × Quotes text run × (no_control run ≡ true)
+
+-- ---- For the loops that read
+
+-- If `list` is a string, what is left of it is the end of one.
+abbrev pub Remains : (list left : List ℕ) → Type 0
+Remains list left = (text rest : List ℕ) → IsString list text rest → (tail : List ℕ) × IsString left tail rest

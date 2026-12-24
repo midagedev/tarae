@@ -4,13 +4,18 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Between
 pub mod Reading
 pub mod Numbers
+pub mod Writing
+pub mod Strings
+pub mod Controls
 pub mod Table
 pub mod TableInsert
 
-from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌≤◌, ◌%◌
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌%◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Traits.Cmp use list_eq
 from Rattle.json.crate.needs use
+    write_string-loop-at-preserved-goal, write_string-loop-at-preserved-2-goal, write_string-index-requires-goal,
+    write_string-returns-goal,
     impl-Parser-digits-loop-self-init-goal,
     impl-Parser-digits-loop-self-preserved-goal,
     impl-Parser-digits-returns-clause-reads-goal,
@@ -25,22 +30,30 @@ from Rattle.json.crate.needs use
     impl-Parser-escape-returns-in_default-clause-reads-goal, impl-Parser-escape-returns-clause-reads-goal,
     impl-Parser-unicode-returns-clause-reads-goal, impl-Parser-hex4-returns-clause-reads-goal,
     impl-Parser-string-loop-self-2-preserved-goal, impl-Parser-string-returns-then-eat-clause-reads-goal,
+    impl-Parser-string-returns-then-eat-clause-accepts-goal, impl-Parser-string-returns-then-not-eat-clause-accepts-goal,
+    impl-Parser-string-returns-in_err-escape-clause-accepts-goal,
     impl-Parser-string-loop-self-preserved-goal, impl-Parser-hex4-loop-self-preserved-goal, impl-Parser-hex4-returns-else-digit-clause-reads-goal,
     impl-Parser-peek-returns-clause-between-goal, impl-Parser-peek-returns-clause-ends-goal,
     impl-Parser-peek-returns-clause-inside-goal, impl-Parser-peek-returns-goal, impl-Parser-word-returns-goal
 from Rattle.core.contracts use cmp-scalars-impl-PartialEq-for-u8-members, option-Option-impl-PartialEq-members
-from Rattle.json.specs use IsExponent, IsNumber, IsFraction, IsSign, IsWhole, Reads, SomeDigits, IsString, ends, escaped, escape, from_unit, hex, hex_digit, left, unicode
+from Rattle.core.specs.Text.Str use IsBoundary
+from Rattle.json.specs use Remains, Added, HasWritten, all_itself, IsExponent, IsNumber, IsFraction, IsSign, IsWhole, Reads, SomeDigits, IsString, ends, escaped, escape, from_unit, hex, hex_digit, is_itself, is_next, left, unicode
 use Rattle.json.types as types
-from Rattle.json.types use Negative, Number-Type, Unsigned
+from Rattle.json.types use Negative, Number-Type, Parser, Unsigned
 from Rattle.json.crate.closures use impl-Parser-hex4-closure-1-FnOnce-call_once-post, impl-Parser-string-closure-1-FnOnce-call_once-post
-from Rattle.json.crate.proofs.Reading use alone, asked, is_itself, one_byte, shorter, answered, finish, letter, plain, pair, scalar, simple, digits_agree, is_some_of, looked_up, on_digit, next_says, next_taken, one_digit, and_true, ahead, nothing, through, same_byte
+from Rattle.json.crate.proofs.Reading use alone, asked, itself_next, one_byte, shorter, answered, finish, letter, plain, pair, scalar, simple, digits_agree, is_some_of, looked_up, on_digit, next_says, next_taken, one_digit, and_true, ahead, nothing, through, same_byte
 from Rattle.json.crate.proofs.Numbers use
     digit_read, exponent_read, fraction_read, maybe_read, nothing_read, number_read, one_read, one_sign,
     sign_read, some_digits, stands_float, stands_negative, stands_unsigned, weaker, zero_read, tried_integer, tried_natural, IsSignOf, Tried
 from Rattle.core.specs.Numbers.Decimal use AreDigits
+from Rattle.json.crate.proofs.Strings use after_escape, no_escape, no_string, only_one, past_one, refused, then_remains
+from Rattle.json.crate.proofs.Controls use control
+from Rattle.json.crate.proofs.Writing use
+    Escapes, added, backslash, backspace, finishes, first_left, form_feed, goes_on, line_feed, no_error, none_left,
+    nothing_between, one_itself, quote, return, tab
 from Rattle.json.crate.proofs.Between use after_word, ascii_between, at_end, inside, peeked
 from RattleGenerated.Prelude use Bool, List, Ok, Result, [], ◌++◌, None, Option, Some, drop, eqb, length, inl, inr, refl, take, true, ◌&&◌, ◌∷◌, ◌≡◌, ◌⊎◌
-from native.List use length-drop
+from native.List use get_elem?, length-drop, take_of_length-le
 from Rattle.core.specs.Text.Utf8 use encode
 from std.List use append-nil, append_assoc
 from std.Path use ap, subst, sym, ◌∙◌
@@ -245,8 +258,10 @@ impl-Parser-string-loop-self-2-preserved known =
     let good = sym (asked (impl-Parser-string-closure-1-FnOnce-call_once-post (record {}) (record {})) _
         (λ byte answer post. string-post byte answer post) known.peek.result known.is_some_and.result
         known.is_some_and.ensures.value) ∙ known.loop-self-2-test.is in
-    let (after, _, so_far) = known.loop-self-2.invariant in
-    (omega only after, shorter list at known.peek.result known.peek.ensures.value good, one_byte list from at known.peek.result after known.peek.ensures.value good so_far)
+    let (after, _, so_far, remains) = known.loop-self-2.invariant in
+    (omega only after, shorter list at known.peek.result known.peek.ensures.value good, one_byte list from at known.peek.result after known.peek.ensures.value good so_far,
+      then_remains (drop from list) (drop at list) (drop (at + 1) list) remains
+        (past_one list at known.peek.result known.peek.ensures.value good))
 
 pub impl-Parser-string-returns-then-eat-clause-reads {𝓁} : impl-Parser-string-returns-then-eat-clause-reads-goal {𝓁}
 impl-Parser-string-returns-then-eat-clause-reads known text is =
@@ -265,6 +280,9 @@ impl-Parser-string-loop-self-preserved known =
     let out = known.loop-self.out in
     let before = known.args.self.old in
     let after = known.borrow-escape.new in
+    let list = known.loop-self.self.text.now in
+    let start = drop (before.at + 1) before.text.now in
+    let here_before : Parser = record { text = known.loop-self.self.text; at = known.loop-self-2.self-at } in
     let char = known.in_ok-escape.field-0 in
     let read = answered escape known.borrow-eat-2.new after known.escape.result char known.in_ok-escape.is
       known.escape.ensures.reads in
@@ -280,7 +298,46 @@ impl-Parser-string-loop-self-preserved known =
           ∙ ap (λ front. front ++ (encode char ++ text))
               (ap (λ run. out ++ run) (sym known.index.ensures.value) ∙ sym known.push_str.ensures.value)
           ∙ sym (append_assoc known.borrow-push_str.new (encode char) text)
-          ∙ ap (λ front. front ++ text) (sym known.put.ensures.value)) whole)
+          ∙ ap (λ front. front ++ text) (sym known.put.ensures.value)) whole,
+      then_remains start (left here_before) (left after)
+        (then_remains start (drop known.loop-self.self.at list) (left here_before) known.loop-self.invariant.2
+          known.loop-self-2.invariant.3)
+        (subst (λ list. Remains list (left after)) (sym backslash)
+          (after_escape (left known.borrow-eat-2.new) (left after) char read)))
+
+pub impl-Parser-string-returns-then-eat-clause-accepts {𝓁} : impl-Parser-string-returns-then-eat-clause-accepts-goal {𝓁}
+impl-Parser-string-returns-then-eat-clause-accepts known text rest string =
+    let mine = impl-Parser-string-returns-then-eat-clause-reads known known.borrow-push_str.new refl in
+    let same = only_one (drop (known.args.self.old.at + 1) known.args.self.old.text.now) known.borrow-push_str.new
+      (left known.args.self.new) text rest mine string in
+    (ap Ok same.0, same.1)
+
+pub impl-Parser-string-returns-then-not-eat-clause-accepts {𝓁} : impl-Parser-string-returns-then-not-eat-clause-accepts-goal {𝓁}
+impl-Parser-string-returns-then-not-eat-clause-accepts known text rest string =
+    let list = known.loop-self.self.text.now in
+    let at = known.loop-self-2.self-at in
+    let stopped = sym (asked (impl-Parser-string-closure-1-FnOnce-call_once-post (record {}) (record {})) _
+        (λ byte answer post. string-post byte answer post) known.peek.result known.is_some_and.result
+        known.is_some_and.ensures.value) ∙ known.loop-self-2-test.is in
+    let (middle, there) = known.loop-self.invariant.2 text rest string in
+    let (tail, here) = known.loop-self-2.invariant.3 middle rest there in
+    absurd (no_string list at tail rest (ap itself_next (sym known.peek.ensures.value) ∙ stopped)
+      (known.eat.ensures.says ∙ known.if-eat.is)
+      (ap (λ it. is_next 0x5c (left it)) (sym (known.eat.ensures.stays known.if-eat.is))
+        ∙ known.eat-2.ensures.says ∙ known.if-not-eat.is)
+      here)
+
+pub impl-Parser-string-returns-in_err-escape-clause-accepts {𝓁} : impl-Parser-string-returns-in_err-escape-clause-accepts-goal {𝓁}
+impl-Parser-string-returns-in_err-escape-clause-accepts known text rest string =
+    let more = left known.borrow-eat-2.new in
+    let backslash : drop known.loop-self-2.self-at known.loop-self.self.text.now ≡ 0x5c ∷ more =
+      ap left (sym (known.eat.ensures.stays known.if-eat.is)) ∙ known.eat-2.ensures.takes known.if-not-eat.is in
+    let (middle, there) = known.loop-self.invariant.2 text rest string in
+    let (tail, here) = known.loop-self-2.invariant.3 middle rest there in
+    absurd (no_escape more tail rest
+      (refused escape known.borrow-eat-2.new known.borrow-escape.new known.escape.result known.in_err-escape.field-0
+        known.in_err-escape.is known.escape.ensures.reads)
+      (subst (λ list. IsString list tail rest) backslash here))
 
 -- ---- Numbers
 
@@ -448,3 +505,104 @@ impl-Parser-number-returns-clause-reads known number is =
                 same))
       | inr way ↦ absurd (grind only (is, way.value-is))
     ]
+
+-- ---- Writing
+
+pub write_string-loop-at-preserved {𝓁} : write_string-loop-at-preserved-goal {𝓁}
+write_string-loop-at-preserved known =
+    let text = known.args.text.now in
+    let count = known.loop-at.at-iterator.count in
+    let byte = known.in-Some.field-0.1.now in
+    let (order, inside, source, cut, good, written) = known.loop-at.invariant in
+    let next : known.loop-at.at-iterator.source ≡ byte ∷ known.borrow-next.new.source =
+      grind_qf only (known.next.ensures.value, known.in-Some.is) in
+    let (is, rest, more) = first_left text count byte known.borrow-next.new.source (sym source ∙ next) in
+    let counted : known.borrow-next.new.count ≡ count + 1 =
+      grind_qf only (known.next.ensures.value, known.in-Some.is, known.ranges.text-facts, known.target-width, more) in
+    let fine : is_itself byte ≡ true = grind_qf only (known.in_default.is, known.not-then-byte-ge0.branch) in
+    (omega only (order, counted), omega only (more, counted), rest ∙ ap (λ n. drop n text) (sym counted), cut,
+      ap (λ n. all_itself (drop known.loop-at.from (take n text))) counted
+        ∙ one_itself text known.loop-at.from count byte order is fine good,
+      written)
+
+pub write_string-index-requires {𝓁} : write_string-index-requires-goal {𝓁}
+write_string-index-requires known =
+    let text = known.args.text.now in
+    let count = known.loop-at.at-iterator.count in
+    let byte = known.in-Some.field-0.1.now in
+    let (order, inside, source, cut, good, written) = known.loop-at.invariant in
+    let next : known.loop-at.at-iterator.source ≡ byte ∷ known.borrow-next.new.source =
+      grind_qf only (known.next.ensures.value, known.in-Some.is) in
+    let here : known.in-Some.field-0.0 ≡ count = grind_qf only (known.next.ensures.value, known.in-Some.is) in
+    let (is, rest, more) = first_left text count byte known.borrow-next.new.source (sym source ∙ next) in
+    let small : byte < 128 = grind_qf only (known.after-match-byte.branch) in
+    subst (λ at. (known.loop-at.from ≤ at) × IsBoundary text known.loop-at.from × IsBoundary text at) (sym here)
+      (order, cut, (ascii_between text count byte known.as_bytes.ensures.is_utf8 is small).0)
+
+pub write_string-loop-at-preserved-2 {𝓁} : write_string-loop-at-preserved-2-goal {𝓁}
+write_string-loop-at-preserved-2 known =
+    let text = known.args.text.now in
+    let from = known.loop-at.from in
+    let count = known.loop-at.at-iterator.count in
+    let byte = known.in-Some.field-0.1.now in
+    let escape = known.after-match-byte.escape.now in
+    let (order, inside, source, cut, good, written) = known.loop-at.invariant in
+    let next : known.loop-at.at-iterator.source ≡ byte ∷ known.borrow-next.new.source =
+      grind_qf only (known.next.ensures.value, known.in-Some.is) in
+    let here : known.in-Some.field-0.0 ≡ count = grind_qf only (known.next.ensures.value, known.in-Some.is) in
+    let (is, rest, more) = first_left text count byte known.borrow-next.new.source (sym source ∙ next) in
+    let counted : known.borrow-next.new.count ≡ count + 1 =
+      grind_qf only (known.next.ensures.value, known.in-Some.is, known.ranges.text-facts, known.target-width, more) in
+    let after : known.from.result ≡ count + 1 = known.from.is ∙ ap (λ n. n + 1) here in
+    let fits : Escapes byte escape = elim known.after-match-byte.branch [
+      | inl way ↦ subst (λ n. Escapes n escape) (sym way.in_34.is)
+          (subst (λ it. Escapes 34 it.now) (sym way.escape-is) quote)
+      | inr (inl way) ↦ subst (λ n. Escapes n escape) (sym way.in_92.is)
+          (subst (λ it. Escapes 92 it.now) (sym way.escape-is) backslash)
+      | inr (inr (inl way)) ↦ subst (λ n. Escapes n escape) (sym way.in_8.is)
+          (subst (λ it. Escapes 8 it.now) (sym way.escape-is) backspace)
+      | inr (inr (inr (inl way))) ↦ subst (λ n. Escapes n escape) (sym way.in_12.is)
+          (subst (λ it. Escapes 12 it.now) (sym way.escape-is) form_feed)
+      | inr (inr (inr (inr (inl way)))) ↦ subst (λ n. Escapes n escape) (sym way.in_10.is)
+          (subst (λ it. Escapes 10 it.now) (sym way.escape-is) line_feed)
+      | inr (inr (inr (inr (inr (inl way))))) ↦ subst (λ n. Escapes n escape) (sym way.in_13.is)
+          (subst (λ it. Escapes 13 it.now) (sym way.escape-is) return)
+      | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ subst (λ n. Escapes n escape) (sym way.in_9.is)
+          (subst (λ it. Escapes 9 it.now) (sym way.escape-is) tab)
+      | inr (inr (inr (inr (inr (inr (inr way)))))) ↦ subst (λ it. Escapes byte it.now) (sym way.escape-is)
+          (control {𝓁} byte way.start.result way.index-escape.result.now (omega only (way.if-byte-le31.is))
+            (way.start.is ∙ ap (λ n. n * 6) way.from.ensures.value) way.index-escape.ensures.value)
+    ] in
+    let piece : known.index.result.now ≡ drop from (take count text) =
+      known.index.ensures.value ∙ ap (λ n. drop from (take n text)) here in
+    let whole = goes_on text from count byte escape known.args.f.old known.loop-at.f known.borrow-write_str-2.new
+      known.borrow-write_str-3.new order is good fits written
+      (subst (λ piece. Added piece known.loop-at.f known.borrow-write_str-2.new) piece
+        (added known.index.result.now known.loop-at.f known.borrow-write_str-2.new known.write_str-2.result
+          known.write_str-2.ensures.value))
+      (added escape known.borrow-write_str-2.new known.borrow-write_str-3.new known.write_str-3.result
+        known.write_str-3.ensures.value) in
+    let same : known.from.result ≡ known.borrow-next.new.count = after ∙ sym counted in
+    (omega only same, omega only (more, counted), rest ∙ ap (λ n. drop n text) (sym counted),
+      subst (IsBoundary text) (sym after) (ascii_between text count byte known.as_bytes.ensures.is_utf8 is fits.3).1,
+      ap (λ n. all_itself (drop known.from.result (take n text))) (sym same)
+        ∙ ap all_itself (nothing_between text known.from.result),
+      subst (λ n. HasWritten (take n text) known.args.f.old known.borrow-write_str-3.new) (sym after) whole)
+
+pub write_string-returns {𝓁} : write_string-returns-goal {𝓁}
+write_string-returns known =
+    let text = known.args.text.now in
+    let from = known.loop-at.from in
+    let count = known.loop-at.at-iterator.count in
+    let (order, inside, source, cut, good, written) = known.loop-at.invariant in
+    let none : known.loop-at.at-iterator.source ≡ [] = grind_qf only (known.next.ensures.value, known.in-None.is) in
+    let all : take count text ≡ text = take_of_length-le text (none_left text count (sym source ∙ none)) in
+    finishes text from known.args.f.old known.loop-at.f known.borrow-write_str-4.new known.args.f.new
+      known.write_str-5.result
+      (ap (λ text. all_itself (drop from text)) (sym all) ∙ good) written
+      (subst (λ piece. Added piece known.loop-at.f known.borrow-write_str-4.new) known.index-2.ensures.value
+        (added known.index-2.result.now known.loop-at.f known.borrow-write_str-4.new known.write_str-4.result
+          known.write_str-4.ensures.value))
+      (added (0x22 ∷ []) known.borrow-write_str-4.new known.args.f.new known.write_str-5.result known.write_str-5.ensures.value)
+      (no_error (0x22 ∷ []) known.borrow-write_str-4.new known.args.f.new known.write_str-5.result
+        known.write_str-5.ensures.value)

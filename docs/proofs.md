@@ -48,7 +48,8 @@ A proof of a function also means that it doesn't panic: no index out of range, n
 | `lists::keep`, in tarae-vt | it does what the library's `Vec::retain` promises: the closure is asked about each item once, in order, and exactly those stay for which it said yes, in the order they had. The crates that use it have a stand-in with the same contract |
 | `to_base64`, `base64`, `text_field`, in tarae-vt | what is written is the base64 of the bytes as RFC 4648 has it, and what is read is what the letters stand for: nothing if a byte is no letter, a letter is left over or there are more than two `=`. What was written is read back as it was: `comes_back` in `proof/base64/proofs/Back.antt`. A field gives a text exactly if it is UTF-8, not too long and without control characters. That a checkpoint puts the message in and takes it out at the right places is tested, not proved |
 | `json::parse` and what it calls | no text makes it panic: it never cuts a character in two, reads past the end or nests deeper than `MAX_DEPTH`. Its scanners also always end. That the parser itself ends is not proved, nor that the values of arrays and objects are the right ones |
-| `Parser::string`, `escape`, `unicode`, `hex4` | a string that the parser accepts is JSON's, and what it gives is that string's text: each byte as itself, each escape as its character, two halves of a surrogate pair as one. `escape`, `unicode` and `hex4` also refuse only what is none; that `string` refuses only what is no string is tested, not proved |
+| `Parser::string`, `escape`, `unicode`, `hex4` | a string that the parser accepts is JSON's, and what it gives is that string's text: each byte as itself, each escape as its character, two halves of a surrogate pair as one. All four refuse only what is none |
+| `json::write_string` | what it writes is a string of JSON that stands for exactly this text, whatever comes after it, and there is no control character in it: no line feed and no escape sequence of a terminal. It gives no error of its own. What is added is only said for a formatter without options, as `{}` gives it. That the rest of the writer puts commas, brackets and keys at the right places is tested, not proved |
 | `Queue`, all of it: what waits for the keeper's socket | what is still to be sent is exactly what was pushed, in order, without what was sent: nothing is lost, doubled or moved, however little the socket takes at a time. Only a size of the terminal is taken back, whole and before any of it is sent, and the count of the bytes that wait is right. Input goes in as frames of `INPUT` that together hold exactly its bytes, in order, each of them no longer than a keeper accepts. That `Link` calls it as it should is tested, not proved |
 | `wire::order`, `sizes`, `count`: what is inside of the frames between the daemon and a keeper | a size, with or without pixels, a signal, also a negative one, and a count are read as they were written. A keeper ignores a kind that it doesn't know and a size or signal of another length, and nothing else. That `Link` and the keeper call these as they should is tested, not proved |
 | `pixels_to_set` in the keeper | after the two frames of a size in pixels the terminal has both the cells and the pixels, whatever it had before; a plain size other than the one remembered sets the pixels to 0; the cells are right after each: `proof/talk/proofs/Told.antt`, a model of the terminal in which setting a size doesn't fail |
@@ -56,7 +57,7 @@ A proof of a function also means that it doesn't panic: no index out of range, n
 | `Parser::number` and what it calls | what it accepts is a number of JSON, and what it gives is worth what the text says: an integer from -2^63 to 2^64 - 1 is exact, but for -0, and anything else is the finite `f64` that is nearest. That it refuses only what is none is tested, not proved |
 | `resume::read` and what it calls | no report of OSC 7577 makes it panic, and it always ends. What it accepts ends in the SHA-256 of what stands before it and the token, is at most a minute old or ahead, and names one process, once. A command from it has at most `MAX_ARGUMENTS` words without control characters, and starts with an absolute path or a name that is no option; a report never both sets and clears one. `sha256` is the hash of FIPS 180-4, as `proof/shared/Sha256.antt` writes it down. That nothing is refused that the protocol allows, and that unknown needs are, is tested, not proved |
 
-Each of them was also broken on purpose, in 527 places altogether that `proof/*/broken` lists, and the proof of the
+Each of them was also broken on purpose, in 537 places altogether that `proof/*/broken` lists, and the proof of the
 broken code was refused each time: a contract that says nothing would have let it pass.
 
 ## Assumed
@@ -86,19 +87,14 @@ broken code was refused each time: a contract that says nothing would have let i
 
 ## Tested, not proved
 
-What the JSON parser makes of arrays and objects, and what the writer gives (against `serde_json`, with random and broken input), what the scanner's
+What the JSON parser makes of arrays and objects, and what the writer makes of numbers, arrays and objects (against `serde_json`, with random and broken input), what the scanner's
 replies say and which titles, folders and notifications it gives, how a report of OSC 7501 is taken apart and kept, that a checkpoint brings back what a program and its shell had said (random reports), the snapshots, and the decisions of the keeper, the daemon and the link between them.
 
 ## What stands in the way
 
-- **The values of JSON's arrays and objects.** Rattle's specs can't look into a type that contains itself through a
-  `BTreeMap`. `Value` holds a `Table`, which a contract sees as that map; whether it can be done with the table's own list was
-  not tried yet. In the first of these a spec can name `Leaf`, in the second it is not there:
-
-  ```rust
-  pub enum Tree { Leaf(u8), Node(Vec<Tree>) }
-  pub enum Tree { Leaf(u8), Node(BTreeMap<u8, Tree>) }
-  ```
+- **The values of JSON's arrays and objects** are not stated yet. A spec can't look into a type that contains itself through
+  another generic type, as `Value` does through `Table`, unless the type has a `Model`. With one that gives `Value` a data
+  type of the specs a small example works; the parser's contracts are not written with it.
 
 - **That the JSON parser ends.** It drops what it has read when the text turns out wrong, and for a type that contains
   itself through a `Vec` Rattle derives no drop that is known to end. The parser is `#[partial]` for that.

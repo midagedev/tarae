@@ -257,11 +257,19 @@ fn write_float(f: &mut fmt::Formatter<'_>, value: f64) -> fmt::Result {
     }
 }
 
+/// What stands for each control character in a string that has no letter of its own, six bytes for each.
+const CONTROLS: &str = concat!(
+    "\\u0000\\u0001\\u0002\\u0003\\u0004\\u0005\\u0006\\u0007",
+    "\\u0008\\u0009\\u000a\\u000b\\u000c\\u000d\\u000e\\u000f",
+    "\\u0010\\u0011\\u0012\\u0013\\u0014\\u0015\\u0016\\u0017",
+    "\\u0018\\u0019\\u001a\\u001b\\u001c\\u001d\\u001e\\u001f",
+);
+
 fn write_string(f: &mut fmt::Formatter<'_>, text: &str) -> fmt::Result {
-    f.write_char('"')?;
+    f.write_str("\"")?;
     // Where what is not written yet starts.
     let mut from = 0;
-    for (at, byte) in text.bytes().enumerate() {
+    for (at, &byte) in text.as_bytes().iter().enumerate() {
         let escape = match byte {
             b'"' => "\\\"",
             b'\\' => "\\\\",
@@ -270,19 +278,18 @@ fn write_string(f: &mut fmt::Formatter<'_>, text: &str) -> fmt::Result {
             b'\n' => "\\n",
             b'\r' => "\\r",
             b'\t' => "\\t",
-            0x00..=0x1f => "",
+            0x00..=0x1f => {
+                let start = usize::from(byte) * 6;
+                &CONTROLS[start..start + 6]
+            }
             _ => continue,
         };
         f.write_str(&text[from..at])?;
+        f.write_str(escape)?;
         from = at + 1;
-        if escape.is_empty() {
-            write!(f, "\\u{byte:04x}")?;
-        } else {
-            f.write_str(escape)?;
-        }
     }
     f.write_str(&text[from..])?;
-    f.write_char('"')
+    f.write_str("\"")
 }
 
 /// On one line, without spaces.

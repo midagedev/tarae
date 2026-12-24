@@ -1,0 +1,164 @@
+-- A list of bytes is one string at most, and the parser finds it: so what is written is read back.
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.core.specs.Text.Utf8 use encode
+from Rattle.json.crate.proofs.Reading use ahead, itself_next, nothing
+from Rattle.json.specs use
+    Accepts, Answers, IsString, IsWritten, Remains, ends, escape, escaped, is_itself, is_next, itself, left
+from Rattle.json.types use Parser
+from RattleGenerated.Prelude use
+    Err, List, None, Ok, Option, Result, Some, [], drop, false, inl, inr, not, refl, true, ◌++◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from native.List use drop-drop, get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- The three ways, with equations.
+abbrev End : (list text rest : List ℕ) → Type 0
+End list text rest = (list ≡ 0x22 ∷ rest) × (text ≡ [])
+
+abbrev Itself : (list text rest : List ℕ) → Type 0
+Itself list text rest =
+    (byte : ℕ) × (more tail : List ℕ) × (list ≡ byte ∷ more) × (text ≡ byte ∷ tail) × (is_itself byte ≡ true)
+      × IsString more tail rest
+
+abbrev Escaped : (list text rest : List ℕ) → Type 0
+Escaped list text rest =
+    (char : ℕ) × (more next tail : List ℕ) × (list ≡ 0x5c ∷ more) × (text ≡ encode char ++ tail)
+      × (escape more ≡ Some (char, next)) × IsString next tail rest
+
+ways : (list text rest : List ℕ) → IsString list text rest
+    → End list text rest ⊎ (Itself list text rest ⊎ Escaped list text rest)
+ways _ _ _ (ends rest) = inl (refl, refl)
+ways _ _ _ (itself byte list text rest large not_quote not_backslash string) =
+    let fine : is_itself byte ≡ true = grind only (large, not_quote, not_backslash) in
+    inr (inl (byte, list, text, refl, refl, fine, string))
+ways _ _ _ (escaped char list next text rest reads string) =
+    inr (inr (char, list, next, text, refl, refl, reads, string))
+
+same_escape : (list : List ℕ) (char other : ℕ) (next after : List ℕ) → escape list ≡ Some (char, next)
+    → escape list ≡ Some (other, after) → (char ≡ other) × (next ≡ after)
+same_escape list char other next after one two =
+    let both : ◌≡◌ {A = Option (ℕ × List ℕ)} (Some (char, next)) (Some (other, after)) = sym one ∙ two in
+    (cc only both, cc only both)
+
+pub only_one : (list text rest other after : List ℕ) → IsString list text rest → IsString list other after
+    → (text ≡ other) × (rest ≡ after)
+only_one _ _ _ other after (ends rest) second = elim (ways (0x22 ∷ rest) other after second) [
+  | inl way ↦ (sym way.1, cc only (way.0))
+  | inr (inl (byte, _, _, is, _, fine, _)) ↦
+      let quote : 0x22 ≡ byte = cc only is in
+      absurd (grind only (quote, fine))
+  | inr (inr (_, _, _, _, is, _, _, _)) ↦
+      let same : ◌≡◌ {A = ℕ} 0x22 0x5c = cc only is in
+      absurd (omega only same)
+]
+only_one _ _ _ other after (itself byte list text rest large not_quote not_backslash string) second =
+    elim (ways (byte ∷ list) other after second) [
+      | inl way ↦ absurd (not_quote (cc only (way.0)))
+      | inr (inl (_, more, tail, is, gives, _, later)) ↦
+          let there = only_one list text rest tail after string
+            (subst (λ list. IsString list tail after) (sym (cc only is)) later) in
+          (cc only (there.0, is, gives), there.1)
+      | inr (inr (_, _, _, _, is, _, _, _)) ↦ absurd (not_backslash (cc only is))
+    ]
+only_one _ _ _ other after (escaped char list next text rest reads string) second =
+    elim (ways (0x5c ∷ list) other after second) [
+      | inl (is, _) ↦
+          let same : ◌≡◌ {A = ℕ} 0x5c 0x22 = cc only is in
+          absurd (omega only same)
+      | inr (inl (byte, _, _, is, _, fine, _)) ↦
+          let backslash : 0x5c ≡ byte = cc only is in
+          absurd (grind only (backslash, fine))
+      | inr (inr (char_2, more, next_2, tail, is, gives, reads_2, later)) ↦
+          let list_same : list ≡ more = cc only is in
+          let (char_same, next_same) = same_escape list char char_2 next next_2 reads (ap escape list_same ∙ reads_2) in
+          let there = only_one next text rest tail after string
+            (subst (λ list. IsString list tail after) (sym next_same) later) in
+          (ap (λ char. encode char ++ text) char_same ∙ ap (λ text. encode char_2 ++ text) there.0 ∙ sym gives, there.1)
+    ]
+
+-- ---- What is left stays the end of a string
+
+pub after_itself : (list : List ℕ) (byte : ℕ) (more : List ℕ) → list ≡ byte ∷ more → is_itself byte ≡ true
+    → Remains list more
+after_itself list byte more first fine text rest string = elim (ways list text rest string) [
+  | inl (is, _) ↦
+      let quote : byte ≡ 0x22 = cc only (first, is) in
+      absurd (grind only (quote, fine))
+  | inr (inl (_, _, tail, is, _, _, later)) ↦ (tail, subst (λ list. IsString list tail rest) (cc only (first, is)) later)
+  | inr (inr (_, _, _, _, is, _, _, _)) ↦
+      let backslash : byte ≡ 0x5c = cc only (first, is) in
+      absurd (grind only (backslash, fine))
+]
+
+pub past_one : (list : List ℕ) (at : ℕ) (got : Option ℕ) → got ≡ get_elem? list at → itself_next got ≡ true
+    → Remains (drop at list) (drop (at + 1) list)
+past_one list at None is good = absurd (cc only good)
+past_one list at (Some byte) is good =
+    after_itself (drop at list) byte (drop (at + 1) list) (ahead list at byte (sym is)) good
+
+pub after_escape : (more next : List ℕ) (char : ℕ) → escape more ≡ Some (char, next) → Remains (0x5c ∷ more) next
+after_escape more next char reads text rest string = elim (ways (0x5c ∷ more) text rest string) [
+  | inl (is, _) ↦
+      let same : ◌≡◌ {A = ℕ} 0x5c 0x22 = cc only is in
+      absurd (omega only same)
+  | inr (inl (byte, _, _, is, _, fine, _)) ↦
+      let backslash : 0x5c ≡ byte = cc only is in
+      absurd (grind only (backslash, fine))
+  | inr (inr (char_2, more_2, next_2, tail, is, _, reads_2, later)) ↦
+      let list_same : more ≡ more_2 = cc only is in
+      let (_, next_same) = same_escape more char char_2 next next_2 reads (ap escape list_same ∙ reads_2) in
+      (tail, subst (λ list. IsString list tail rest) (sym next_same) later)
+]
+
+pub no_escape : (more text rest : List ℕ) → escape more ≡ None → IsString (0x5c ∷ more) text rest → ⊥
+no_escape more text rest refused string = elim (ways (0x5c ∷ more) text rest string) [
+  | inl (is, _) ↦
+      let same : ◌≡◌ {A = ℕ} 0x5c 0x22 = cc only is in
+      absurd (omega only same)
+  | inr (inl (byte, _, _, is, _, fine, _)) ↦
+      let backslash : 0x5c ≡ byte = cc only is in
+      absurd (grind only (backslash, fine))
+  | inr (inr (char, more_2, next, _, is, _, reads, _)) ↦
+      let list_same : more ≡ more_2 = cc only is in
+      let both : ◌≡◌ {A = Option (ℕ × List ℕ)} None (Some (char, next)) = sym refused ∙ ap escape list_same ∙ reads in
+      absurd (cc only both)
+]
+
+-- Neither a byte that stands for itself, nor a quote, nor a backslash: the end of the text or a control character.
+pub no_string : (list : List ℕ) (at : ℕ) (text rest : List ℕ) → itself_next (get_elem? list at) ≡ false
+    → is_next 0x22 (drop at list) ≡ false → is_next 0x5c (drop at list) ≡ false → IsString (drop at list) text rest → ⊥
+no_string list at text rest not_itself not_quote not_backslash string = elim (ways (drop at list) text rest string) [
+  | inl (is, _) ↦
+      let same : is_next 0x22 (drop at list) ≡ true = ap (is_next 0x22) is in
+      absurd (cc only (not_quote, same))
+  | inr (inl (byte, more, _, is, _, fine, _)) ↦ here byte more is fine (get_elem? list at) refl
+  | inr (inr (_, _, _, _, is, _, _, _)) ↦
+      let same : is_next 0x5c (drop at list) ≡ true = ap (is_next 0x5c) is in
+      absurd (cc only (not_backslash, same))
+]
+  where
+    here : (byte : ℕ) (more : List ℕ) → drop at list ≡ byte ∷ more → is_itself byte ≡ true
+        → (got : Option ℕ) → get_elem? list at ≡ got → ⊥
+    here byte more is fine None got = absurd (cc only (sym is ∙ nothing list at got))
+    here byte more is fine (Some first) got =
+        let same : byte ≡ first = cc only (sym is ∙ ahead list at first got) in
+        absurd (cc only (sym fine ∙ ap is_itself same ∙ sym (ap itself_next got) ∙ not_itself))
+
+pub then_remains : (list middle end : List ℕ) → Remains list middle → Remains middle end → Remains list end
+then_remains list middle end first second text rest string =
+    let there = first text rest string in
+    second there.0 rest there.1
+
+pub refused : {E : Type 0} (read : List ℕ → Option (ℕ × List ℕ)) (before after : Parser) (result : Result ℕ E) (error : E)
+    → result ≡ Err error → Answers read before result after → read (left before) ≡ None
+refused read before after result error is answers = subst (λ result. Answers read before result after) is answers
+
+-- ---- There and back
+
+-- Where the parser stands on a string that was written, whatever comes after it, it gives that text and leaves the rest.
+pub read_back : {E : Type 0} (text bytes rest : List ℕ) (before after : Parser) (result : Result (List ℕ) E)
+    → IsWritten text bytes → left before ≡ bytes ++ rest → Accepts before result after
+    → (result ≡ Ok text) × (left after ≡ rest)
+read_back text bytes rest before after result (list, is, string, _) stands accepts =
+    let past : drop (before.at + 1) before.text.now ≡ list ++ rest =
+      sym (drop-drop 1 before.at before.text.now) ∙ ap (drop 1) (stands ∙ ap (λ bytes. bytes ++ rest) is) in
+    accepts text rest (subst (λ list. IsString list text rest) (sym past) (string rest))

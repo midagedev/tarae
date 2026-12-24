@@ -3,11 +3,23 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.json.crate.given use
     impl-Parser-array-given, impl-Parser-digits-given, impl-Parser-hex4-given, impl-Parser-object-given, impl-Parser-space-given,
-    impl-Parser-string-given
+    impl-Parser-string-given, write_string-given
 from Rattle.core.specs.Numbers.Decimal use AreDigits
-from Rattle.json.specs use Good, IsString, Reads, Steps, hex, left
+from Rattle.json.specs use Good, IsString, Reads, Remains, Steps, hex, left
+from Rattle.core.specs.Text.Str use IsBoundary
+from Rattle.json.specs use Added, HasWritten, all_itself
 from Prim.Native.Nat use ℕ, ◌+◌
-from RattleGenerated.Prelude use List, drop, length, take, ◌++◌, ◌-◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌
+from RattleGenerated.Prelude use List, drop, length, take, ◌++◌, ◌-◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, true
+
+-- What is written stands for the text up to `from`, and from there on nothing needs an escape.
+abbrev pub write_string {𝓁} : write_string-given {𝓁, _}
+write_string = record {
+  loop-at = λ now.
+      (now.from ≤ now.at-iterator.count) × (now.at-iterator.count ≤ length now.text.now)
+      × (now.at-iterator.source ≡ drop now.at-iterator.count now.text.now) × IsBoundary now.text.now now.from
+      × (all_itself (drop now.from (take now.at-iterator.count now.text.now)) ≡ true)
+      × HasWritten (take now.from now.text.now) now.args.f.old now.f.old;
+}
 
 abbrev pub impl-Parser-space {𝓁} : impl-Parser-space-given {𝓁, _}
 impl-Parser-space = record {
@@ -25,12 +37,14 @@ abbrev pub impl-Parser-string {𝓁} : impl-Parser-string-given {𝓁, _}
 impl-Parser-string = record {
   loop-self = λ now. Steps now.args.self.old now.self.old
       × ((text rest : List ℕ) → IsString (left now.self.old) text rest
-        → IsString (drop (now.args.self.old.at + 1) now.args.self.old.text.now) (now.out ++ text) rest);
+        → IsString (drop (now.args.self.old.at + 1) now.args.self.old.text.now) (now.out ++ text) rest)
+      × Remains (drop (now.args.self.old.at + 1) now.args.self.old.text.now) (left now.self.old);
   loop-self-measure = λ now. length now.self.text.now - now.self.at;
   loop-self-2 = λ now. (now.from ≤ now.self.old.at) × (now.self.old.at ≤ length now.self.old.text.now)
       × ((text rest : List ℕ) → IsString (left now.self.old) text rest
         → IsString (drop now.from now.self.old.text.now)
-            (drop now.from (take now.self.old.at now.self.old.text.now) ++ text) rest);
+            (drop now.from (take now.self.old.at now.self.old.text.now) ++ text) rest)
+      × Remains (drop now.from now.self.old.text.now) (left now.self.old);
   loop-self-2-measure = λ now. length now.self.text.now - now.self.at;
 }
 

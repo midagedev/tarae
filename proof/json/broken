@@ -41,3 +41,13 @@ number: Ok(Number::Negative(value)) @@ Ok(Number::Negative(-1))
 number: Ok(Number::Unsigned(value)) @@ Ok(Number::Unsigned(0))
 number: if self.at == whole { @@ if self.at != whole {
 number: Ok(value) if value != 0 => @@ Ok(value) if value != 1 =>
+string: byte >= 0x20 && @@ byte > 0x20 &&
+string: if self.eat(b'"') @@ if self.eat(b'\'')
+write_string: from = at + 1; @@ from = at + 2;
+write_string: b'\\' => "\\\\" @@ b'\\' => "\\"
+write_string: b'"' => "\\\"" @@ b'"' => "\""
+write_string: 0x00..=0x1f => @@ 0x00..=0x1e =>
+write_string: text[from..at] @@ text[0..at]
+write_string: usize::from(byte) * 6 @@ usize::from(byte ^ 1) * 6
+write_string: start + 6] @@ start + 5]
+write_string: b'\r' => "\\r" @@ b'\r' => "\\n"

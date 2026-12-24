@@ -1,0 +1,53 @@
+-- What the text of the control characters holds.
+from RattleGenerated.Prelude use ThisTarget
+mod Controls {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌
+from Rattle.json.crate.contracts {𝓁} use CONTROLS-value
+from Rattle.json.crate.proofs.Writing use Escapes
+from RattleGenerated.Prelude use List, drop, refl, take, ◌≡◌, ⊤
+from native.List use drop-drop, drop-take
+from native.Nat use zero-add
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- Six bytes for each of so many characters, from `first` on.
+abbrev Holds : (count first : ℕ) → List ℕ → Type 0
+Holds zero _ _ = ⊤
+Holds (suc count) first list = Escapes first (take 6 list) × Holds count (suc first) (drop 6 list)
+
+holds : Holds 32 0 CONTROLS-value.now
+holds =
+    ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega),
+    ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega),
+    ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega),
+    ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega),
+    ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega),
+    ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega),
+    ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega),
+    ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega),
+    ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega),
+    ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega),
+    ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega), tt))))))))))))))))))))))))))))))))
+
+nth : (count first at : ℕ) (list : List ℕ) → Holds count first list → at < count
+    → Escapes (first + at) (take 6 (drop (at * 6) list))
+nth zero first at list _ small = absurd (omega only small)
+nth (suc count) first zero list each _ =
+    let same : first ≡ first + 0 = omega in
+    subst (λ n. Escapes n (take 6 list)) same each.0
+nth (suc count) first (suc at) list each small =
+    let same : suc first + at ≡ first + suc at = omega in
+    let there : 6 + at * 6 ≡ suc at * 6 = omega in
+    subst (λ n. Escapes n (take 6 (drop (suc at * 6) list))) same
+      (subst (λ run. Escapes (suc first + at) (take 6 run)) (drop-drop (at * 6) 6 list ∙ ap (λ n. drop n list) there)
+        (nth count (suc first) at (drop 6 list) each.1 (omega only small)))
+
+pub control : (byte start : ℕ) (run : List ℕ) → byte < 32 → start ≡ byte * 6
+    → run ≡ drop start (take (start + 6) CONTROLS-value.now) → Escapes byte run
+control byte start run small at is =
+    let six : (start + 6) - start ≡ 6 = omega in
+    let whole : run ≡ take 6 (drop (byte * 6) CONTROLS-value.now) =
+      is ∙ drop-take start (start + 6) CONTROLS-value.now ∙ ap (λ n. take n (drop start CONTROLS-value.now)) six
+        ∙ ap (λ n. take 6 (drop n CONTROLS-value.now)) at in
+    subst (Escapes byte) (sym whole) (subst (λ n. Escapes n (take 6 (drop (byte * 6) CONTROLS-value.now))) (zero-add byte)
+      (nth 32 0 byte CONTROLS-value.now holds small))
