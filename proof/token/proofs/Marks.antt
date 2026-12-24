@@ -1,0 +1,287 @@
+-- The bytes that are 0 in a word, marked all at once.
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use TrailingZeros, little_endian, of_little_endian
+from Rattle.token.specs.Unheard use MarksFirstZero, before_stop, first_zero
+from RattleGenerated.Prelude use Bool, List, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, min, not, refl, take, true, ◌&&◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from native.Bits use
+    bit_and-div-two-pow, bit_and-le_left, bit_and-mod-two-pow, bit_and-two-pow, bit_and-zero, bit_not, bit_xor-div-two-pow, bit_xor-eq-zero_iff,
+    bit_xor-lt-two-pow, bit_xor-mod-two-pow, test_bit, test_bit-bit_and, test_bit-bit_or, test_bit-mod-two-pow,
+    test_bit-mul-two-pow, test_bit-mul-two-pow-add_of_le, test_bit-mul-two-pow-add_of_lt, test_bit-two-pow, test_bit_def, zero-test_bit
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- The same byte `count` times, and what `count` bytes stay below.
+abbrev pub each : (byte count : ℕ) → ℕ
+each byte zero = 0
+each byte (suc count) = byte + 256 * each byte count
+
+abbrev pub limit : ℕ → ℕ
+limit zero = 1
+limit (suc count) = 256 * limit count
+
+abbrev wrapped : (limit left right : ℕ) → ℕ
+wrapped limit left right = cond (leb right left) (left - right) (left + limit - right)
+
+abbrev pub marks : (count word : ℕ) → ℕ
+marks count word =
+    bit_and (bit_and (wrapped (limit count) word (each 1 count)) (limit count - 1 - word)) (each 128 count)
+
+ones_fit : (count : ℕ) → each 1 count < limit count
+ones_fit zero = omega
+ones_fit (suc count) = omega (ones_fit count)
+
+-- ---- One byte and those above it
+
+mod _ (op : ℕ → ℕ → ℕ) (above : (a b : ℕ) → op a b / 256 ≡ op (a / 256) (b / 256))
+    (below : (a b : ℕ) → op a b % 256 ≡ op (a % 256) (b % 256)) where
+  one_byte : (x y r s : ℕ) → x < 256 → y < 256 → op (x + 256 * r) (y + 256 * s) ≡ op x y + 256 * op r s
+  one_byte x y r s x_small y_small =
+      let x_low : (x + 256 * r) % 256 ≡ x = omega only x_small in
+      let y_low : (y + 256 * s) % 256 ≡ y = omega only y_small in
+      let x_high : (x + 256 * r) / 256 ≡ r = omega only x_small in
+      let y_high : (y + 256 * s) / 256 ≡ s = omega only y_small in
+      omega only (above _ _ ∙ (λ i. op (x_high i) (y_high i)), below _ _ ∙ λ i. op (x_low i) (y_low i))
+
+and_byte : (x y r s : ℕ) → x < 256 → y < 256 → bit_and (x + 256 * r) (y + 256 * s) ≡ bit_and x y + 256 * bit_and r s
+and_byte = one_byte bit_and (bit_and-div-two-pow 8) (bit_and-mod-two-pow 8)
+
+xor_byte : (x y r s : ℕ) → x < 256 → y < 256 → bit_xor (x + 256 * r) (y + 256 * s) ≡ bit_xor x y + 256 * bit_xor r s
+xor_byte = one_byte bit_xor (bit_xor-div-two-pow 8) (bit_xor-mod-two-pow 8)
+
+-- A byte that isn't 0 gets no mark, and nothing is borrowed for it.
+no_mark : (byte : ℕ) → 0 < byte → byte < 256 → bit_and (bit_and (byte - 1) (255 - byte)) 128 ≡ 0
+no_mark byte some small =
+    let high = test_bit_def (byte - 1) 7 in
+    let low = test_bit_def (255 - byte) 7 in
+    bit_and-two-pow 7 (bit_and (byte - 1) (255 - byte))
+      ∙ ap (λ bit. cond bit 128 0) (test_bit-bit_and (byte - 1) (255 - byte) 7 ∙ clash high low)
+  where
+    clash : test_bit (byte - 1) 7 ≡ eqb ((byte - 1) / 128 % 2) 1 → test_bit (255 - byte) 7 ≡ eqb ((255 - byte) / 128 % 2) 1
+        → (test_bit (byte - 1) 7 && test_bit (255 - byte) 7) ≡ false
+    clash high low = grind only (high, low, some, small)
+
+marks_after : (count byte rest : ℕ) → 0 < byte → byte < 256 → rest < limit count
+    → marks (suc count) (byte + 256 * rest) ≡ 256 * marks count rest
+marks_after count byte rest some small fits =
+    let ones = each 1 count in
+    let top = limit count in
+    let less = ones_fit count in
+    let taken : wrapped (256 * top) (byte + 256 * rest) (1 + 256 * ones) ≡ (byte - 1) + 256 * wrapped top rest ones =
+      grind only (some, small, fits, less) in
+    let flipped : 256 * top - 1 - (byte + 256 * rest) ≡ (255 - byte) + 256 * (top - 1 - rest) = omega only (small, fits) in
+    let high : byte - 1 < 256 = omega only small in
+    let low : 255 - byte < 256 = omega in
+    ap (λ n. bit_and n (each 128 (suc count)))
+        ((λ i. bit_and (taken i) (flipped i)) ∙ and_byte (byte - 1) (255 - byte) (wrapped top rest ones) (top - 1 - rest) high low)
+      ∙ and_byte (bit_and (byte - 1) (255 - byte)) 128 (bit_and (wrapped top rest ones) (top - 1 - rest)) (each 128 count)
+          (omega only (bit_and-le_left (byte - 1) (255 - byte), high)) (omega)
+      ∙ omega only (no_mark byte some small)
+
+marks_zero : (count rest : ℕ) → rest < limit count → (more : ℕ) × (marks (suc count) (256 * rest) ≡ more * 256 + 128)
+marks_zero count rest fits =
+    let ones = each 1 count in
+    let top = limit count in
+    let less = ones_fit count in
+    let high = cond (leb (ones + 1) rest) (rest - ones - 1) (rest + top - ones - 1) in
+    let taken : wrapped (256 * top) (256 * rest) (1 + 256 * ones) ≡ 255 + 256 * high = grind only (fits, less) in
+    let flipped : 256 * top - 1 - 256 * rest ≡ 255 + 256 * (top - 1 - rest) = omega only fits in
+    (bit_and (bit_and high (top - 1 - rest)) (each 128 count),
+      ap (λ n. bit_and n (each 128 (suc count)))
+          ((λ i. bit_and (taken i) (flipped i)) ∙ and_byte 255 255 high (top - 1 - rest) omega omega)
+        ∙ and_byte 255 128 (bit_and high (top - 1 - rest)) (each 128 count) omega omega
+        ∙ omega)
+
+-- ---- The first mark
+
+abbrev First : (first count marks : ℕ) → Type 0
+First first count marks =
+    ((i : ℕ) → i < 8 * first + 7 → test_bit marks i ≡ false) × (first < count → test_bit marks (8 * first + 7) ≡ true)
+
+first_mark : (count word : ℕ) → word < limit count → First (first_zero (little_endian count word)) count (marks count word)
+first_mark zero word _ =
+    (λ i _. ap (λ n. test_bit n i) (bit_and-zero (bit_and (wrapped 1 word 0) (1 - 1 - word))) ∙ zero-test_bit i, λ no_one. absurd (omega only no_one))
+first_mark (suc count) word fits =
+    let parts : word ≡ word % 256 + 256 * (word / 256) = omega in
+    by (word % 256) (word / 256) parts (omega) (omega only fits) (first_mark count (word / 256) (omega only fits))
+  where
+    by : (byte rest : ℕ) → word ≡ byte + 256 * rest → byte < 256 → rest < limit count
+        → First (first_zero (little_endian count rest)) count (marks count rest)
+        → First (first_zero (byte ∷ little_endian count rest)) (suc count) (marks (suc count) word)
+    by zero rest is _ fits _ =
+        let it = marks_zero count rest fits in
+        let all : marks (suc count) word ≡ it.0 * 2 ^ 8 + 128 = ap (marks (suc count)) (is ∙ omega) ∙ it.1 in
+        (λ i low. ap (λ n. test_bit n i) all ∙ test_bit-mul-two-pow-add_of_lt 8 it.0 128 i (omega only low)
+            ∙ test_bit-two-pow 7 i ∙ grind_qf only low,
+          λ _. ap (λ n. test_bit n 7) all ∙ test_bit-mul-two-pow-add_of_lt 8 it.0 128 7 omega ∙ test_bit-two-pow 7 7)
+    by (suc byte) rest is small fits next =
+        let first = first_zero (little_endian count rest) in
+        let all : marks (suc count) word ≡ marks count rest * 2 ^ 8 =
+          ap (marks (suc count)) is ∙ marks_after count (suc byte) rest omega small fits ∙ omega in
+        let here : first_zero (suc byte ∷ little_endian count rest) ≡ suc first = grind_qf in
+        subst (λ n. First n (suc count) (marks (suc count) word)) (sym here)
+         (λ i low. ap (λ n. test_bit n i) all ∙ test_bit-mul-two-pow 8 (marks count rest) i ∙ below i low next,
+          λ some. ap (λ n. test_bit n (8 * suc first + 7)) all ∙ test_bit-mul-two-pow 8 (marks count rest) (8 * suc first + 7)
+            ∙ at some next)
+      where
+        below : (i : ℕ) → i < 8 * suc (first_zero (little_endian count rest)) + 7
+            → First (first_zero (little_endian count rest)) count (marks count rest)
+            → (leb 8 i && test_bit (marks count rest) (i - 8)) ≡ false
+        below i low next =
+            let cases : (i < 8) ⊎ (8 ≤ i) = omega in
+            elim cases [
+              | inl lt ↦ grind_qf only lt
+              | inr ge ↦ grind_qf only (next.0 (i - 8) (omega only (low, ge)))
+            ]
+        at : suc (first_zero (little_endian count rest)) < suc count
+            → First (first_zero (little_endian count rest)) count (marks count rest)
+            → (leb 8 (8 * suc (first_zero (little_endian count rest)) + 7)
+              && test_bit (marks count rest) (8 * suc (first_zero (little_endian count rest)) + 7 - 8)) ≡ true
+        at some next =
+            let place : 8 * suc (first_zero (little_endian count rest)) + 7 - 8 ≡ 8 * first_zero (little_endian count rest) + 7 = omega in
+            grind_qf only (ap (test_bit (marks count rest)) place, next.1 (omega only some))
+
+pub marked : (word less flipped high result : ℕ) → word < 2 ^ 64
+    → less ≡ (word + 2 ^ 64 - 0x0101010101010101) % 2 ^ 64 → flipped ≡ 2 ^ 64 - 1 - word → high ≡ 0x8080808080808080
+    → result ≡ bit_and (bit_and less flipped) high → MarksFirstZero word result
+marked word less flipped high result small less_is flipped_is high_is is =
+    let borrow : (word + 2 ^ 64 - 0x0101010101010101) % 2 ^ 64 ≡ wrapped (2 ^ 64) word 0x0101010101010101 = grind only small in
+    subst (First (first_zero (little_endian 8 word)) 8)
+      (sym (is ∙ λ i. bit_and (bit_and ((less_is ∙ borrow) i) (flipped_is i)) (high_is i))) (first_mark 8 word small)
+
+-- ---- Two bytes looked for at once
+
+equal_byte : (byte wanted : ℕ) → eqb (bit_xor byte wanted) 0 ≡ eqb byte wanted
+equal_byte byte wanted = grind_qf (bit_xor-eq-zero_iff byte wanted)
+
+xor_bytes : (count word wanted : ℕ) → wanted < 256
+    → (bit_xor word (each wanted (suc count)) % 256 ≡ bit_xor (word % 256) wanted)
+      × (bit_xor word (each wanted (suc count)) / 256 ≡ bit_xor (word / 256) (each wanted count))
+xor_bytes count word wanted small =
+    let low : (wanted + 256 * each wanted count) % 256 ≡ wanted = omega only small in
+    let high : (wanted + 256 * each wanted count) / 256 ≡ each wanted count = omega only small in
+    (bit_xor-mod-two-pow 8 word (each wanted (suc count)) ∙ ap (bit_xor (word % 256)) low,
+      bit_xor-div-two-pow 8 word (each wanted (suc count)) ∙ ap (bit_xor (word / 256)) high)
+
+found : (count word wanted : ℕ) → wanted < 256
+    → first_zero (little_endian (suc count) (bit_xor word (each wanted (suc count))))
+      ≡ cond (eqb (word % 256) wanted) 0 (suc (first_zero (little_endian count (bit_xor (word / 256) (each wanted count)))))
+found count word wanted small =
+    let it = xor_bytes count word wanted small in
+    (λ i. first_zero (it.0 i ∷ little_endian count (it.1 i)))
+      ∙ ap (λ is. cond is 0 (suc (first_zero (little_endian count (bit_xor (word / 256) (each wanted count))))))
+          (equal_byte (word % 256) wanted)
+
+both : (count word : ℕ)
+    → before_stop (little_endian count word)
+      ≡ min (first_zero (little_endian count (bit_xor word (each 0x1b count)))) (first_zero (little_endian count (bit_xor word (each 0x07 count))))
+both zero word = refl
+both (suc count) word = grind_qf only (found count word 0x1b omega, found count word 0x07 omega, both count (word / 256))
+
+mod _ (word escapes bells : ℕ) (escape : MarksFirstZero (bit_xor word (each 0x1b 8)) escapes)
+    (bell : MarksFirstZero (bit_xor word (each 0x07 8)) bells) where
+  abbrev one : ℕ
+  one = first_zero (little_endian 8 (bit_xor word (each 0x1b 8)))
+  abbrev other : ℕ
+  other = first_zero (little_endian 8 (bit_xor word (each 0x07 8)))
+
+  either : First (min one other) 8 (bit_or escapes bells)
+  either =
+      (λ i low. test_bit-bit_or escapes bells i
+          ∙ grind_qf only (escape.0 i (omega only low), bell.0 i (omega only low)),
+        λ some. test_bit-bit_or escapes bells (8 * min one other + 7) ∙ at some)
+    where
+      at : min one other < 8 → (test_bit escapes (8 * min one other + 7) || test_bit bells (8 * min one other + 7)) ≡ true
+      at some =
+          let cases : ((min one other ≡ one) × (one < 8)) ⊎ ((min one other ≡ other) × (other < 8)) = omega only some in
+          elim cases [
+            | inl it ↦ grind_qf only (ap (λ n. test_bit escapes (8 * n + 7)) it.0, escape.1 it.1)
+            | inr it ↦ grind_qf only (ap (λ n. test_bit bells (8 * n + 7)) it.0, bell.1 it.1)
+          ]
+
+  pub either_stop : First (before_stop (little_endian 8 word)) 8 (bit_or escapes bells)
+  either_stop = subst (λ n. First n 8 (bit_or escapes bells)) (sym (both 8 word)) either
+
+pub before_stop-le_count : (count word : ℕ) → before_stop (little_endian count word) ≤ count
+before_stop-le_count zero word = omega
+before_stop-le_count (suc count) word = grind only (before_stop-le_count count (word / 256))
+
+-- ---- The lowest mark
+
+zeros_below : (n place i : ℕ) → n % 2 ^ place ≡ 0 → i < place → test_bit n i ≡ false
+zeros_below n place i none low =
+    grind_qf only (test_bit-mod-two-pow place n i, ap (λ m. test_bit m i) none ∙ zero-test_bit i, low)
+
+pub lowest : (stop hits place : ℕ) → stop ≤ 8 → First stop 8 hits → TrailingZeros 64 hits place → hits ≢ 0
+    → (stop < 8) × (place / 8 ≡ stop)
+lowest stop hits place fits first zeros some =
+    let there = zeros.below_one (omega only some) in
+    let set : test_bit hits place ≡ true = test_bit_def hits place ∙ grind_qf only there.1 in
+    let up : 8 * stop + 7 ≤ place = not_below (place) set in
+    let early : stop < 8 = omega only (up, there.0) in
+    let cases : (place ≡ 8 * stop + 7) ⊎ (8 * stop + 7 < place) = omega only up in
+    let same : place ≡ 8 * stop + 7 = elim cases [
+      | inl is ↦ is
+      | inr more ↦ absurd (grind_qf only (zeros_below hits place (8 * stop + 7) zeros.zeros more, first.1 early))
+    ] in
+    (early, omega only same)
+  where
+    not_below : (i : ℕ) → test_bit hits i ≡ true → 8 * stop + 7 ≤ i
+    not_below i set =
+        let cases : (i < 8 * stop + 7) ⊎ (8 * stop + 7 ≤ i) = omega in
+        elim cases [
+          | inl lt ↦ absurd (grind_qf only (first.0 i lt, set))
+          | inr ge ↦ ge
+        ]
+
+pub none : (stop hits : ℕ) → stop ≤ 8 → First stop 8 hits → hits ≡ 0 → stop ≡ 8
+none stop hits fits first is =
+    let cases : (stop < 8) ⊎ (stop ≡ 8) = omega only fits in
+    elim cases [
+      | inl lt ↦ absurd (grind_qf only (first.1 lt, ap (λ n. test_bit n (8 * stop + 7)) is ∙ zero-test_bit (8 * stop + 7)))
+      | inr all ↦ all
+    ]
+
+-- ---- Eight of many bytes
+
+pub in_front : (count : ℕ) (list : List ℕ) → count ≤ length list
+    → (before_stop (take count list) < count → before_stop list ≡ before_stop (take count list))
+      × (before_stop (take count list) ≡ count → before_stop list ≡ count + before_stop (drop count list))
+in_front zero list _ = (λ wrong. absurd (omega only wrong), λ _. omega)
+in_front (suc count) [] fits = absurd (omega only fits)
+in_front (suc count) (byte ∷ rest) fits =
+    let next = in_front count rest (omega only fits) in
+    by (eqb byte 0x1b || eqb byte 0x07) refl next
+  where
+    by : (stops : Bool) → (eqb byte 0x1b || eqb byte 0x07) ≡ stops
+        → (before_stop (take count rest) < count → before_stop rest ≡ before_stop (take count rest))
+          × (before_stop (take count rest) ≡ count → before_stop rest ≡ count + before_stop (drop count rest))
+        → (before_stop (byte ∷ take count rest) < suc count → before_stop (byte ∷ rest) ≡ before_stop (byte ∷ take count rest))
+          × (before_stop (byte ∷ take count rest) ≡ suc count → before_stop (byte ∷ rest) ≡ suc count + before_stop (drop count rest))
+    by true is _ =
+        let here : before_stop (byte ∷ take count rest) ≡ 0 = grind_qf only is in
+        let all : before_stop (byte ∷ rest) ≡ 0 = grind_qf only is in
+        (λ _. all ∙ sym here, λ wrong. absurd (omega only (here, wrong)))
+    by false is next =
+        let here : before_stop (byte ∷ take count rest) ≡ suc (before_stop (take count rest)) = grind_qf only is in
+        let all : before_stop (byte ∷ rest) ≡ suc (before_stop rest) = grind_qf only is in
+        (λ low. all ∙ ap suc (next.0 (omega only (here, low))) ∙ sym here,
+          λ full. let more = next.1 (omega only (here, full)) in omega only (all, more))
+
+mod _ (rest chunk : List ℕ) (word escapes bells hits : ℕ) (long : 8 ≤ length rest) (chunk_is : chunk ≡ take 8 rest)
+    (word_is : little_endian 8 word ≡ chunk) (escape : MarksFirstZero (bit_xor word (0x0101010101010101 * 0x1b)) escapes)
+    (bell : MarksFirstZero (bit_xor word (0x0101010101010101 * 0x07)) bells) (hits_is : hits ≡ bit_or escapes bells) where
+  first : First (before_stop (little_endian 8 word)) 8 hits
+  first = subst (First (before_stop (little_endian 8 word)) 8) (sym hits_is) (either_stop word escapes bells escape bell)
+
+  same : before_stop (little_endian 8 word) ≡ before_stop (take 8 rest)
+  same = ap before_stop (word_is ∙ chunk_is)
+
+  pub stopped : (place : ℕ) → TrailingZeros 64 hits place → hits ≢ 0 → place / 8 ≡ before_stop rest
+  stopped place zeros some =
+      let it = lowest (before_stop (little_endian 8 word)) hits place (before_stop-le_count 8 word) first zeros some in
+      let early : before_stop (take 8 rest) < 8 = subst (λ n. n < 8) same it.0 in
+      it.1 ∙ same ∙ sym ((in_front 8 rest long).0 early)
+
+  pub clear : hits ≡ 0 → before_stop rest ≡ 8 + before_stop (drop 8 rest)
+  clear is =
+      (in_front 8 rest long).1
+        (sym same ∙ none (before_stop (little_endian 8 word)) hits (before_stop-le_count 8 word) first is)

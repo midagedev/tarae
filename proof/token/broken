@@ -23,3 +23,14 @@ digit: self.params_len == 0 @@ self.params_len == 1
 digit: saturating_mul(10) @@ saturating_mul(16)
 separator: self.params_full = true; @@
 separator: == MAX_PARAMS @@ == MAX_PARAMS + 1
+unheard: b'0'..=b';' @@ b'0'..=b'?'
+unheard: let mut end = at + 2; @@ let mut end = at + 1;
+unheard: at = end + 1; @@ at = end;
+unheard: at = end + 1; @@ at = end + 2;
+text: | zeros( @@ & zeros(
+text: ONES * ESC as u64 @@ ONES * BEL as u64
+text: return at + hits.trailing_zeros() as usize / 8; @@ return at + hits.trailing_zeros() as usize / 8 + 1;
+text: at += 8; @@ at += 9;
+zeros: & !word @@
+zeros: ONES << 7 @@ ONES << 6
+zeros: wrapping_sub(ONES) @@ wrapping_sub(1)

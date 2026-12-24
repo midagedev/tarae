@@ -30,6 +30,7 @@ A proof of a function also means that it doesn't panic: no index out of range, n
 | `Draft`, all of it: whether a person has something half-written | text typed is a draft, and Enter and Ctrl-C end it. Once it isn't sure how much there is, deleting takes nothing away. In a paste they are text like all others, and only `ESC [ 201 ~` ends the paste, in whatever pieces it arrives: `in_pieces` and `only_its_end` in `proof/draft/proofs/Pastes.antt`. Of a sequence at most 64 bytes are kept. Where a paste begins, that deleting as much as was typed ends the draft, what the keys spelled the kitty way mean, and that other input may be cut anywhere is tested, not proved |
 | `ModeLatch::feed` and what it calls | the modes after any bytes are those of the table in `proof/modes/specs/Lib.antt`, applied byte by byte: so it makes no difference where the output is cut into pieces |
 | `Tokenizer::next` and what it calls, in tarae-vt | no output of a program makes it panic, and it keeps at most 16 KiB of an OSC. It gives the first token of the table in `proof/token/specs/Lib.antt`, applied byte by byte, and says how many bytes that took: so it makes no difference where the output is cut into pieces |
+| `unheard` and what it calls, in tarae-vt | what is passed over before the tokenizer is only text and whole sequences `ESC [ [0-9:;]* m`, and as much of that as there is. By the table of the tokenizer nothing else is lost: `nothing_is_lost` in `proof/token/proofs/Colours.antt` says that whatever comes after it gives the same tokens as if it had been read. That `feed` calls it only outside of a sequence was read, not proved |
 | `StatusTable::stated`, `decider` and what they call, in tarae-vt | what a hook reported counts before what the program says, and that before the shell's marks. Of the program's tasks the first that is blocked decides, then the first that works, then the first that failed, then the root, then the first that is done. That `aggregate` puts the two together is tested, not proved |
 | `json::parse` and what it calls | no text makes it panic: it never cuts a character in two, reads past the end or nests deeper than `MAX_DEPTH`. Its scanners also always end. That the parser itself ends is not proved, nor that the values of arrays and objects are the right ones |
 | `Parser::string`, `escape`, `unicode`, `hex4` | a string that the parser accepts is JSON's, and what it gives is that string's text: each byte as itself, each escape as its character, two halves of a surrogate pair as one. `escape`, `unicode` and `hex4` also refuse only what is none; that `string` refuses only what is no string is tested, not proved |
@@ -38,7 +39,7 @@ A proof of a function also means that it doesn't panic: no index out of range, n
 | `Parser::number` and what it calls | what it accepts is a number of JSON, and what it gives is worth what the text says: an integer from -2^63 to 2^64 - 1 is exact, but for -0, and anything else is the finite `f64` that is nearest. That it refuses only what is none is tested, not proved |
 | `resume::read` and what it calls | no report of OSC 7577 makes it panic, whatever is in it, and neither does the hash over it. That it refuses what the protocol wants refused, and that the hash is SHA-256, is tested, not proved |
 
-Each of them was also broken on purpose, in 253 places altogether that `proof/*/broken` lists, and the proof of the
+Each of them was also broken on purpose, in 264 places altogether that `proof/*/broken` lists, and the proof of the
 broken code was refused each time: a contract that says nothing would have let it pass.
 
 ## Assumed
@@ -65,7 +66,7 @@ broken code was refused each time: a contract that says nothing would have let i
 ## Tested, not proved
 
 What the JSON parser makes of arrays and objects, and what the writer gives (against `serde_json`, with random and broken input), what the scanner makes of
-the tokens, that what is passed over before the tokenizer (`unheard.rs`: text and colours) holds nothing it would have heard (random streams), how a report of OSC 7501 is read and kept, that a checkpoint brings back what a program and its shell had said (random reports), the snapshots, and the decisions of the keeper, the daemon and the link between them.
+the tokens, how a report of OSC 7501 is read and kept, that a checkpoint brings back what a program and its shell had said (random reports), the snapshots, and the decisions of the keeper, the daemon and the link between them.
 
 ## What stands in the way
 

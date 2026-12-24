@@ -1,0 +1,455 @@
+-- What the table makes of the bytes that `unheard` passes over: that it makes no difference to pass over them.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.token.crate.proofs.Passing use is_parameter
+from Rattle.token.crate.proofs.Runs use after_byte, moves as goes_on, stop_or
+from Rattle.token.specs use
+    Run, run,
+    AreColours, IsColour, IsSound, Step, after, and_then, begun, between, cut_by_escape, digit, ended, in_parameters, in_sequence, in_state,
+    intermediate, more_digits, on, one_more, separator, step, to, token_of, tokens
+from Rattle.token.specs.Unheard use AfterEscape, InColours, Outside, Place, is_unheard
+from Rattle.token.types use
+    Apc, Bell, Csi, CsiEntry, CsiIgnore, CsiIntermediate, CsiParam, End, Escape, EscapeIntermediate, Graphics, Ground,
+    Osc, OtherString, State, Token, Tokenizer
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, ltb, min, not, refl, take, true, ⊤,
+    ◌&&◌, ◌||◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from native.List use get_or, get_or-set_same, get_or-take, length-set, set, take-set, take-set_of_le, take-suc
+from std.List use append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Parameters that aren't in use make no difference
+
+-- The other has the same parameters as far as they are in use, and is the same in all else.
+abbrev pub Good : Tokenizer → List ℕ → Type 0
+Good it params = (length it.params ≡ 32) × (it.params_len ≤ 32) × (length params ≡ 32)
+    × (take it.params_len params ≡ take it.params_len it.params)
+
+abbrev pub with : Tokenizer → List ℕ → Tokenizer
+with it params = record it { params = params }
+
+abbrev pub Alike : Tokenizer → Tokenizer → Type 0
+Alike one other = (params : List ℕ) × (other ≡ with one params) × Good one params
+
+abbrev StepsAlike : Step → Step → Type 0
+StepsAlike one other = Alike one.0 other.0 × (one.1 ≡ other.1)
+
+alike_if : (test : Bool) (a b c d : Tokenizer) → (test ≡ true → Alike a c) → (test ≡ false → Alike b d)
+    → Alike (cond test a b) (cond test c d)
+alike_if true a b c d first _ = first refl
+alike_if false a b c d _ second = second refl
+
+steps_if : (test : Bool) (a b c d : Step) → StepsAlike a c → StepsAlike b d → StepsAlike (cond test a b) (cond test c d)
+steps_if true a b c d first _ = first
+steps_if false a b c d _ second = second
+
+pushed : (list : List ℕ) (n : ℕ) → n < length list → take (n + 1) (set list n 0) ≡ take n list ++ 0 ∷ []
+pushed list n fits =
+    let next : n + 1 ≡ suc n = omega in
+    let long : n < length (set list n 0) = omega only (fits, length-set list n 0) in
+    ap (λ k. take k (set list n 0)) next
+      ∙ take-suc (set list n 0) n 0 long
+      ∙ (λ i. take-set_of_le n list n 0 omega i ++ get_or-set_same list n 0 0 fits i ∷ [])
+
+begun_alike : (it : Tokenizer) (params : List ℕ) → Good it params
+    → Alike (begun it) (begun (with it params)) × 1 ≤ (begun it).params_len
+begun_alike it params good =
+    (alike_if (eqb it.params_len 0) (record it { params = set it.params 0 0; params_len = 1 }) it
+        (record it { params = set params 0 0; params_len = 1 }) (with it params)
+        (λ _. (set params 0 0, refl, (length-set it.params 0 0 ∙ good.0, omega, length-set params 0 0 ∙ good.2,
+          pushed params 0 (omega only good.2) ∙ sym (pushed it.params 0 (omega only good.0)))))
+        (λ _. (params, refl, good)),
+      grind)
+
+digits_alike : (it : Tokenizer) (params : List ℕ) (value : ℕ) → Good it params → 1 ≤ it.params_len
+    → Alike (more_digits it value) (more_digits (with it params) value)
+digits_alike it params value good some =
+    let len = it.params_len in
+    let last = len - 1 in
+    let number = λ (list : List ℕ). min (min (get_or list last 0 * 10) 65535 + value) 65535 in
+    let low : last < len = omega only some in
+    let same : get_or params last 0 ≡ get_or it.params last 0 =
+      sym (get_or-take len params last 0 low) ∙ ap (λ list. get_or list last 0) good.3 ∙ get_or-take len it.params last 0 low in
+    let numbers : number params ≡ number it.params = ap (λ n. min (min (n * 10) 65535 + value) 65535) same in
+    (set params last (number params), refl, (length-set it.params last (number it.params) ∙ good.0, good.1,
+      length-set params last (number params) ∙ good.2,
+      take-set len params last (number params) ∙ (λ i. set (good.3 i) last (numbers i)) ∙ sym (take-set len it.params last (number it.params))))
+
+digit_alike : (it : Tokenizer) (params : List ℕ) (value : ℕ) → Good it params → Alike (digit it value) (digit (with it params) value)
+digit_alike it params value good =
+    alike_if it.params_full it (more_digits (begun it) value) (with it params) (more_digits (begun (with it params)) value)
+      (λ _. (params, refl, good))
+      (λ _.
+        let start = begun_alike it params good in
+        subst (λ other. Alike (more_digits (begun it) value) (more_digits other value)) (sym start.0.1)
+          (digits_alike (begun it) start.0.0 value start.0.2 start.1))
+
+one_more_alike : (it : Tokenizer) (params : List ℕ) → Good it params → Alike (one_more it) (one_more (with it params))
+one_more_alike it params good =
+    let len = it.params_len in
+    alike_if (eqb len 32) (record it { params_full = true }) (record it { params = set it.params len 0; params_len = len + 1 })
+      (record it { params_full = true; params = params }) (record it { params = set params len 0; params_len = len + 1 })
+      (λ _. (params, refl, good))
+      (λ below.
+        let fits : len < 32 = grind only (below, good.1) in
+        (set params len 0, refl, (length-set it.params len 0 ∙ good.0, omega only fits, length-set params len 0 ∙ good.2,
+          pushed params len (omega only (fits, good.2)) ∙ ap (λ list. list ++ 0 ∷ []) good.3
+            ∙ sym (pushed it.params len (omega only (fits, good.0))))))
+
+separator_alike : (it : Tokenizer) (params : List ℕ) → Good it params → Alike (separator it) (separator (with it params))
+separator_alike it params good =
+    let start = begun_alike it params good in
+    subst (λ other. Alike (one_more (begun it)) (one_more other)) (sym start.0.1) (one_more_alike (begun it) start.0.0 start.0.2)
+
+to_alike : (state : State) (one other : Tokenizer) → Alike one other → Alike (to state one) (to state other)
+to_alike state one other alike = (alike.0, ap (to state) alike.1, alike.2)
+
+intermediate_alike : (it : Tokenizer) (params : List ℕ) (byte : ℕ) → Good it params
+    → Alike (intermediate it byte) (intermediate (with it params) byte)
+intermediate_alike it params byte good =
+    alike_if (eqb it.intermediates_len 2) (record it { intermediates_overflow = true })
+      (record it { intermediates = set it.intermediates it.intermediates_len byte; intermediates_len = it.intermediates_len + 1 })
+      (record it { intermediates_overflow = true; params = params })
+      (record it { intermediates = set it.intermediates it.intermediates_len byte; intermediates_len = it.intermediates_len + 1; params = params })
+      (λ _. (params, refl, good)) (λ _. (params, refl, good))
+
+mod _ (it : Tokenizer) (params : List ℕ) (byte : ℕ) (good : Good it params) where
+  abbrev twin : Tokenizer
+  twin = with it params
+
+  stays : Alike it twin
+  stays = (params, refl, good)
+
+  moves : (state : State) → StepsAlike (on (to state it)) (on (to state twin))
+  moves state = ((params, refl, good), refl)
+
+  ends : (end : End) → StepsAlike (ended it end) (ended twin end)
+  ends end = ((params, refl, good), refl)
+
+  gathers : (state : State) → StepsAlike (on (to state (intermediate it byte))) (on (to state (intermediate twin byte)))
+  gathers state = (to_alike state (intermediate it byte) (intermediate twin byte) (intermediate_alike it params byte good), refl)
+
+  sequence : (one two : Step) → StepsAlike one two → StepsAlike (in_sequence byte it one) (in_sequence byte twin two)
+  sequence one two alike =
+      steps_if (eqb byte 0x07) (it, Some Bell) (cond (between 0x20 0x7e byte) one (on it)) (twin, Some Bell)
+        (cond (between 0x20 0x7e byte) two (on twin)) (stays, refl)
+        (steps_if (between 0x20 0x7e byte) one (on it) two (on twin) alike (stays, refl))
+
+  parameters : (is_first : Bool) → StepsAlike (in_parameters is_first it byte) (in_parameters is_first twin byte)
+  parameters is_first =
+      steps_if (between 0x30 0x39 byte) _ _ _ _
+        (to_alike CsiParam (digit it (byte - 0x30)) (digit twin (byte - 0x30)) (digit_alike it params (byte - 0x30) good), refl)
+        (steps_if (between 0x3a 0x3b byte) _ _ _ _
+          (to_alike CsiParam (separator it) (separator twin) (separator_alike it params good), refl)
+          (steps_if (between 0x3c 0x3f byte) _ _ _ _
+            (steps_if is_first _ _ _ _ ((params, refl, good), refl) (moves CsiIgnore))
+            (steps_if (between 0x20 0x2f byte) _ _ _ _ (gathers CsiIntermediate) (ends (Csi byte)))))
+
+  by_state : (state : State) → StepsAlike (in_state state it byte) (in_state state twin byte)
+  by_state Ground = sequence (on it) (on twin) (stays, refl)
+  by_state Escape = sequence _ _ (
+      steps_if (between 0x20 0x2f byte) _ _ _ _ (gathers EscapeIntermediate)
+        (steps_if (eqb byte 0x5b) _ _ _ _ (moves CsiEntry)
+          (steps_if (eqb byte 0x5d) _ _ _ _ ((params, refl, good), refl)
+            (steps_if (eqb byte 0x5f) _ _ _ _ (moves Apc)
+              (steps_if (eqb byte 0x50 || eqb byte 0x58 || eqb byte 0x5e) _ _ _ _ (moves OtherString) (ends (Escape byte)))))))
+  by_state EscapeIntermediate = sequence _ _ (
+      steps_if (between 0x20 0x2f byte) _ _ _ _ (intermediate_alike it params byte good, refl) (ends (Escape byte)))
+  by_state CsiEntry = sequence _ _ (parameters true)
+  by_state CsiParam = sequence _ _ (parameters false)
+  by_state CsiIntermediate = sequence _ _ (
+      steps_if (between 0x20 0x2f byte) _ _ _ _ (intermediate_alike it params byte good, refl)
+        (steps_if (between 0x30 0x3f byte) _ _ _ _ (moves CsiIgnore) (ends (Csi byte))))
+  by_state CsiIgnore = sequence _ _ (steps_if (leb 0x40 byte) _ _ _ _ (moves Ground) (stays, refl))
+  by_state Osc =
+      steps_if (eqb byte 0x07) _ _ _ _ ((params, refl, good), refl)
+        (steps_if (ltb byte 0x20) _ _ _ _ (stays, refl)
+          (steps_if (ltb (length it.osc) 16384) _ _ _ _ ((params, refl, good), refl) ((params, refl, good), refl)))
+  by_state Apc =
+      steps_if (ltb byte 0x20) _ _ _ _ (stays, refl) (steps_if (eqb byte 0x47) _ _ _ _ (moves Graphics) (moves OtherString))
+  by_state Graphics = (stays, refl)
+  by_state OtherString = (stays, refl)
+
+  cut_alike : (state : State) → cut_by_escape state it ≡ cut_by_escape state twin
+  cut_alike Osc = refl
+  cut_alike Graphics = refl
+  cut_alike Ground = refl
+  cut_alike Escape = refl
+  cut_alike EscapeIntermediate = refl
+  cut_alike CsiEntry = refl
+  cut_alike CsiParam = refl
+  cut_alike CsiIntermediate = refl
+  cut_alike CsiIgnore = refl
+  cut_alike Apc = refl
+  cut_alike OtherString = refl
+
+  pub steps_alike : StepsAlike (step it byte) (step twin byte)
+  steps_alike =
+      steps_if (eqb byte 0x1b) _ _ _ _ ((params, refl, (good.0, omega, good.2, refl)), cut_alike it.state)
+        (steps_if (eqb byte 0x18 || eqb byte 0x1a) _ _ _ _ (moves Ground) (by_state it.state))
+
+  token_alike : (end : End) → token_of it end ≡ token_of twin end
+  token_alike (Csi last) =
+      ap (λ list. Csi it.private (record { field-0 = record { now = list } })
+          (record { now = take it.intermediates_len it.intermediates }) last) (sym good.3)
+  token_alike (Escape _) = refl
+  token_alike (Osc _) = refl
+  token_alike Bell = refl
+  token_alike Graphics = refl
+
+then_alike : (one other : Tokenizer) (end : Option End) (more : List Token) → Alike one other
+    → and_then one end more ≡ and_then other end more
+then_alike one other None more _ = refl
+then_alike one other (Some end) more alike =
+    ap (λ token. token ∷ more) (token_alike one alike.0 0 alike.2 end ∙ ap (λ it. token_of it end) (sym alike.1))
+
+pub all_alike : (bytes : List ℕ) (one other : Tokenizer) → Alike one other
+    → (tokens one bytes ≡ tokens other bytes) × Alike (after one bytes) (after other bytes)
+all_alike [] one other alike = (refl, alike)
+all_alike (byte ∷ rest) one other alike =
+    let now = subst (λ it. StepsAlike (step one byte) (step it byte)) (sym alike.1) (steps_alike one alike.0 byte alike.2) in
+    let next = all_alike rest (step one byte).0 (step other byte).0 now.0 in
+    (then_alike (step one byte).0 (step other byte).0 (step one byte).1 (tokens (step one byte).0 rest) now.0
+        ∙ (λ i. and_then (step other byte).0 (now.1 i) (next.0 i)),
+      next.1)
+
+-- ---- Outside of sequences more makes no difference
+
+-- The same but for `private`, `params`, `params_len`, `params_full`, `intermediates_len` and `intermediates_overflow`.
+abbrev pub SameButLast : Tokenizer → Tokenizer → Type 0
+SameButLast one other = (one.state ≡ other.state) × (one.intermediates ≡ other.intermediates) × (one.osc ≡ other.osc)
+    × (one.osc_too_long ≡ other.osc_too_long)
+
+abbrev pub Fits : Tokenizer → Type 0
+Fits it = (length it.params ≡ 32) × (it.params_len ≤ 32)
+
+abbrev escaped : Tokenizer → Tokenizer
+escaped it = record it { state = Escape; private = 0; params_len = 0; params_full = false; intermediates_len = 0;
+    intermediates_overflow = false }
+
+escape_ground : (it : Tokenizer) (byte : ℕ) → it.state ≡ Ground → byte ≡ 0x1b → step it byte ≡ (escaped it, None)
+escape_ground it byte ground is =
+    ap (step it) is ∙ ap (λ state. (escaped it, cut_by_escape state it)) ground
+
+abbrev other_ground : Tokenizer → ℕ → Step
+other_ground it byte = (it, cond (eqb byte 0x07) (Some Bell) None)
+
+rest_ground : (it : Tokenizer) (byte : ℕ) → it.state ≡ Ground → byte ≢ 0x1b → step it byte ≡ other_ground it byte
+rest_ground it byte ground isnt = grind (ground, isnt)
+
+pub ground_alike : (bytes : List ℕ) (one other : Tokenizer) → one.state ≡ Ground → SameButLast one other → Fits one → Fits other
+    → (tokens one bytes ≡ tokens other bytes) × ((after one bytes).state ≡ (after other bytes).state)
+ground_alike [] one other ground same _ _ = (refl, same.0)
+ground_alike (byte ∷ rest) one other ground same fits fits_too =
+    let ground_too : other.state ≡ Ground = sym same.0 ∙ ground in
+    let cases : (byte ≡ 0x1b) ⊎ (byte ≢ 0x1b) = omega in
+    elim cases [
+      | inl is ↦
+        let first = escape_ground one byte ground is in
+        let second = escape_ground other byte ground_too is in
+        let alike : Alike (escaped one) (escaped other) =
+          (other.params, (λ i. record (escaped other) { intermediates = sym same.1 i; osc = sym same.2 i; osc_too_long = sym same.3 i }),
+            (fits.0, omega, fits_too.0, refl)) in
+        let next = all_alike rest (escaped one) (escaped other) alike in
+        ((λ i. and_then (first i).0 (first i).1 (tokens (first i).0 rest)) ∙ next.0
+            ∙ sym (λ i. and_then (second i).0 (second i).1 (tokens (second i).0 rest)),
+          (λ i. (after (first i).0 rest).state) ∙ sym (ap (λ it. it.state) next.1.1) ∙ sym (λ i. (after (second i).0 rest).state))
+      | inr isnt ↦
+        let first = rest_ground one byte ground isnt in
+        let second = rest_ground other byte ground_too isnt in
+        let next = ground_alike rest one other ground same fits fits_too in
+        ((λ i. and_then (first i).0 (first i).1 (tokens (first i).0 rest))
+            ∙ bells one other (eqb byte 0x07) (tokens one rest) ∙ ap (and_then other (cond (eqb byte 0x07) (Some Bell) None)) next.0
+            ∙ sym (λ i. and_then (second i).0 (second i).1 (tokens (second i).0 rest)),
+          (λ i. (after (first i).0 rest).state) ∙ next.1 ∙ sym (λ i. (after (second i).0 rest).state))
+    ]
+  where
+    bells : (one other : Tokenizer) (bell : Bool) (more : List Token)
+        → and_then one (cond bell (Some Bell) None) more ≡ and_then other (cond bell (Some Bell) None) more
+    bells one other true more = refl
+    bells one other false more = refl
+
+-- ---- Through text and colours
+
+abbrev Clean : Tokenizer → Type 0
+Clean it = (it.private ≡ 0) × (it.intermediates_len ≡ 0) × (it.intermediates_overflow ≡ false)
+
+abbrev IsIn : Place → Tokenizer → Type 0
+IsIn Outside it = it.state ≡ Ground
+IsIn AfterEscape it = (it.state ≡ Escape) × Clean it
+IsIn InColours it = ((it.state ≡ CsiEntry) ⊎ (it.state ≡ CsiParam)) × Clean it
+
+abbrev Kept : Tokenizer → Tokenizer → Type 0
+Kept one other = (one.intermediates ≡ other.intermediates) × (one.osc ≡ other.osc) × (one.osc_too_long ≡ other.osc_too_long)
+
+abbrev pub Passed : Tokenizer → (front : List ℕ) → Type 0
+Passed it front = ((after it front).state ≡ Ground) × Kept it (after it front) × Fits (after it front) × AreColours (tokens it front)
+
+-- One byte without a token, and one with the token of a colour.
+quiet : (it next : Tokenizer) (byte : ℕ) (rest : List ℕ) → step it byte ≡ (next, None) → Kept it next → Passed next rest → Passed it (byte ∷ rest)
+quiet it next byte rest is kept passed =
+    subst (λ s. ((after s.0 rest).state ≡ Ground) × Kept it (after s.0 rest) × Fits (after s.0 rest)
+        × AreColours (and_then s.0 s.1 (tokens s.0 rest))) (sym is)
+      (passed.0, (kept.0 ∙ passed.1.0, kept.1 ∙ passed.1.1, kept.2 ∙ passed.1.2), passed.2, passed.3)
+
+last : (it : Tokenizer) (byte : ℕ) (rest : List ℕ) → step it byte ≡ (to Ground it, Some (Csi 0x6d)) → Clean it
+    → Passed (to Ground it) rest → Passed it (byte ∷ rest)
+last it byte rest is clean passed =
+    subst (λ s. ((after s.0 rest).state ≡ Ground) × Kept it (after s.0 rest) × Fits (after s.0 rest)
+        × AreColours (and_then s.0 s.1 (tokens s.0 rest))) (sym is)
+      (passed.0, passed.1, passed.2,
+        ((clean.0, ap (λ n. take n it.intermediates) clean.1, refl), passed.3))
+
+abbrev changed : Tokenizer → ℕ → Tokenizer
+changed it byte = to CsiParam (cond (leb byte 0x39) (digit it (byte - 0x30)) (separator it))
+
+parameter_step : (it : Tokenizer) (byte : ℕ) → (it.state ≡ CsiEntry) ⊎ (it.state ≡ CsiParam) → is_parameter byte ≡ true
+    → step it byte ≡ (changed it byte, None)
+parameter_step it byte (inl state) is =
+    ap (λ s. cond (eqb byte 0x1b) (escaped it, cut_by_escape s it)
+        (cond (eqb byte 0x18 || eqb byte 0x1a) (on (to Ground it)) (in_state s it byte))) state ∙ chosen it byte true is
+  where
+    chosen : (it : Tokenizer) (byte : ℕ) (first : Bool) → is_parameter byte ≡ true
+        → cond (eqb byte 0x1b) (escaped it, None)
+            (cond (eqb byte 0x18 || eqb byte 0x1a) (on (to Ground it)) (in_sequence byte it (in_parameters first it byte)))
+          ≡ (changed it byte, None)
+    chosen it byte first is = grind_qf only is
+parameter_step it byte (inr state) is =
+    ap (λ s. cond (eqb byte 0x1b) (escaped it, cut_by_escape s it)
+        (cond (eqb byte 0x18 || eqb byte 0x1a) (on (to Ground it)) (in_state s it byte))) state ∙ chosen it byte false is
+  where
+    chosen : (it : Tokenizer) (byte : ℕ) (first : Bool) → is_parameter byte ≡ true
+        → cond (eqb byte 0x1b) (escaped it, None)
+            (cond (eqb byte 0x18 || eqb byte 0x1a) (on (to Ground it)) (in_sequence byte it (in_parameters first it byte)))
+          ≡ (changed it byte, None)
+    chosen it byte first is = grind_qf only is
+
+last_step : (it : Tokenizer) (byte : ℕ) → (it.state ≡ CsiEntry) ⊎ (it.state ≡ CsiParam) → Clean it → byte ≡ 0x6d
+    → step it byte ≡ (to Ground it, Some (Csi 0x6d))
+last_step it byte (inl state) clean is =
+    ap (step it) is ∙ ap (λ s. in_state s it 0x6d) state ∙ ap (λ full. (to Ground it, cond full None (Some (Csi 0x6d)))) clean.2
+last_step it byte (inr state) clean is =
+    ap (step it) is ∙ ap (λ s. in_state s it 0x6d) state ∙ ap (λ full. (to Ground it, cond full None (Some (Csi 0x6d)))) clean.2
+
+bracket_step : (it : Tokenizer) (byte : ℕ) → it.state ≡ Escape → byte ≡ 0x5b → step it byte ≡ (to CsiEntry it, None)
+bracket_step it byte state is = ap (step it) is ∙ ap (λ s. in_state s it 0x5b) state
+
+-- A digit or a separator changes nothing but the parameters.
+abbrev OnlyParameters : Tokenizer → Tokenizer → Type 0
+OnlyParameters one other = (one.private ≡ other.private) × (one.intermediates_len ≡ other.intermediates_len)
+    × (one.intermediates_overflow ≡ other.intermediates_overflow) × Kept one other
+
+changed_only : (it : Tokenizer) (byte : ℕ) → OnlyParameters it (changed it byte)
+changed_only it byte = by (leb byte 0x39) it.params_full (eqb it.params_len 0) 
+  where
+    by : (is_digit full first : Bool) → OnlyParameters it (changed it byte)
+    by _ _ _ = grind
+
+changed_fits : (it : Tokenizer) (byte : ℕ) → Fits it → Fits (changed it byte)
+changed_fits it byte fits =
+    let good : Good it it.params = (fits.0, fits.1, fits.0, refl) in
+    by (leb byte 0x39) (digit_alike it it.params (byte - 0x30) good) (separator_alike it it.params good)
+  where
+    by : (is_digit : Bool) → Alike (digit it (byte - 0x30)) (digit it (byte - 0x30)) → Alike (separator it) (separator it)
+        → Fits (cond is_digit (digit it (byte - 0x30)) (separator it))
+    by true one _ = (one.2.0, one.2.1)
+    by false _ two = (two.2.0, two.2.1)
+
+pub walked : (front : List ℕ) (place : Place) (it : Tokenizer) → is_unheard place front ≡ true → IsIn place it → Fits it → Passed it front
+walked [] Outside it _ ground fits = (ground, (refl, refl, refl), fits, tt)
+walked [] AfterEscape it wrong _ _ = absurd (grind_qf only wrong)
+walked [] InColours it wrong _ _ = absurd (grind_qf only wrong)
+walked (byte ∷ rest) Outside it is ground fits =
+    let cases : (byte ≡ 0x1b) ⊎ (byte ≢ 0x1b) = omega in
+    elim cases [
+      | inl esc ↦
+        quiet it (escaped it) byte rest (escape_ground it byte ground esc) (refl, refl, refl)
+          (walked rest AfterEscape (escaped it) (grind_qf only (is, esc)) (refl, (refl, refl, refl)) (fits.0, omega))
+      | inr isnt ↦
+        let bell : eqb byte 0x07 ≡ false = grind_qf only (is, isnt) in
+        quiet it it byte rest (rest_ground it byte ground isnt ∙ ap (λ b. (it, cond b (Some Bell) None)) bell) (refl, refl, refl)
+          (walked rest Outside it (grind_qf only (is, isnt)) ground fits)
+    ]
+walked (byte ∷ rest) AfterEscape it is state fits =
+    let bracket : byte ≡ 0x5b = grind_qf only is in
+    quiet it (to CsiEntry it) byte rest (bracket_step it byte state.0 bracket) (refl, refl, refl)
+      (walked rest InColours (to CsiEntry it) (grind_qf only is) (inl refl, state.1) fits)
+walked (byte ∷ rest) InColours it is state fits =
+    let cases : (byte ≡ 0x6d) ⊎ (byte ≢ 0x6d) = omega in
+    elim cases [
+      | inl m ↦
+        last it byte rest (last_step it byte state.0 state.1 m) state.1
+          (walked rest Outside (to Ground it) (grind_qf only (is, m)) refl fits)
+      | inr isnt ↦
+        let parameter : is_parameter byte ≡ true = grind_qf only (is, isnt) in
+        let only_those = changed_only it byte in
+        quiet it (changed it byte) byte rest (parameter_step it byte state.0 parameter) only_those.3
+          (walked rest InColours (changed it byte) (grind_qf only (is, isnt))
+            (inr refl, (sym only_those.0 ∙ state.1.0, sym only_those.1 ∙ state.1.1, sym only_those.2 ∙ state.1.2))
+            (changed_fits it byte fits))
+    ]
+
+-- ---- The point of it
+
+both_parts : (front back : List ℕ) (it : Tokenizer)
+    → (tokens it (front ++ back) ≡ tokens it front ++ tokens (after it front) back) × (after it (front ++ back) ≡ after (after it front) back)
+both_parts [] back it = (refl, refl)
+both_parts (byte ∷ front) back it =
+    let next = both_parts front back (step it byte).0 in
+    (ap (and_then (step it byte).0 (step it byte).1) next.0 ∙ joins (step it byte).0 (step it byte).1, next.1)
+  where
+    joins : (it : Tokenizer) (end : Option End) → and_then it end (tokens it front ++ tokens (after it front) back)
+        ≡ and_then it end (tokens it front) ++ tokens (after it front) back
+    joins it None = refl
+    joins it (Some end) = refl
+
+-- A tokenizer that isn't inside a sequence gives for bytes that `unheard` passes over only colours, isn't inside one after
+-- them either, and has changed only in fields that the next ESC sets anew, or, as for `params`, that count from then on
+-- only where something was written since.
+pub only_colours : (it : Tokenizer) (front : List ℕ) → IsSound it → it.state ≡ Ground → is_unheard Outside front ≡ true
+    → AreColours (tokens it front) × ((after it front).state ≡ Ground) × SameButLast it (after it front)
+only_colours it front sound ground is =
+    let passed = walked front Outside it is ground (sound.0, sound.1) in
+    (passed.3, passed.0, (ground ∙ sym passed.0, passed.1.0, passed.1.1, passed.1.2))
+
+-- So without them, whatever comes then, it gives the same tokens but for those colours, and ends inside a sequence or not
+-- as it would have.
+pub nothing_is_lost : (it : Tokenizer) (front back : List ℕ) → IsSound it → it.state ≡ Ground → is_unheard Outside front ≡ true
+    → (tokens it (front ++ back) ≡ tokens it front ++ tokens it back) × AreColours (tokens it front)
+      × ((after it (front ++ back)).state ≡ (after it back).state)
+nothing_is_lost it front back sound ground is =
+    let passed = walked front Outside it is ground (sound.0, sound.1) in
+    let same = only_colours it front sound ground is in
+    let parts = both_parts front back it in
+    let then = ground_alike back it (after it front) ground same.2 (sound.0, sound.1) passed.2 in
+    (parts.0 ∙ ap (λ more. tokens it front ++ more) (sym then.0), passed.3, ap (λ it. it.state) parts.1 ∙ sym then.1)
+
+-- `tokens` is what the calls of `next` give, one after the other: the first token, and those of the bytes after it.
+abbrev pub first_and_rest : Run → (used : ℕ) → List ℕ → List Token
+first_and_rest run used bytes = elim run.end [
+  | None ↦ []
+  | Some end ↦ token_of run.after end ∷ tokens run.after (drop (run.used - used) bytes)
+]
+
+pub one_by_one : (it : Tokenizer) (used : ℕ) (bytes : List ℕ) → tokens it bytes ≡ first_and_rest (run it used bytes) used bytes
+one_by_one it used [] = refl
+one_by_one it used (byte ∷ rest) =
+    by (step it byte).0 (step it byte).1 (one_by_one (step it byte).0 (used + 1) rest) (goes_on (step it byte).0 (used + 1) rest)
+      ∙ ap (λ run. first_and_rest run used (byte ∷ rest)) (sym (after_byte it used byte rest))
+  where
+    later : (ran : Run) → used + 1 ≤ ran.used → first_and_rest ran (used + 1) rest ≡ first_and_rest ran used (byte ∷ rest)
+    later ran more =
+        let count : ran.used - used ≡ suc (ran.used - (used + 1)) = omega only more in
+        same ran.end (ap (λ n. drop n (byte ∷ rest)) (sym count))
+      where
+        same : (end : Option End) → drop (ran.used - (used + 1)) rest ≡ drop (ran.used - used) (byte ∷ rest)
+            → elim end [ None ↦ [] | Some end ↦ token_of ran.after end ∷ tokens ran.after (drop (ran.used - (used + 1)) rest) ]
+              ≡ elim end [ None ↦ [] | Some end ↦ token_of ran.after end ∷ tokens ran.after (drop (ran.used - used) (byte ∷ rest)) ]
+        same None _ = refl
+        same (Some end) is = ap (λ list. token_of ran.after end ∷ tokens ran.after list) is
+    by : (next : Tokenizer) (end : Option End) → tokens next rest ≡ first_and_rest (run next (used + 1) rest) (used + 1) rest
+        → used + 1 ≤ (run next (used + 1) rest).used
+        → and_then next end (tokens next rest) ≡ first_and_rest (stop_or next end used rest) used (byte ∷ rest)
+    by next None is more = is ∙ later (run next (used + 1) rest) more
+    by next (Some end) _ _ =
+        let one : 1 ≡ used + 1 - used = omega in
+        ap (λ n. token_of next end ∷ tokens next (drop n (byte ∷ rest))) one

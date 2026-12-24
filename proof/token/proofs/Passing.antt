@@ -1,0 +1,230 @@
+-- What `unheard` and `text` pass over, piece by piece.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_at
+from Rattle.core.specs.Traits.Cmp use list_eq
+from Rattle.token.specs.Unheard use AfterEscape, InColours, Outside, Place, before_stop, is_unheard
+from RattleGenerated.Prelude use Bool, List, Some, [], drop, eqb, false, inl, inr, leb, length, refl, take, true, ◌&&◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from native.List use drop-drop, get_elem?, length-drop, take-nil
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- From `at`, in `place`, the bytes lead to `end`, in `then`: whatever is looked at from there on, it counts the same.
+abbrev pub Leads : List ℕ → Place → ℕ → Place → ℕ → Type 0
+Leads bytes place at then end = (at ≤ end)
+    × ((more : ℕ) → is_unheard place (take (end - at + more) (drop at bytes)) ≡ is_unheard then (take more (drop end bytes)))
+
+pub nowhere : (bytes : List ℕ) (place : Place) (at : ℕ) → Leads bytes place at place at
+nowhere bytes place at = (omega, λ more. ap (λ n. is_unheard place (take n (drop at bytes))) (omega))
+
+pub further : (bytes : List ℕ) (one two three : Place) (a b c : ℕ) → Leads bytes one a two b → Leads bytes two b three c
+    → Leads bytes one a three c
+further bytes one two three a b c first second =
+    (omega only (first.0, second.0),
+      λ more. ap (λ n. is_unheard one (take n (drop a bytes))) (omega only (first.0, second.0))
+        ∙ first.1 (c - b + more) ∙ second.1 more)
+
+pub over : (bytes : List ℕ) (place then : Place) (at byte : ℕ) → get_elem? bytes at ≡ Some byte
+    → ((rest : List ℕ) → is_unheard place (byte ∷ rest) ≡ is_unheard then rest) → Leads bytes place at then (at + 1)
+over bytes place then at byte is same =
+    (omega,
+      λ more. ap (is_unheard place) (ap (λ n. take n (drop at bytes)) (one more) ∙ ap (take (suc more)) (drop_at bytes at is))
+        ∙ same (take more (drop (suc at) bytes))
+        ∙ ap (λ n. is_unheard then (take more (drop n bytes))) next)
+  where
+    one : (more : ℕ) → at + 1 - at + more ≡ suc more
+    one more = omega
+    next : suc at ≡ at + 1
+    next = omega
+
+-- ---- Text
+
+is_text : (byte : ℕ) (rest : List ℕ) → (eqb byte 0x1b || eqb byte 0x07) ≡ false
+    → is_unheard Outside (byte ∷ rest) ≡ is_unheard Outside rest
+is_text byte rest wrong = grind_qf only wrong
+
+text_counts : (list : List ℕ) (more : ℕ)
+    → is_unheard Outside (take (before_stop list + more) list) ≡ is_unheard Outside (take more (drop (before_stop list) list))
+text_counts [] more = ap (is_unheard Outside) (take-nil (0 + more) ∙ sym (take-nil more))
+text_counts (byte ∷ rest) more = by (text_counts rest more) (eqb byte 0x1b || eqb byte 0x07) refl
+  where
+    by : is_unheard Outside (take (before_stop rest + more) rest) ≡ is_unheard Outside (take more (drop (before_stop rest) rest))
+        → (stops : Bool) → (eqb byte 0x1b || eqb byte 0x07) ≡ stops
+        → is_unheard Outside (take (before_stop (byte ∷ rest) + more) (byte ∷ rest))
+          ≡ is_unheard Outside (take more (drop (before_stop (byte ∷ rest)) (byte ∷ rest)))
+    by _ true is =
+        let none : before_stop (byte ∷ rest) ≡ 0 = grind_qf only is in
+        ap (λ n. is_unheard Outside (take (n + more) (byte ∷ rest))) none
+          ∙ ap (λ n. is_unheard Outside (take n (byte ∷ rest))) (omega)
+          ∙ ap (λ n. is_unheard Outside (take more (drop n (byte ∷ rest)))) (sym none)
+    by next false is =
+        let some : before_stop (byte ∷ rest) ≡ suc (before_stop rest) = grind_qf only is in
+        let sum : suc (before_stop rest) + more ≡ suc (before_stop rest + more) = omega in
+        ap (λ n. is_unheard Outside (take (n + more) (byte ∷ rest))) some
+          ∙ ap (λ n. is_unheard Outside (take n (byte ∷ rest))) sum
+          ∙ is_text byte (take (before_stop rest + more) rest) is
+          ∙ next
+          ∙ ap (λ n. is_unheard Outside (take more (drop n (byte ∷ rest)))) (sym some)
+
+pub over_text : (bytes : List ℕ) (at : ℕ) → Leads bytes Outside at Outside (at + before_stop (drop at bytes))
+over_text bytes at =
+    let n = before_stop (drop at bytes) in
+    (omega,
+      λ more. ap (λ k. is_unheard Outside (take k (drop at bytes))) (omega)
+        ∙ text_counts (drop at bytes) more
+        ∙ ap (λ list. is_unheard Outside (take more list)) (drop-drop n at bytes))
+
+pub before_stop-le : (list : List ℕ) → before_stop list ≤ length list
+before_stop-le [] = omega
+before_stop-le (byte ∷ rest) = grind only (before_stop-le rest)
+
+at_stop : (list : List ℕ) → before_stop (drop (before_stop list) list) ≡ 0
+at_stop [] = refl
+at_stop (byte ∷ rest) = by (at_stop rest) (eqb byte 0x1b || eqb byte 0x07) refl
+  where
+    by : before_stop (drop (before_stop rest) rest) ≡ 0 → (stops : Bool) → (eqb byte 0x1b || eqb byte 0x07) ≡ stops
+        → before_stop (drop (before_stop (byte ∷ rest)) (byte ∷ rest)) ≡ 0
+    by _ true is = grind_qf only is
+    by next false is =
+        let some : before_stop (byte ∷ rest) ≡ suc (before_stop rest) = grind_qf only is in
+        ap (λ n. before_stop (drop n (byte ∷ rest))) some ∙ next
+
+pub text_ends : (bytes : List ℕ) (at : ℕ) → before_stop (drop (at + before_stop (drop at bytes)) bytes) ≡ 0
+text_ends bytes at = ap before_stop (sym (drop-drop (before_stop (drop at bytes)) at bytes)) ∙ at_stop (drop at bytes)
+
+-- ---- Where nothing more can be passed over
+
+-- However many of these bytes are taken, and at least one, they are not all of that kind.
+abbrev pub Ends : Place → List ℕ → Type 0
+Ends place list = (more : ℕ) → 0 < more → more ≤ length list → is_unheard place (take more list) ≡ false
+
+abbrev pub begins : List ℕ → Bool
+begins [] = false
+begins (_ ∷ []) = false
+begins (one ∷ two ∷ _) = eqb one 0x1b && eqb two 0x5b
+
+pub other : (list : List ℕ) → before_stop list ≡ 0 → begins list ≡ false → Ends Outside list
+other list _ _ zero some _ = absurd (omega only some)
+other [] _ _ (suc more) _ fits = absurd (omega only fits)
+other (byte ∷ []) stop _ (suc more) _ _ = 
+    ap (λ rest. is_unheard Outside (byte ∷ rest)) (take-nil more) ∙ grind_qf only stop
+other (byte ∷ two ∷ rest) stop _ (suc zero) _ _ = grind_qf only stop
+other (byte ∷ two ∷ rest) stop wrong (suc (suc more)) _ _ = grind_qf only (stop, wrong)
+
+pub longest : (bytes : List ℕ) (at : ℕ) → Leads bytes Outside 0 Outside at → Ends Outside (drop at bytes)
+    → (more : ℕ) → more ≤ length bytes → is_unheard Outside (take more bytes) ≡ true → more ≤ at
+longest bytes at leads ends more fits is =
+    let cases : (more ≤ at) ⊎ (at < more) = omega in
+    elim cases [
+      | inl le ↦ le
+      | inr gt ↦
+        let same : is_unheard Outside (take more bytes) ≡ is_unheard Outside (take (more - at) (drop at bytes)) =
+          ap (λ n. is_unheard Outside (take n bytes)) (omega only gt) ∙ leads.1 (more - at) in
+        let wrong = ends (more - at) (omega only gt) (omega only (fits, length-drop at bytes)) in
+        absurd (grind_qf only (same, wrong, is))
+    ]
+
+pub all_of_it : (bytes : List ℕ) (at : ℕ) → Leads bytes Outside 0 Outside at → is_unheard Outside (take at bytes) ≡ true
+all_of_it bytes at leads = ap (λ n. is_unheard Outside (take n bytes)) (omega) ∙ leads.1 0
+
+-- ---- Colours
+
+-- Up to `end` a sequence that began at `at` isn't whole.
+abbrev pub Open : List ℕ → (at end : ℕ) → Type 0
+Open bytes at end = (more : ℕ) → 0 < more → at + more ≤ end → is_unheard Outside (take more (drop at bytes)) ≡ false
+
+pub opened : (bytes : List ℕ) (at : ℕ) → begins (drop at bytes) ≡ true
+    → (at + 2 ≤ length bytes) × Leads bytes Outside at InColours (at + 2) × Open bytes at (at + 2)
+opened bytes at is = by (drop at bytes) refl is
+  where
+    by : (list : List ℕ) → drop at bytes ≡ list → begins list ≡ true
+        → (at + 2 ≤ length bytes) × Leads bytes Outside at InColours (at + 2) × Open bytes at (at + 2)
+    by [] _ wrong = absurd (grind_qf only wrong)
+    by (_ ∷ []) _ wrong = absurd (grind_qf only wrong)
+    by (one ∷ two ∷ rest) here right =
+        let first : one ≡ 0x1b = grind_qf only right in
+        let second : two ≡ 0x5b = grind_qf only right in
+        let long : length (drop at bytes) ≡ suc (suc (length rest)) = ap length here in
+        let after : drop (at + 2) bytes ≡ rest = sym (drop-drop 2 at bytes) ∙ ap (drop 2) here in
+        (omega only (long, length-drop at bytes),
+          (omega,
+            λ more. ap (λ n. is_unheard Outside (take n (drop at bytes))) (two_more more)
+              ∙ ap (λ list. is_unheard Outside (take (suc (suc more)) list)) here
+              ∙ grind_qf only (first, second)
+              ∙ ap (λ list. is_unheard InColours (take more list)) (sym after)),
+          λ more some fits. ap (λ list. is_unheard Outside (take more list)) here ∙ short more some (omega only fits) first second)
+      where
+        two_more : (more : ℕ) → at + 2 - at + more ≡ suc (suc more)
+        two_more more = omega
+        short : (more : ℕ) → 0 < more → more ≤ 2 → one ≡ 0x1b → two ≡ 0x5b
+            → is_unheard Outside (take more (one ∷ two ∷ rest)) ≡ false
+        short zero some _ _ _ = absurd (omega only some)
+        short (suc zero) _ _ first _ = grind_qf only first
+        short (suc (suc zero)) _ _ first second = grind_qf only (first, second)
+        short (suc (suc (suc more))) _ fits _ _ = absurd (omega only fits)
+
+abbrev pub is_parameter : ℕ → Bool
+is_parameter byte = leb 0x30 byte && leb byte 0x3b
+
+pub parameter : (bytes : List ℕ) (at end byte : ℕ) → get_elem? bytes end ≡ Some byte → is_parameter byte ≡ true
+    → Leads bytes Outside at InColours end → Open bytes at end
+    → Leads bytes Outside at InColours (end + 1) × Open bytes at (end + 1)
+parameter bytes at end byte is right leads shut =
+    (further bytes Outside InColours InColours at end (end + 1) leads
+        (over bytes InColours InColours end byte is λ rest. grind_qf only right),
+      λ more some fits.
+        let cases : (at + more ≤ end) ⊎ (more ≡ end - at + 1) = omega only (fits, leads.0) in
+        elim cases [
+          | inl before ↦ shut more some before
+          | inr last ↦
+            ap (λ n. is_unheard Outside (take n (drop at bytes))) last
+              ∙ leads.1 1
+              ∙ ap (λ list. is_unheard InColours (take 1 list)) (drop_at bytes end is)
+              ∙ grind_qf only right
+        ])
+
+pub whole : (bytes : List ℕ) (at end byte : ℕ) → get_elem? bytes end ≡ Some byte → byte ≡ 0x6d
+    → Leads bytes Outside at InColours end → Leads bytes Outside at Outside (end + 1)
+whole bytes at end byte is m leads =
+    further bytes Outside InColours Outside at end (end + 1) leads
+      (over bytes InColours Outside end byte is λ rest. grind_qf only m)
+
+-- What stands at `end` is neither a parameter nor the end of colours, if anything does.
+abbrev pub Strange : List ℕ → ℕ → Type 0
+Strange bytes end = (length bytes ≤ end) ⊎ ((byte : ℕ) × (get_elem? bytes end ≡ Some byte) × (is_parameter byte ≡ false) × (byte ≢ 0x6d))
+
+pub not_whole : (bytes : List ℕ) (at end : ℕ) → Strange bytes end
+    → Leads bytes Outside at InColours end → Open bytes at end → Ends Outside (drop at bytes)
+not_whole bytes at end strange leads shut more some fits =
+    let cases : (at + more ≤ end) ⊎ (end < at + more) = omega in
+    elim cases [
+      | inl before ↦ shut more some before
+      | inr past ↦ elim strange [
+        | inl out ↦ absurd (omega only (out, past, some, fits, length-drop at bytes))
+        | inr it ↦
+          let count : more ≡ end - at + suc (at + more - end - 1) = omega only (past, leads.0) in
+          ap (λ n. is_unheard Outside (take n (drop at bytes))) count
+            ∙ leads.1 (suc (at + more - end - 1))
+            ∙ ap (λ list. is_unheard InColours (take (suc (at + more - end - 1)) list)) (drop_at bytes end it.1)
+            ∙ grind_qf only (it.2, it.3)
+      ]
+    ]
+
+-- ---- As the code has it
+
+pub at_bound_next : (bytes : List ℕ) (at : ℕ) {byte : ℕ} → get_elem? bytes at ≡ Some byte → at + 1 ≤ length bytes
+at_bound_next bytes at is = omega only (at_bound bytes at is)
+
+pub begins_is : (list : List ℕ) → list_eq eqb (0x1b ∷ 0x5b ∷ []) (take 2 list) ≡ begins list
+begins_is [] = refl
+begins_is (one ∷ []) = grind_qf
+begins_is (one ∷ two ∷ rest) = grind_qf
+
+pub reached : (bytes part : List ℕ) (start count at : ℕ) → (start ≤ length bytes) × Leads bytes Outside 0 Outside start
+    → part ≡ drop start bytes → count ≡ before_stop part → at ≡ start + count
+    → (at ≤ length bytes) × Leads bytes Outside 0 Outside at × (before_stop (drop at bytes) ≡ 0)
+reached bytes part start count at before part_is count_is at_is =
+    let sum : at ≡ start + before_stop (drop start bytes) = at_is ∙ ap (λ n. start + n) (count_is ∙ ap before_stop part_is) in
+    let low = before_stop-le (drop start bytes) in
+    subst (λ at. (at ≤ length bytes) × Leads bytes Outside 0 Outside at × (before_stop (drop at bytes) ≡ 0)) (sym sum)
+      (omega only (low, length-drop start bytes, before.0),
+        further bytes Outside Outside Outside 0 start (start + before_stop (drop start bytes)) before.1 (over_text bytes start),
+        text_ends bytes start)

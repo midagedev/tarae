@@ -1,0 +1,38 @@
+-- What is passed over before the tokenizer.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌
+from Rattle.core.specs.Numbers.Bits use little_endian
+from RattleGenerated.Prelude use Bool, List, [], cond, eqb, false, leb, not, true, ◌&&◌, ◌||◌, ◌∷◌, ◌≡◌
+from native.Bits use test_bit
+
+-- How many bytes come before the first ESC or BEL.
+abbrev pub before_stop : List ℕ → ℕ
+before_stop [] = 0
+before_stop (byte ∷ rest) = cond (eqb byte 0x1b || eqb byte 0x07) 0 (suc (before_stop rest))
+
+-- Whether bytes are only text (all but ESC and BEL) and whole `ESC [ [0-9:;]* m`, by the place that is reached in them.
+pub data Place : Type 0 where
+  Outside : Place
+  AfterEscape : Place
+  InColours : Place
+
+abbrev pub is_unheard : Place → List ℕ → Bool
+is_unheard Outside [] = true
+is_unheard Outside (byte ∷ rest) =
+    cond (eqb byte 0x1b) (is_unheard AfterEscape rest) (not (eqb byte 0x07) && is_unheard Outside rest)
+is_unheard AfterEscape [] = false
+is_unheard AfterEscape (byte ∷ rest) = eqb byte 0x5b && is_unheard InColours rest
+is_unheard InColours [] = false
+is_unheard InColours (byte ∷ rest) =
+    cond (eqb byte 0x6d) (is_unheard Outside rest) ((leb 0x30 byte && leb byte 0x3b) && is_unheard InColours rest)
+
+-- The place of the first 0, or the length.
+abbrev pub first_zero : List ℕ → ℕ
+first_zero [] = 0
+first_zero (byte ∷ rest) = cond (eqb byte 0) 0 (suc (first_zero rest))
+
+-- Of the first byte that is 0, the lowest being the first, the highest bit is set, and no bit below that. Without one, no
+-- bit is set. Of the bytes above it nothing is said.
+abbrev pub MarksFirstZero : (word marks : ℕ) → Type 0
+MarksFirstZero word marks =
+    let first = first_zero (little_endian 8 word) in
+    ((i : ℕ) → i < 8 * first + 7 → test_bit marks i ≡ false) × (first < 8 → test_bit marks (8 * first + 7) ≡ true)

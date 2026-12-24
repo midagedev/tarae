@@ -1,10 +1,13 @@
 -- What the tokenizer does with each byte, as a function of its state and that byte.
+pub mod Unheard
+pub from Unheard use *
+
 from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
 from Rattle.token.types use
     Apc, Bell, Csi, CsiEntry, CsiIgnore, CsiIntermediate, CsiParam, End, Escape, EscapeIntermediate, Graphics, Ground,
     MAX_INTERMEDIATES, MAX_OSC, MAX_PARAMS, Osc, OtherString, State, Token, Tokenizer
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, ltb, min, not, take, true, ◌&&◌, ◌||◌, ◌++◌,
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, ltb, min, not, take, true, ⊤, ◌&&◌, ◌||◌, ◌++◌,
     ◌∷◌, ◌≡◌
 from native.List use get_or, set
 
@@ -138,3 +141,27 @@ token_at it (Some end) = Some (token_of it end)
 
 abbrev pub IsRun : Run → ℕ → Tokenizer → Option Token → Type 0
 IsRun run used after token = (used ≡ run.used) × (after ≡ run.after) × (token ≡ token_at run.after run.end)
+
+-- ---- All tokens of many bytes, which `next` gives one after the other
+
+abbrev pub after : Tokenizer → List ℕ → Tokenizer
+after it [] = it
+after it (byte ∷ rest) = after (step it byte).0 rest
+
+-- With what comes after them.
+abbrev pub and_then : Tokenizer → Option End → List Token → List Token
+and_then _ None more = more
+and_then it (Some end) more = token_of it end ∷ more
+
+abbrev pub tokens : Tokenizer → List ℕ → List Token
+tokens it [] = []
+tokens it (byte ∷ rest) = and_then (step it byte).0 (step it byte).1 (tokens (step it byte).0 rest)
+
+-- What the scanner has no interest in: `m`, without a private marker or intermediates.
+abbrev pub IsColour : Token → Type 0
+IsColour (Csi private _ intermediates last) = (private ≡ 0) × (intermediates.now ≡ []) × (last ≡ 0x6d)
+IsColour _ = ⊥
+
+abbrev pub AreColours : List Token → Type 0
+AreColours [] = ⊤
+AreColours (token ∷ rest) = IsColour token × AreColours rest

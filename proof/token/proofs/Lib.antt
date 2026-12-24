@@ -1,18 +1,33 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
+pub mod Colours
+pub mod Marks
+pub mod Passing
 pub mod Runs
 
-from Prim.Native.Nat use ◌*◌, ◌+◌, ◌-◌
+from Prim.Native.Nat use bit_and, suc, ℕ, ◌^◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.token.crate.needs use
     impl-Params-get-returns-goal, impl-Tokenizer-next-loop-at-preserved-goal,
-    impl-Tokenizer-digit-returns-goal, impl-Tokenizer-next-loop-at-then-eq-preserved-goal, impl-Tokenizer-next-returns-in-Some-clause-runs-goal
+    impl-Tokenizer-digit-returns-goal, impl-Tokenizer-next-loop-at-then-eq-preserved-goal, impl-Tokenizer-next-returns-in-Some-clause-runs-goal,
+    text-loop-at-preserved-goal, text-loop-word-preserved-goal, text-returns-goal, text-returns-then-hits-ne0-goal, zeros-returns-goal,
+    unheard-loop-bytes-preserved-goal, unheard-loop-end-init-goal, unheard-loop-end-preserved-goal, unheard-overflow_add-at-goal,
+    unheard-index-2-requires-goal, unheard-returns-then-bytes-ne109-clause-longest-goal,
+    unheard-returns-then-bytes-ne109-clause-unheard-goal, unheard-returns-then-not-starts_with-clause-fits-goal,
+    unheard-returns-then-not-starts_with-clause-longest-goal, unheard-returns-then-not-starts_with-clause-unheard-goal
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_at
+from Rattle.core.specs.Sequences.Slice use Gets
+from Rattle.core.specs.Traits.Cmp use list_eq
+from Rattle.token.crate.proofs.Marks use clear, marked, stopped
+from Rattle.token.crate.proofs.Passing use
+    Leads, Open, Strange, all_of_it, at_bound_next, begins, begins_is, further, longest, not_whole, opened, other, parameter, reached, whole
+from Rattle.token.specs.Unheard use InColours, Outside, before_stop
 from Rattle.token.crate.proofs.Runs use digit_added, got, last, one, skipped
 from Rattle.token.specs use begun, digit, run
-from RattleGenerated.Prelude use None, Some, drop, inl, inr, length, min, ◌≡◌, ◌≤◌
-from native.List use set
-from std.Path use ap, sym, ◌∙◌
+from RattleGenerated.Prelude use refl, List, None, Some, [], drop, eqb, false, inl, inr, leb, length, min, take, true, ◌&&◌, ◌∷◌, ◌≡◌, ◌≤◌
+from native.List use drop-drop, drop_of_length-le, length-drop, set
+from std.Path use ap, subst, sym, ◌∙◌
 
 pub ruleset default_tactic = (auto)
 
@@ -78,3 +93,154 @@ impl-Tokenizer-digit-returns known =
       ∙ ap (λ n. min (n + known.from.result) 65535) known.saturating_mul.ensures.value
       ∙ ap (λ n. min (min (known.element-self-params.value * 10) 65535 + n) 65535) known.from.ensures.value in
     known.end-self ∙ ap (λ n. record old { params = set params (len - 1) n; params_len = len }) value ∙ added
+
+-- ---- What is passed over
+
+pub zeros-returns {𝓁} : zeros-returns-goal {𝓁}
+zeros-returns known =
+    marked known.args.word known.wrapping_sub.result (2 ^ 64 - 1 - known.args.word) 0x8080808080808080 _ known.ranges.word
+      known.wrapping_sub.ensures.value refl refl refl
+
+pub text-returns-then-hits-ne0 {𝓁} : text-returns-then-hits-ne0-goal {𝓁}
+text-returns-then-hits-ne0 known =
+    let rest = known.index.result.now in
+    let chunk = known.in-Some.field-0.now in
+    let got = subst (Gets (8 ≤ length rest) (λ it. it.now ≡ take 8 rest)) known.in-Some.is known.first_chunk.ensures.value in
+    let word = known.from_le_bytes-word in
+    let here = stopped rest chunk word.result known.zeros.result known.zeros-in-Some.result known.hits.result got.0 got.1
+      word.ensures.value.1 known.zeros.ensures.value known.zeros-in-Some.ensures.value known.hits.is
+      known.trailing_zeros.result known.trailing_zeros.ensures.value known.if-hits-ne0.is in
+    omega only (here, ap before_stop known.index.ensures.value, known.loop-word.invariant.1)
+
+pub text-loop-word-preserved {𝓁} : text-loop-word-preserved-goal {𝓁}
+text-loop-word-preserved known =
+    let bytes = known.args.bytes.now in
+    let at = known.loop-word.at in
+    let rest = known.index.result.now in
+    let chunk = known.in-Some.field-0.now in
+    let got = subst (Gets (8 ≤ length rest) (λ it. it.now ≡ take 8 rest)) known.in-Some.is known.first_chunk.ensures.value in
+    let word = known.from_le_bytes-word in
+    let here = clear rest chunk word.result known.zeros.result known.zeros-in-Some.result known.hits.result got.0 got.1
+      word.ensures.value.1 known.zeros.ensures.value known.zeros-in-Some.ensures.value known.hits.is known.if-hits-ne0.is in
+    let moved : drop 8 rest ≡ drop known.at.result bytes =
+      ap (drop 8) known.index.ensures.value ∙ drop-drop 8 at bytes ∙ ap (λ n. drop n bytes) (sym known.at.is) in
+    (omega only (got.0, ap length known.index.ensures.value, length-drop at bytes, known.at.is),
+      omega only (here, ap before_stop moved, ap before_stop known.index.ensures.value, known.loop-word.invariant.1, known.at.is))
+
+pub text-loop-at-preserved {𝓁} : text-loop-at-preserved-goal {𝓁}
+text-loop-at-preserved known =
+    let bytes = known.args.bytes.now in
+    let at = known.loop-at.at in
+    let byte = known.element-bytes.value in
+    let next : suc at ≡ known.at.result = omega only known.at.is in
+    let one : before_stop (byte ∷ drop (suc at) bytes) ≡ suc (before_stop (drop (suc at) bytes)) =
+      grind_qf only (known.if-bytes-ne27.is, known.if-bytes-ne7.is) in
+    (omega only (at_bound bytes at known.element-bytes.is, known.at.is),
+      omega only (known.loop-at.invariant.1, ap before_stop (drop_at bytes at known.element-bytes.is), one,
+        ap (λ n. before_stop (drop n bytes)) next, known.at.is))
+
+pub text-returns {𝓁} : text-returns-goal {𝓁}
+text-returns known =
+    let bytes = known.args.bytes.now in
+    let at = known.loop-at.at in
+    let none : before_stop (drop at bytes) ≡ 0 = elim known.not-then-at-len.branch [
+      | inl way ↦ ap before_stop (drop_of_length-le bytes (omega only (way.if-at-len.is, known.len.ensures.value)))
+      | inr (inl way) ↦ ap before_stop (drop_at bytes at way.element-bytes.is) ∙ grind_qf only way.if-bytes-ne27.is
+      | inr (inr way) ↦ ap before_stop (drop_at bytes at way.element-bytes.is) ∙ grind_qf only way.if-bytes-ne7.is
+    ] in
+    omega only (none, known.loop-at.invariant.1)
+
+pub unheard-overflow_add-at {𝓁} : unheard-overflow_add-at-goal {𝓁}
+unheard-overflow_add-at known =
+    let it = reached known.args.bytes.now known.index.result.now known.loop-bytes.at known.text.result _ known.loop-bytes.invariant
+      known.index.ensures.value known.text.ensures.value refl in
+    omega only (it.0, known.ranges.bytes-length)
+
+pub unheard-index-2-requires {𝓁} : unheard-index-2-requires-goal {𝓁}
+unheard-index-2-requires known =
+    (reached known.args.bytes.now known.index.result.now known.loop-bytes.at known.text.result known.at.result
+      known.loop-bytes.invariant known.index.ensures.value known.text.ensures.value known.at.is).0
+
+pub unheard-returns-then-not-starts_with-clause-fits {𝓁} : unheard-returns-then-not-starts_with-clause-fits-goal {𝓁}
+unheard-returns-then-not-starts_with-clause-fits known =
+    (reached known.args.bytes.now known.index.result.now known.loop-bytes.at known.text.result known.at.result
+      known.loop-bytes.invariant known.index.ensures.value known.text.ensures.value known.at.is).0
+
+pub unheard-returns-then-not-starts_with-clause-unheard {𝓁} : unheard-returns-then-not-starts_with-clause-unheard-goal {𝓁}
+unheard-returns-then-not-starts_with-clause-unheard known =
+    all_of_it known.args.bytes.now known.at.result
+      (reached known.args.bytes.now known.index.result.now known.loop-bytes.at known.text.result known.at.result
+        known.loop-bytes.invariant known.index.ensures.value known.text.ensures.value known.at.is).1
+
+pub unheard-returns-then-not-starts_with-clause-longest {𝓁} : unheard-returns-then-not-starts_with-clause-longest-goal {𝓁}
+unheard-returns-then-not-starts_with-clause-longest known more fits is =
+    let bytes = known.args.bytes.now in
+    let at = known.at.result in
+    let it = reached bytes known.index.result.now known.loop-bytes.at known.text.result at
+      known.loop-bytes.invariant known.index.ensures.value known.text.ensures.value known.at.is in
+    let starts : list_eq eqb (0x1b ∷ 0x5b ∷ []) (take 2 known.index-2.result.now) ≡ false =
+      grind only (known.starts_with.ensures.value, known.if-not-starts_with.is) in
+    let isnt : begins (drop at bytes) ≡ false =
+      ap begins (sym known.index-2.ensures.value) ∙ sym (begins_is known.index-2.result.now) ∙ starts in
+    longest bytes at it.1 (other (drop at bytes) it.2 isnt) more fits is
+
+pub unheard-loop-end-init {𝓁} : unheard-loop-end-init-goal {𝓁}
+unheard-loop-end-init known =
+    let bytes = known.args.bytes.now in
+    let at = known.at.result in
+    let starts : list_eq eqb (0x1b ∷ 0x5b ∷ []) (take 2 known.index-2.result.now) ≡ true =
+      grind only (known.starts_with.ensures.value, known.if-not-starts_with.is) in
+    let is : begins (drop at bytes) ≡ true =
+      ap begins (sym known.index-2.ensures.value) ∙ sym (begins_is known.index-2.result.now) ∙ starts in
+    subst (λ end. (end ≤ length bytes) × Leads bytes Outside at InColours end × Open bytes at end) (sym known.end.is)
+      (opened bytes at is)
+
+pub unheard-loop-end-preserved {𝓁} : unheard-loop-end-preserved-goal {𝓁}
+unheard-loop-end-preserved known =
+    let bytes = known.args.bytes.now in
+    let at = known.at.result in
+    let end = known.loop-end.end in
+    let before = known.loop-end.invariant in
+    let is : (leb 0x30 known.element-bytes.value && leb known.element-bytes.value 0x3b) ≡ true =
+      grind (known.contains.ensures.value, known.new.ensures.value, known.if-contains.is) in
+    let after = parameter bytes at end known.element-bytes.value known.element-bytes.is is before.1 before.2 in
+    subst (λ end. (end ≤ length bytes) × Leads bytes Outside at InColours end × Open bytes at end) (sym known.end-2.is)
+      (at_bound_next bytes end known.element-bytes.is, after.0, after.1)
+
+pub unheard-returns-then-bytes-ne109-clause-unheard {𝓁} : unheard-returns-then-bytes-ne109-clause-unheard-goal {𝓁}
+unheard-returns-then-bytes-ne109-clause-unheard known =
+    all_of_it known.args.bytes.now known.at.result
+      (reached known.args.bytes.now known.index.result.now known.loop-bytes.at known.text.result known.at.result
+        known.loop-bytes.invariant known.index.ensures.value known.text.ensures.value known.at.is).1
+
+pub unheard-returns-then-bytes-ne109-clause-longest {𝓁} : unheard-returns-then-bytes-ne109-clause-longest-goal {𝓁}
+unheard-returns-then-bytes-ne109-clause-longest known more fits is =
+    let bytes = known.args.bytes.now in
+    let at = known.at.result in
+    let end = known.loop-end.end in
+    let it = reached bytes known.index.result.now known.loop-bytes.at known.text.result at
+      known.loop-bytes.invariant known.index.ensures.value known.text.ensures.value known.at.is in
+    let strange : Strange bytes end = elim known.after-if-end-len-3.branch [
+      | inl way ↦ inl (omega only (way.if-end-len-2.is, known.len-2.ensures.value))
+      | inr way ↦ elim known.not-then-end-len.branch [
+        | inl out ↦ inl (omega only (out.if-end-len.is, known.len.ensures.value))
+        | inr stopped ↦
+          let one : Some stopped.element-bytes.value ≡ Some way.element-bytes.value =
+            sym stopped.element-bytes.is ∙ way.element-bytes.is in
+          inr (way.element-bytes.value, way.element-bytes.is,
+            grind (one, stopped.contains.ensures.value, stopped.new.ensures.value, stopped.if-contains.is), way.if-bytes-ne109.is)
+      ]
+    ] in
+    longest bytes at it.1 (not_whole bytes at end strange known.loop-end.invariant.1 known.loop-end.invariant.2) more fits is
+
+pub unheard-loop-bytes-preserved {𝓁} : unheard-loop-bytes-preserved-goal {𝓁}
+unheard-loop-bytes-preserved known =
+    let bytes = known.args.bytes.now in
+    let at = known.at.result in
+    let end = known.loop-end.end in
+    let it = reached bytes known.index.result.now known.loop-bytes.at known.text.result at
+      known.loop-bytes.invariant known.index.ensures.value known.text.ensures.value known.at.is in
+    subst (λ at. (at ≤ length bytes) × Leads bytes Outside 0 Outside at) (sym known.at-2.is)
+      (at_bound_next bytes end known.element-bytes.is,
+        further bytes Outside Outside Outside 0 at (end + 1) it.1
+          (whole bytes at end known.element-bytes.value known.element-bytes.is known.if-bytes-ne109.is known.loop-end.invariant.1))

@@ -4,6 +4,8 @@
 
 const ESC: u8 = 0x1b;
 const BEL: u8 = 0x07;
+/// A 1 in each byte.
+const ONES: u64 = 0x0101_0101_0101_0101;
 
 /// How many of `bytes`, which don't begin inside a sequence, hold nothing but text, controls other than BEL, and whole
 /// sequences that set colours and the like (SGR, without a private marker). What comes after them doesn't begin inside a
@@ -29,9 +31,6 @@ pub(crate) fn unheard(bytes: &[u8]) -> usize {
 
 /// How many bytes come before the first ESC or BEL. Eight at a time, as most pieces of text are short.
 fn text(bytes: &[u8]) -> usize {
-    const ONES: u64 = u64::from_ne_bytes([1; 8]);
-    // The highest bit of each byte that is 0. One above such a byte may be marked as well, but none below the first.
-    let zeros = |word: u64| word.wrapping_sub(ONES) & !word & (ONES << 7);
     let mut at = 0;
     while let Some(word) = bytes[at..].first_chunk::<8>() {
         let word = u64::from_le_bytes(*word);
@@ -45,6 +44,11 @@ fn text(bytes: &[u8]) -> usize {
         at += 1;
     }
     at
+}
+
+/// The highest bit of each byte that is 0. One above such a byte may be marked as well, but none below the first.
+const fn zeros(word: u64) -> u64 {
+    word.wrapping_sub(ONES) & !word & (ONES << 7)
 }
 
 #[cfg(test)]

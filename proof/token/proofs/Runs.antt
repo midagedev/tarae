@@ -10,7 +10,7 @@ from native.List use get_or, set, get_elem?, get_elem?-eq-none
 from std.Path use ap, subst, sym, ◌∙◌
 
 -- What `run` does after a byte.
-abbrev stop_or : Tokenizer → Option End → ℕ → List ℕ → Run
+abbrev pub stop_or : Tokenizer → Option End → ℕ → List ℕ → Run
 stop_or after None used rest = run after (used + 1) rest
 stop_or after (Some end) used rest = record { used = used + 1; after = after; end = Some end }
 
@@ -22,7 +22,7 @@ same : (after : Tokenizer) (end : Option End) (used : ℕ) (rest : List ℕ)
 same after None used rest = refl
 same after (Some end) used rest = refl
 
-after_byte : (it : Tokenizer) (used byte : ℕ) (rest : List ℕ)
+pub after_byte : (it : Tokenizer) (used byte : ℕ) (rest : List ℕ)
     → run it used (byte ∷ rest) ≡ stop_or (step it byte).0 (step it byte).1 used rest
 after_byte it used byte rest = same (step it byte).0 (step it byte).1 used rest
 

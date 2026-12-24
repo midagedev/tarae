@@ -1,4 +1,4 @@
-//! The tokenizer, which the daemon runs over all output of every session.
+//! The tokenizer, which the daemon runs over all output of every session, and what is passed over before it.
 
 #![total]
 #![targets("aarch64-macos", "x86_64-linux")]
@@ -81,3 +81,23 @@ impl Tokenizer {
         ensures { self.new ≡ specs.separator self.old }
     // body tarae-vt/src/token.rs
 }
+
+// ---- What is passed over
+
+// item tarae-vt/src/unheard.rs ESC
+// item tarae-vt/src/unheard.rs BEL
+// item tarae-vt/src/unheard.rs ONES
+
+pub(crate) fn unheard(bytes: &[u8]) -> usize
+    ensures fits { result ≤ length bytes.now }
+    ensures unheard { specs.is_unheard specs.Outside (take result bytes.now) ≡ true }
+    ensures longest { (more : ℕ) → more ≤ length bytes.now → specs.is_unheard specs.Outside (take more bytes.now) ≡ true → more ≤ result }
+// body tarae-vt/src/unheard.rs
+
+fn text(bytes: &[u8]) -> usize
+    ensures { result ≡ specs.before_stop bytes.now }
+// body tarae-vt/src/unheard.rs
+
+const fn zeros(word: u64) -> u64
+    ensures { specs.MarksFirstZero word result }
+// body tarae-vt/src/unheard.rs
