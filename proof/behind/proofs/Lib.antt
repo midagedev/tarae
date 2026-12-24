@@ -1,0 +1,181 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Slices
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.behind.crate.needs use
+    impl-Behind-keep_up-loop-self-init-goal, impl-Behind-keep_up-loop-self-preserved-goal,
+    impl-Behind-read_at-returns-clause-rest-goal, impl-Behind-read_at-returns-clause-right-goal,
+    tarae_ring-impl-Reader-read_at-returns-clause-unnamed-2-goal
+from Rattle.behind.crate.proofs.Slices use back, cut, front, joined, nothing, taken
+from Rattle.behind.specs use IsFrom, end
+from Rattle.behind.types use MOST
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
+from RattleGenerated.Prelude use List, [], drop, length, max, refl, take, ◌++◌, ◌≡◌, ◌⊎◌
+from native.List use length-append, length-drop, length-take
+from std.Logic use inl, inr
+from std.Path use ap, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto)
+
+pub impl-Behind-read_at-returns-clause-right {𝓁} : impl-Behind-read_at-returns-clause-right-goal {𝓁}
+impl-Behind-read_at-returns-clause-right known written n from_ is =
+    let bytes = known.args.self.now.bytes in
+    let start = known.args.self.now.start in
+    let pos = known.args.pos in
+    let count = known.min-n.result in
+    let part = known.in_ok-part.field-0.now in
+    let same : n ≡ count = grind only (is, known.then_some.ensures.value) in
+    let before : (start ≤ pos) × (known.in_ok-checked_sub.field-0 ≡ pos - start) =
+      grind only (known.checked_sub.ensures.value, known.in_ok-checked_sub.is) in
+    let at : known.in_ok-at.field-0 ≡ pos - start =
+      grind only (before, known.in_ok-at.is, known.ok-at.ensures.value, known.try_from.ensures.value) in
+    let gets : (known.in_ok-at.field-0 ≤ length bytes) × (part ≡ drop known.in_ok-at.field-0 bytes) =
+      grind only (known.get-part.ensures.value, known.in_ok-part.is, known.deref.ensures.value) in
+    let whole : part ≡ drop (pos - start) bytes = gets.1 ∙ ap (λ it. drop it bytes) at in
+    let fits : count ≤ length part = grind only (known.min-n.ensures.value, known.len.ensures.value) in
+    let long : length part ≡ length bytes - (pos - start) = ap (λ it. length it) whole ∙ length-drop (pos - start) bytes in
+    let new : known.args.buf.new ≡ take count part ++ drop count known.args.buf.old =
+      grind only (known.end-buf, known.index.ensures.value, known.index-2.ensures.value, known.copy_from_slice.ensures.value) in
+    ap (λ it. take it known.args.buf.new) same
+    ∙ ap (λ it. take count it) new
+    ∙ front part (drop count known.args.buf.old) count fits
+    ∙ ap (λ it. take count it) whole
+    ∙ taken written bytes start pos count from_.1 before.0 (omega only (fits, long, gets.0, at, before.0))
+    ∙ ap (λ it. take it (drop pos written)) (sym same)
+
+pub impl-Behind-read_at-returns-clause-rest {𝓁} : impl-Behind-read_at-returns-clause-rest-goal {𝓁}
+impl-Behind-read_at-returns-clause-rest known =
+    let count = known.min-n.result in
+    let part = known.in_ok-part.field-0.now in
+    let fits : count ≤ length part = grind only (known.min-n.ensures.value, known.len.ensures.value) in
+    let new : known.args.buf.new ≡ take count part ++ drop count known.args.buf.old =
+      grind only (known.end-buf, known.index.ensures.value, known.index-2.ensures.value, known.copy_from_slice.ensures.value) in
+    let same : drop count known.args.buf.new ≡ drop count known.args.buf.old =
+      ap (λ it. drop count it) new ∙ back part (drop count known.args.buf.old) count fits in
+    let cases : (count ≡ 0) ⊎ (0 < count) = omega in
+    elim cases [
+      | inl none ↦ grind only (none, same, known.then_some.ensures.value)
+      | inr some ↦ grind only (some, same, known.then_some.ensures.value)
+    ]
+
+pub impl-Behind-keep_up-loop-self-init {𝓁} : impl-Behind-keep_up-loop-self-init-goal {𝓁}
+impl-Behind-keep_up-loop-self-init known =
+    let written = known.args.reader.now.written in
+    let old = known.args.self.old in
+    let pos = known.args.pos in
+    let half = known.args.ring / 2 in
+    let start = known.if-is_empty-2.self-start in
+    let bytes = known.after-if-pos-start.self-bytes in
+    let done = known.done.result in
+    let there : pos ≤ length written =
+      omega only (known.head.ensures.value, known.saturating_sub-ahead.ensures.value, known.if-ahead-ring.is) in
+    -- What there is before the oldest bytes are dropped: what there was, or nothing yet.
+    let kept : ((start ≡ old.start) × (bytes ≡ old.bytes) × (old.start ≤ pos) × (pos ≤ end old))
+        ⊎ ((start ≡ pos) × (bytes ≡ []) × (old.start ≤ pos → pos ≤ end old → (pos ≡ old.start) × (end old ≡ pos))) =
+      elim known.after-if-pos-start.branch [
+        | inl way ↦
+            let empty : bytes ≡ [] = way.self-bytes-is ∙ way.clear.ensures.empties in
+            let outside : old.start ≤ pos → pos < end old + 1 → ⊥ =
+              λ after before. elim way.after-if-pos-start-2.branch [
+                | inl early ↦ absurd (omega only (early.if-pos-start.is, after))
+                | inr late ↦ absurd (omega only (late.if-pos-end.is, late.end.ensures.value, before))
+              ] in
+            elim known.if-is_empty-2.branch [
+              | inl anew ↦ inr (anew.self-start-is, empty, λ after before. absurd (outside after (omega only before)))
+              | inr some ↦ absurd (grind only (some.if-is_empty-2.is, known.is_empty-3.ensures.value, empty))
+            ]
+        | inr way ↦
+            let same : bytes ≡ old.bytes = way.self-bytes-is in
+            let after : old.start ≤ pos = way.if-pos-start.is in
+            let before : pos ≤ end old = omega only (way.if-pos-end.is, way.end.ensures.value) in
+            elim known.if-is_empty-2.branch [
+              | inl anew ↦
+                  let none : length bytes ≡ 0 = grind only (anew.if-is_empty-2.is, known.is_empty-3.ensures.value) in
+                  let none_old : length old.bytes ≡ 0 = ap (λ it. length it) (sym same) ∙ none in
+                  inr (anew.self-start-is, nothing bytes none,
+                    λ _ _. (omega only (after, before, none_old), omega only (after, before, none_old)))
+              | inr some ↦ inl (some.self-start-is, same, after, before)
+            ]
+      ] in
+    let first : IsFrom written (record { start = start; bytes = bytes }) × (start ≤ pos) × (pos ≤ start + length bytes)
+        × (length bytes ≤ length old.bytes)
+        × (old.start ≤ pos → pos ≤ end old → (start ≡ old.start) × (end old ≡ start + length bytes)) =
+      elim kept [
+        | inl same ↦ grind only (same, known.requires.unnamed-1)
+        | inr anew ↦
+            let none : length bytes ≡ 0 = ap (λ it. length it) anew.1 in
+            ((omega only (anew.0, none, there), anew.1 ∙ sym (ap (λ n. take n (drop start written)) none)),
+              omega only anew.0, omega only (anew.0, none), omega only none,
+              λ after before. let same = anew.2 after before in
+                (anew.0 ∙ same.0, omega only (same, anew.0, none)))
+      ] in
+    elim known.if-done-ring.branch [
+      | inl way ↦
+          let far : done ≡ pos - (start + half) = known.done.is ∙ known.saturating_sub.ensures.value in
+          let more : half < done = way.if-done-ring.is in
+          let begins : known.if-done-ring.self-start ≡ start + done = way.self-start-is in
+          let rest : known.if-done-ring.self-bytes ≡ drop done bytes =
+            grind only (way.self-bytes-is, way.drop-value.lower, way.drain.ensures.cuts, way.drain.ensures.returns) in
+          let long : length known.if-done-ring.self-bytes ≡ length bytes - done =
+            ap (λ it. length it) rest ∙ length-drop done bytes in
+          let is = cut written bytes start done first.0.1 in
+          ((omega only (first, begins, long, far, more), grind only (is, rest, begins)), refl,
+            omega only (first, long), omega only (first, begins, far, more),
+            λ after before. let same = first.4 after before in
+              (omega only (first, begins, far, more, same), omega only (first, begins, long, far, more, same)))
+      | inr way ↦
+          let begins : known.if-done-ring.self-start ≡ start = way.self-start-is in
+          let same : known.if-done-ring.self-bytes ≡ bytes = way.self-bytes-is in
+          let long : length known.if-done-ring.self-bytes ≡ length bytes = ap (λ it. length it) same in
+          ((omega only (first, begins, long), grind only (first.0.1, same, begins)), refl,
+            omega only (first, long), omega only (first, begins),
+            λ after before. let kept = first.4 after before in
+              (omega only (begins, kept), omega only (begins, long, kept)))
+    ]
+
+pub impl-Behind-keep_up-loop-self-preserved {𝓁} : impl-Behind-keep_up-loop-self-preserved-goal {𝓁}
+impl-Behind-keep_up-loop-self-preserved known =
+    let written = known.args.reader.now.written in
+    let start = known.if-done-ring.self-start in
+    let bytes = known.loop-self.self-bytes in
+    let n = known.in-Ok.field-0 in
+    let more = known.index.result.now in
+    let (from_, room, most, after, keeps) = known.loop-self.invariant in
+    let read : (n ≤ length known.loop-self.buf) × (known.end-2.result + n ≤ max known.end-2.result (length written))
+        × (take n known.borrow-read_at.new ≡ take n (drop known.end-2.result written)) =
+      grind only (known.read_at.ensures.unnamed-2, known.in-Ok.is) in
+    let new : known.borrow-extend_from_slice.new ≡ bytes ++ more = equal_appends known.extend_from_slice.ensures.value in
+    let got : more ≡ take n known.borrow-read_at.new = known.index.ensures.value in
+    let long : length more ≡ n = ap (λ it. length it) got ∙ length-take n known.borrow-read_at.new
+      ∙ omega only (read.0, known.borrow-read_at.length) in
+    let then_ : more ≡ take n (drop (start + length bytes) written) =
+      got ∙ read.2 ∙ ap (λ it. take n (drop it written)) known.end-2.ensures.value in
+    let longer : length known.borrow-extend_from_slice.new ≡ length bytes + n =
+      ap (λ it. length it) new ∙ length-append bytes more ∙ ap (λ it. length bytes + it) long in
+    let is = joined written bytes more start n from_.1 then_ long in
+    ((omega only (longer, read.1, from_.0, known.end-2.ensures.value), grind only (is, new)),
+      known.borrow-read_at.length ∙ room,
+      omega only (longer, read.0, room, known.len.ensures.value, known.loop-self-test.is), after,
+      λ behind ahead. let kept = keeps behind ahead in (kept.0, omega only (kept.1, longer)))
+
+pub tarae_ring-impl-Reader-read_at-returns-clause-unnamed-2 {𝓁} : tarae_ring-impl-Reader-read_at-returns-clause-unnamed-2-goal {𝓁}
+tarae_ring-impl-Reader-read_at-returns-clause-unnamed-2 known =
+    let written = known.args.self.now.written in
+    let pos = known.args.pos in
+    let old = known.args.buf.old in
+    let count = known.min-n.result in
+    let part = known.index-part.result.now in
+    let whole : part ≡ drop pos written =
+      grind only (known.index-part.ensures.value, known.deref.ensures.value, known.at.is) in
+    let long : length part ≡ length written - pos = ap (λ it. length it) whole ∙ length-drop pos written in
+    let least : (count ≤ length part) × (count ≤ length old) × (count ≡ 0 → (length part ≡ 0) ⊎ (length old ≡ 0)) =
+      grind only (known.min-n.ensures.value, known.len-2.ensures.value, known.len-3.ensures.value) in
+    let inside : pos < length written = omega only (known.if-at-len.is, known.at.is, known.len.ensures.value) in
+    let new : known.args.buf.new ≡ take count part ++ drop count old =
+      grind only (known.end-buf, known.index.ensures.value, known.index-2.ensures.value, known.copy_from_slice.ensures.value) in
+    (least.1, omega only (least.0, long, inside),
+      ap (λ it. take count it) new ∙ front part (drop count old) count least.0 ∙ ap (λ it. take count it) whole,
+      λ none. elim (least.2 none) [ inl empty ↦ absurd (omega only (empty, long, inside)) | inr empty ↦ inl empty ])

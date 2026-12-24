@@ -1,0 +1,97 @@
+//! What a program wrote faster than its screen could be drawn.
+
+#![total]
+#![targets("aarch64-macos", "x86_64-linux")]
+
+use tarae_ring::Reader;
+
+// item tarae/src/behind.rs MOST
+
+#[derive(Default, Drop)]
+// item tarae/src/behind.rs Behind
+
+impl Behind {
+    fn end(&self) -> u64
+        requires { self.now.start + length self.now.bytes < 2 ^ 64 }
+        ensures { result ≡ self.now.start + length self.now.bytes }
+    // body tarae/src/behind.rs
+
+    pub fn keep_up(&mut self, reader: &Reader, ring: u64, pos: u64, buf: &mut [u8])
+        requires { specs.IsFrom reader.now.written self.old }
+        requires reader { specs.IsReader reader.now }
+        ensures right { specs.IsFrom reader.now.written self.new }
+        ensures most { length self.new.bytes ≤ max (length self.old.bytes) (types.MOST - 1 + length buf.old) }
+        ensures room { length buf.new ≡ length buf.old }
+        ensures gives_back { length reader.now.written ≤ pos + ring / 8 → self.new.bytes ≡ [] }
+        ensures keeps {
+            pos + ring / 8 < reader.now.published → self.old.start ≤ pos → pos ≤ specs.end self.old
+            → (self.new.start ≤ max self.old.start (pos - ring / 2)) × (specs.end self.old ≤ specs.end self.new)
+        }
+        ensures reaches {
+            pos + ring / 4 < reader.now.published → 0 < length buf.old
+            → (self.new.start ≤ pos) × specs.IsFull reader.now self.new
+        }
+    // body tarae/src/behind.rs
+
+    pub fn read_at(&self, pos: u64, buf: &mut [u8]) -> Option<usize>
+        ensures count {
+            elim result [
+              | Some n ↦ (0 < n) × (self.now.start ≤ pos) × (n ≡ min (length buf.old) (specs.end self.now - pos))
+              | None ↦ (length buf.old ≡ 0) ⊎ (pos < self.now.start) ⊎ (specs.end self.now ≤ pos)
+            ]
+        }
+        ensures right {
+            (written : List ℕ) (n : ℕ) → specs.IsFrom written self.now → result ≡ Some n
+            → take n buf.new ≡ take n (drop pos written)
+        }
+        ensures rest { drop (elim result [ Some n ↦ n | None ↦ 0 ]) buf.new ≡ drop (elim result [ Some n ↦ n | None ↦ 0 ]) buf.old }
+    // body tarae/src/behind.rs
+}
+
+/// Stands for the crate that reads the ring, which is shared memory and has no proof. `keep_up` is proved for whatever
+/// keeps to these two contracts. That the real `Reader` does was read in `ring.rs`, not proved. The bodies here only show
+/// that the contracts can be met.
+mod tarae_ring {
+    #[derive(Clone, Copy)]
+    // item tarae-ring/src/ring.rs Lapped
+
+    #[derive(Drop)]
+    pub struct Reader {
+        /// Every byte that is ever written to the ring, also those that come while somebody reads.
+        pub written: Vec<u8>,
+        /// How many of them were there when the reader was lent. More can be by the time it looks.
+        pub published: u64,
+        /// The size of the ring: a byte is overwritten once more than this many were written from it on.
+        pub size: u64,
+    }
+
+    impl Reader {
+        pub fn read_at(&self, pos: u64, buf: &mut [u8]) -> Result<usize, Lapped>
+            requires { specs.IsReader self.now }
+            ensures room { length buf.new ≡ length buf.old }
+            ensures {
+                elim result [
+                  | Ok n ↦ (n ≤ length buf.old) × (pos + n ≤ max pos (length self.now.written))
+                      × (take n buf.new ≡ take n (drop pos self.now.written))
+                      × (n ≡ 0 → (length buf.old ≡ 0) ⊎ (self.now.published ≤ pos))
+                  | Err _ ↦ pos + self.now.size < length self.now.written
+                ]
+            }
+        {
+            let at = pos as usize;
+            if at >= self.written.len() {
+                return Ok(0);
+            }
+            let part = &self.written[at..];
+            let n = part.len().min(buf.len());
+            buf[..n].copy_from_slice(&part[..n]);
+            Ok(n)
+        }
+
+        pub fn head(&self) -> u64
+            requires { specs.IsReader self.now } ensures { (self.now.published ≤ result) × (result ≤ length self.now.written) }
+        {
+            self.published
+        }
+    }
+}

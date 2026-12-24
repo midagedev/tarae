@@ -1,0 +1,54 @@
+-- Slices of what was written, by the position that they start at.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
+from RattleGenerated.Prelude use List, [], drop, length, refl, take, ◌++◌, ◌∷◌, ◌≡◌
+from native.List use drop-append_of_le, drop-drop, drop-take, drop_of_length-le, length-append, length-drop, length-take, take-add, take-append_of_le, take-take, take_of_length-le
+from std.Path use ap, sym, ◌∙◌
+
+-- A slice without its first `count` bytes starts that much later.
+pub cut : (written bytes : List ℕ) (start count : ℕ) → bytes ≡ take (length bytes) (drop start written)
+    → drop count bytes ≡ take (length (drop count bytes)) (drop (start + count) written)
+cut written bytes start count is =
+    ap (λ it. drop count it) is
+    ∙ drop-take count (length bytes) (drop start written)
+    ∙ ap (λ it. take (length bytes - count) it) (drop-drop count start written)
+    ∙ ap (λ n. take n (drop (start + count) written)) (sym (length-drop count bytes))
+
+-- A slice and the one that starts where it ends are one.
+pub joined : (written bytes more : List ℕ) (start count : ℕ) → bytes ≡ take (length bytes) (drop start written)
+    → more ≡ take count (drop (start + length bytes) written) → length more ≡ count
+    → bytes ++ more ≡ take (length (bytes ++ more)) (drop start written)
+joined written bytes more start count is then_ long =
+    sym (ap (λ n. take n (drop start written)) (length-append bytes more ∙ ap (λ n. length bytes + n) long)
+        ∙ take-add (length bytes) count (drop start written)
+        ∙ ap (λ it. take (length bytes) (drop start written) ++ take count it) (drop-drop (length bytes) start written)
+        ∙ ap (λ it. it ++ take count (drop (start + length bytes) written)) (sym is)
+        ∙ ap (λ it. bytes ++ it) (sym then_))
+
+-- What a slice has from `pos` on is what was written from `pos` on.
+pub taken : (written bytes : List ℕ) (start pos count : ℕ) → bytes ≡ take (length bytes) (drop start written)
+    → start ≤ pos → pos + count ≤ start + length bytes
+    → take count (drop (pos - start) bytes) ≡ take count (drop pos written)
+taken written bytes start pos count is after inside =
+    let short : count ≤ length bytes - (pos - start) = omega in
+    ap (λ it. take count (drop (pos - start) it)) is
+    ∙ ap (λ it. take count it) (drop-take (pos - start) (length bytes) (drop start written))
+    ∙ take-take count (length bytes - (pos - start)) (drop (pos - start) (drop start written))
+    ∙ ap (λ n. take n (drop (pos - start) (drop start written))) (omega short)
+    ∙ ap (λ it. take count it) (drop-drop (pos - start) start written)
+    ∙ ap (λ n. take count (drop n written)) (omega after)
+
+-- A buffer whose first `count` bytes were replaced.
+pub front : (part rest : List ℕ) (count : ℕ) → count ≤ length part → take count (take count part ++ rest) ≡ take count part
+front part rest count fits =
+    let long : length (take count part) ≡ count = length-take count part ∙ omega fits in
+    take-append_of_le count (take count part) rest (omega long) ∙ take_of_length-le (take count part) (omega long)
+
+pub back : (part rest : List ℕ) (count : ℕ) → count ≤ length part → drop count (take count part ++ rest) ≡ rest
+back part rest count fits =
+    let long : length (take count part) ≡ count = length-take count part ∙ omega fits in
+    drop-append_of_le count (take count part) rest (omega long)
+    ∙ ap (λ it. it ++ rest) (drop_of_length-le (take count part) (omega long))
+
+pub nothing : (list : List ℕ) → length list ≡ 0 → list ≡ []
+nothing [] _ = refl
+nothing (_ ∷ _) none = absurd omega

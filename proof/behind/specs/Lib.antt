@@ -1,0 +1,20 @@
+-- What was copied out of the ring, and what the ring's reader promises.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.behind.types use Behind, MOST, tarae_ring-Reader
+from RattleGenerated.Prelude use List, drop, length, take, ◌≡◌, ◌⊎◌
+
+abbrev pub end : Behind → ℕ
+end it = it.start + length it.bytes
+
+-- The bytes are those that were written from `start` on: `bytes[i]` is the byte at the position `start + i`.
+abbrev pub IsFrom : (written : List ℕ) → Behind → Type 0
+IsFrom written it = (end it ≤ length written) × (it.bytes ≡ take (length it.bytes) (drop it.start written))
+
+-- No program writes 2^63 bytes.
+abbrev pub IsReader : tarae_ring-Reader → Type 0
+IsReader reader = (reader.published ≤ length reader.written) × (length reader.written < 2 ^ 63)
+
+-- Why nothing more was copied: it is enough, or everything is here, or what comes next has been overwritten.
+abbrev pub IsFull : tarae_ring-Reader → Behind → Type 0
+IsFull reader it =
+    (MOST ≤ length it.bytes) ⊎ (reader.published ≤ end it) ⊎ (end it + reader.size < length reader.written)

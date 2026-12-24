@@ -1,0 +1,20 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌+◌, ◌-◌, ◌/◌, ◌≤◌
+from Rattle.behind.crate.given use impl-Behind-keep_up-given
+from Rattle.behind.specs use IsFrom, end
+from Rattle.behind.types use MOST
+from RattleGenerated.Prelude use length, max, ◌≡◌
+
+abbrev pub impl-Behind-keep_up {𝓁} : impl-Behind-keep_up-given {𝓁, _}
+impl-Behind-keep_up = record {
+  loop-self = λ now. IsFrom now.reader.now.written now.self.old
+      × (length now.buf.old ≡ length now.args.buf.old)
+      × (length now.self.old.bytes ≤ max (length now.args.self.old.bytes) (MOST - 1 + length now.args.buf.old))
+      × (now.self.old.start ≤ now.pos)
+      × (now.args.self.old.start ≤ now.pos → now.pos ≤ end now.args.self.old
+          → (now.self.old.start ≤ max now.args.self.old.start (now.pos - now.ring / 2))
+              × (end now.args.self.old ≤ end now.self.old));
+  loop-self-measure = λ now. MOST - length now.self.bytes;
+}

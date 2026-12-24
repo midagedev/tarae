@@ -1,0 +1,16 @@
+# FUNCTION: FROM @@ TO, one place of the code and what comes instead. tools/prove.py --broken expects a refusal.
+end: self.start + self.bytes.len() as u64 @@ self.bytes.len() as u64
+keep_up: ahead <= ring / 8 @@ ahead < ring / 8
+keep_up: ahead <= ring / 4 @@ ahead <= ring / 2
+keep_up: pos < self.start @@ pos + 1 < self.start
+keep_up: self.start = pos; @@ self.start = pos + 1;
+keep_up: self.start + ring / 2 @@ self.start + ring / 4
+keep_up: self.bytes.drain(..done); @@ self.bytes.drain(..done - 1);
+keep_up: self.start += done as u64; @@ self.start = done as u64;
+keep_up: self.bytes.len() < MOST @@ self.bytes.len() <= MOST
+keep_up: reader.read_at(self.end(), buf) @@ reader.read_at(self.start, buf)
+keep_up: &buf[..n] @@ &buf[..n - 1]
+read_at: pos.checked_sub(self.start) @@ self.start.checked_sub(pos)
+read_at: self.bytes.get(at..) @@ self.bytes.get(at / 2..)
+read_at: part.len().min(buf.len()) @@ part.len().min(buf.len() / 2)
+read_at: (n > 0) @@ (n > 1)
