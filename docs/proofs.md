@@ -30,6 +30,7 @@ A proof of a function also means that it doesn't panic: no index out of range, n
 | `ChildState::to_words`, `from_words` | what the keeper writes about its program is read back as the same state, for every pid, exit code and signal, also those below 0. That the two words are stored and loaded in the right order was read, not proved |
 | `QueryFilter`, all of it: what a person who attached sees of the output | everything passes, each byte once and in order, except what may be a question to the terminal: ENQ, `ESC Z`, and whole control sequences and strings. In the place of one of those there is nothing or `ESC \`. What is held back until it is known is never more than 4 KiB and an ESC. Which sequences are questions is not part of the contract. That none gets through which tarae answers itself is tested with random output, not proved, and does not hold if a program writes control characters or bytes that aren't ASCII into the middle of the question |
 | `Draft`, all of it: whether a person has something half-written | text typed is a draft, and Enter and Ctrl-C end it. Once it isn't sure how much there is, deleting takes nothing away. In a paste they are text like all others, and only `ESC [ 201 ~` ends the paste, in whatever pieces it arrives: `in_pieces` and `only_its_end` in `proof/draft/proofs/Pastes.antt`. Of a sequence at most 64 bytes are kept. Where a paste begins, that deleting as much as was typed ends the draft, what the keys spelled the kitty way mean, and that other input may be cut anywhere is tested, not proved |
+| `detach_key`, `find_detach` and what they call | the key that leaves a session is a control byte, never tab, line feed, Enter or escape. It is found at the first place outside of a paste where it stands, as its byte or in one of the two longer spellings of `proof/attach/specs/Lib.antt`, and nowhere else. Nothing between `ESC [ 200 ~` and `ESC [ 201 ~` leaves, in whatever pieces the paste arrives: `in_pieces` and `nothing_in_a_paste` in `proof/attach/proofs/Pastes.antt`. A longer spelling that a read cuts in two is not found. That the keyboard's loop keeps the state between reads was read, not proved |
 | `loan::is_use` and what it calls | what a terminal sent counts as a person's doing exactly if it is not a row of reports that a terminal makes by itself: focus, dark or light, and the mouse moving, of which the last may be cut off after its button. So whatever begins with another byte than ESC counts, typed or pasted. Nothing is asked of what stands between the button of a mouse's report and its `M`, and what a next read brings of a report that was cut off counts as a person's |
 | `Loan::whose`, `joins`, `leaves` | a client is told that it has the size, that another has, or that nobody borrowed it, as it is; each client's number is higher than all before it, and only the one that leaves is taken out. That a change of the size is told to the others is tested, not proved |
 | `Behind`, all of it: what a program wrote faster than its screen could be drawn | each byte that it gives is the one that was written at that position, and it gives none exactly when it has none there or there is no room; at most 16 MiB and one buffer are kept. While the program is far ahead, only what is more than half a ring before the screen is dropped, and copying stops only when that much is kept, all that was there is copied, or the next byte has been overwritten. This rests on what the ring's reader promises, see below |
@@ -48,7 +49,7 @@ A proof of a function also means that it doesn't panic: no index out of range, n
 | `Parser::number` and what it calls | what it accepts is a number of JSON, and what it gives is worth what the text says: an integer from -2^63 to 2^64 - 1 is exact, but for -0, and anything else is the finite `f64` that is nearest. That it refuses only what is none is tested, not proved |
 | `resume::read` and what it calls | no report of OSC 7577 makes it panic, whatever is in it, and neither does the hash over it. That it refuses what the protocol wants refused, and that the hash is SHA-256, is tested, not proved |
 
-Each of them was also broken on purpose, in 376 places altogether that `proof/*/broken` lists, and the proof of the
+Each of them was also broken on purpose, in 396 places altogether that `proof/*/broken` lists, and the proof of the
 broken code was refused each time: a contract that says nothing would have let it pass.
 
 ## Assumed
@@ -62,7 +63,7 @@ broken code was refused each time: a contract that says nothing would have let i
 - **What a caller has to keep to**, where a contract says `requires`. The callers have no proof yet and were read
   instead: a payload is at most 1 MiB, no path, argument or variable of a `Spec` is 4 GiB long, the size of the ring is a power of two and its mask one less (which `geometry`
   establishes), the two checkpoints' sequence numbers differ and are below 2^63,
-  no frame that is pushed is empty, fewer than 2^64 - 1 clients join in the life of a daemon, and a socket or a
+  no frame that is pushed is empty, fewer than 2^64 - 1 clients join in the life of a daemon, the key that leaves is below 32 (which `detach_key` establishes), and a socket or a
   terminal says that it took no more than it was given, what a keeper holds stays below 4 GiB, and no program writes 2^63 bytes.
 - **That the newest complete checkpoint is also intact.** Which slot to write is decided by the sequence numbers alone,
   while a reader also checks a checksum. If a machine that lost power left the newest slot with a complete number and
@@ -97,7 +98,7 @@ the tokens, how a report of OSC 7501 is read and kept, that a checkpoint brings 
 
 ```sh
 python3 tools/prove.py              # everything in proof/
-python3 tools/prove.py ring         # one of wire, ring, modes, json, token, resume, status, queue, held, filter, draft, paste, behind, talk, loan
+python3 tools/prove.py ring         # one of wire, ring, modes, json, token, resume, status, queue, held, filter, draft, paste, behind, talk, loan, attach
 python3 tools/prove.py --broken     # breaks the code and expects a refusal
 ```
 

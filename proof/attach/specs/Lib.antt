@@ -1,0 +1,107 @@
+-- The keys that leave a session, how a terminal writes them, and which bytes of the input are in a paste.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.attach.types use Paste
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, drop, eqb, false, leb, length, ltb, take, true, ⊤, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
+
+-- ---- The key
+
+-- A control byte, but not tab, line feed, Enter or escape.
+abbrev pub IsDetachKey : ℕ → Type 0
+IsDetachKey key = (1 ≤ key) × (key < 32) × (key ≢ 9) × (key ≢ 10) × (key ≢ 13) × (key ≢ 27)
+
+-- `ctrl-` or `c-` and one character: a letter, or one of `\`, `]`, `^` and `_`. The key is that character's place
+-- after `@` in ASCII, where a letter counts as its capital.
+abbrev pub Names : List ℕ → ℕ → Type 0
+Names name key = (character : ℕ)
+    × ((name ≡ 99 ∷ 116 ∷ 114 ∷ 108 ∷ 45 ∷ character ∷ []) ⊎ (name ≡ 99 ∷ 45 ∷ character ∷ []))
+    × (((97 ≤ character) × (character ≤ 122) × (character ≡ key + 96))
+        ⊎ ((92 ≤ character) × (character ≤ 95) × (character ≡ key + 64)))
+    × IsDetachKey key
+
+-- ---- How a terminal writes it
+
+-- The code that a key has in the longer spellings: that of the character without Ctrl.
+abbrev pub code : ℕ → ℕ
+code key = cond (leb key 26) (key + 96) (key + 64)
+
+-- A number below 1000 that has two digits or three, in decimal.
+abbrev pub digits : ℕ → List ℕ
+digits n = cond (ltb n 100) ((48 + n / 10) ∷ (48 + n % 10) ∷ [])
+    ((48 + n / 100) ∷ (48 + n / 10 % 10) ∷ (48 + n % 10) ∷ [])
+
+-- A byte from `@` to `~` ends a control sequence.
+abbrev pub ends : ℕ → Bool
+ends byte = cond (leb 64 byte) (leb byte 126) false
+
+-- Whether the byte goes on with the first field: it ends neither the sequence nor, as `;` does, the field.
+abbrev pub in_field : ℕ → Bool
+in_field byte = cond (ends byte) false (cond (eqb byte 59) false true)
+
+abbrev pub in_sequence : ℕ → Bool
+in_sequence byte = cond (ends byte) false true
+
+abbrev pub All : (ℕ → Bool) → List ℕ → Type 0
+All test [] = ⊤
+All test (byte ∷ rest) = (test byte ≡ true) × All test rest
+
+-- Nothing, or `:` and the other codes of the same key.
+abbrev pub IsAlternates : List ℕ → Type 0
+IsAlternates list = (list ≡ []) ⊎ ((rest : List ℕ) × (list ≡ 58 ∷ rest) × All in_field rest)
+
+-- Nothing, or `:` and the event, or `;` and more fields.
+abbrev pub IsMore : List ℕ → Type 0
+IsMore list = (list ≡ []) ⊎ ((first : ℕ) × (rest : List ℕ) × (list ≡ first ∷ rest) × ((first ≡ 58) ⊎ (first ≡ 59)) × All in_sequence rest)
+
+-- What follows the code if Ctrl alone was held: ALTERNATES `;` `5` MORE `u`, and whatever was typed next.
+abbrev pub WithCtrl : List ℕ → Type 0
+WithCtrl tail = (alternates : List ℕ) × (more : List ℕ) × (next : List ℕ) × IsAlternates alternates × IsMore more
+    × (tail ≡ alternates ++ (59 ∷ 53 ∷ (more ++ (117 ∷ next))))
+
+-- The key stands at the start of the input: as its byte, as `ESC [ 27 ; 5 ; CODE ~`, or as `ESC [ CODE` with Ctrl.
+abbrev pub Spelled : ℕ → List ℕ → Type 0
+Spelled key input =
+    ((next : List ℕ) × (input ≡ key ∷ next))
+      ⊎ ((next : List ℕ) × (input ≡ 27 ∷ 91 ∷ 50 ∷ 55 ∷ 59 ∷ 53 ∷ 59 ∷ (digits (code key) ++ (126 ∷ next))))
+      ⊎ ((tail : List ℕ) × (input ≡ 27 ∷ 91 ∷ (digits (code key) ++ tail)) × WithCtrl tail)
+
+-- ---- Pastes
+
+-- `ESC [ 2 0 0 ~` and `ESC [ 2 0 1 ~`
+abbrev pub opens : List ℕ
+opens = 27 ∷ 91 ∷ 50 ∷ 48 ∷ 48 ∷ 126 ∷ []
+
+abbrev pub closes : List ℕ
+closes = 27 ∷ 91 ∷ 50 ∷ 48 ∷ 49 ∷ 126 ∷ []
+
+-- How much of one of them has come, after one more byte. Of the second, 5 bytes count as 6.
+abbrev pub mark_after : ℕ → ℕ → ℕ
+mark_after mark byte =
+    cond (eqb byte 27) 1
+      (cond (eqb mark 1) (cond (eqb byte 91) 2 0)
+        (cond (eqb mark 2) (cond (eqb byte 50) 3 0)
+          (cond (eqb mark 3) (cond (eqb byte 48) 4 0)
+            (cond (eqb mark 4) (cond (eqb byte 48) 5 (cond (eqb byte 49) 6 0)) 0))))
+
+abbrev pub heard : Paste → ℕ → Paste
+heard paste byte = record {
+  pasting = cond (eqb byte 126) (cond (eqb paste.mark 5) true (cond (eqb paste.mark 6) false paste.pasting)) paste.pasting;
+  mark = mark_after paste.mark byte;
+}
+
+abbrev pub after : Paste → List ℕ → Paste
+after paste [] = paste
+after paste (byte ∷ rest) = after (heard paste byte) rest
+
+-- ---- Where the key is
+
+-- Outside of a paste, as all the bytes before `at` say, those of earlier reads too, the key stands at `at`.
+abbrev pub Detaches : Paste → ℕ → List ℕ → ℕ → Type 0
+Detaches paste key input at =
+    (at < length input) × ((after paste (take at input)).pasting ≡ false) × Spelled key (drop at input)
+
+abbrev pub NoneBefore : Paste → ℕ → List ℕ → ℕ → Type 0
+NoneBefore paste key input end = (at : ℕ) → at < end → ¬ Detaches paste key input at
+
+abbrev pub First : Paste → ℕ → List ℕ → ℕ → Type 0
+First paste key input at = Detaches paste key input at × NoneBefore paste key input at

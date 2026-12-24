@@ -1,0 +1,21 @@
+# FUNCTION: FROM @@ TO, one place of the code and what comes instead. tools/prove.py --broken expects a refusal.
+detach_key: b"i" | b"j" | b"m" | b"[" @@ b"i" | b"j" | b"["
+detach_key: Some(c - b'a' + 1) @@ Some(c - b'a')
+detach_key: b'\\' | b']' | b'^' | b'_' @@ b'\\' | b']' | b'^' | b'@'
+heard: (_, 0x1b) => 1, @@ (0, 0x1b) => 1,
+heard: (4, b'1') => 6, @@ (4, b'1') => 5,
+heard: self.pasting = self.mark == 5; @@ self.pasting = self.mark == 6;
+heard: _ => 0, @@ _ => self.mark,
+with_ctrl: tail[at + 1] != b'5' @@ tail[at + 1] != b'6'
+with_ctrl: let mut end = at + 2; @@ let mut end = at + 1;
+with_ctrl: tail[at] != b';' && !(0x40..=0x7e) @@ tail[at] != b';' && !(0x41..=0x7e)
+with_ctrl: tail[end] == b'u' @@ tail[end] != b'u'
+is_detach: input[0] == key @@ input[0] == key + 1
+is_detach: { 0x60 } @@ { 0x61 }
+is_detach: &digits[1..] @@ &digits[2..]
+is_detach: tail[0] == b'~' @@ tail[0] != b'u'
+is_detach: b"27;5;" @@ b"27;6;"
+is_detach: None => false, @@ None => true,
+find_detach: if paste.pasting { @@ if !paste.pasting {
+find_detach: return Some(at); @@ return Some(at + 1);
+find_detach: paste.heard(rest[0]); @@ paste.heard(rest[0] | 0x80);

@@ -1,0 +1,120 @@
+-- Nothing in a paste leaves the session, in whatever pieces it arrives, and outside of one the key always does.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_drop, take_next
+from Rattle.attach.specs use Detaches, NoneBefore, Spelled, after, closes, heard, mark_after, opens
+from Rattle.attach.types use Paste
+from RattleGenerated.Prelude use
+    Bool, List, Some, [], cond, drop, eqb, false, inl, inr, length, refl, take, true, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from native.List use drop_left, get_elem?, length-append, take_left
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub in_pieces : (paste : Paste) (first second : List ℕ) → after paste (first ++ second) ≡ after (after paste first) second
+in_pieces paste [] second = refl
+in_pieces paste (byte ∷ rest) second = in_pieces (heard paste byte) rest second
+
+-- `ESC [ 200 ~` begins a paste whatever came before, also half of another mark, and `ESC [ 201 ~` ends it.
+pub opened : (paste : Paste) → after paste opens ≡ record { pasting = true; mark = 0 }
+opened paste = refl
+
+pub closed : (paste : Paste) → after paste closes ≡ record { pasting = false; mark = 0 }
+closed paste = refl
+
+-- The bytes that `mark` counts.
+abbrev pub begun : ℕ → List ℕ
+begun mark =
+    cond (eqb mark 1) (27 ∷ [])
+      (cond (eqb mark 2) (27 ∷ 91 ∷ [])
+        (cond (eqb mark 3) (27 ∷ 91 ∷ 50 ∷ [])
+          (cond (eqb mark 4) (27 ∷ 91 ∷ 50 ∷ 48 ∷ [])
+            (cond (eqb mark 5) (27 ∷ 91 ∷ 50 ∷ 48 ∷ 48 ∷ [])
+              (cond (eqb mark 6) (27 ∷ 91 ∷ 50 ∷ 48 ∷ 49 ∷ []) [])))))
+
+-- What a byte leaves of them is the end of what there was.
+one_more : (mark byte : ℕ) → (gone : List ℕ) × (begun mark ++ (byte ∷ []) ≡ gone ++ begun (mark_after mark byte))
+one_more mark byte =
+    (cond (eqb byte 27) (begun mark) (cond (eqb (mark_after mark byte) 0) (begun mark ++ (byte ∷ [])) []), grind_qf only (append-nil (begun mark ++ (byte ∷ []))))
+
+ended : (paste : Paste) (byte : ℕ) → paste.pasting ≡ true → (heard paste byte).pasting ≡ false
+    → (paste.mark ≡ 6) × (byte ≡ 126)
+ended paste byte within over = (grind_qf only (within, over), grind_qf only (within, over))
+
+-- A paste that is over had its end.
+pub only_its_end : (paste : Paste) (text : List ℕ) → paste.pasting ≡ true → (after paste text).pasting ≡ false
+    → (front : List ℕ) × (back : List ℕ) × (begun paste.mark ++ text ≡ front ++ (closes ++ back))
+only_its_end paste [] within over = absurd (grind_qf only (within, over))
+only_its_end paste (byte ∷ rest) within over =
+    split (heard paste byte).pasting refl (λ on. only_its_end (heard paste byte) rest on over)
+  where
+    split : (now : Bool) → (heard paste byte).pasting ≡ now
+        → ((heard paste byte).pasting ≡ true
+          → (front : List ℕ) × (back : List ℕ) × (begun (heard paste byte).mark ++ rest ≡ front ++ (closes ++ back)))
+        → (front : List ℕ) × (back : List ℕ) × (begun paste.mark ++ (byte ∷ rest) ≡ front ++ (closes ++ back))
+    split false is _ =
+        let last = ended paste byte within is in
+        ([], rest, ap (λ mark. begun mark ++ (byte ∷ rest)) last.0 ∙ ap (λ it. begun 6 ++ (it ∷ rest)) last.1)
+    split true is later =
+        let (front, back, same) = later is in
+        let (gone, moved) = one_more paste.mark byte in
+        (gone ++ front, back,
+          sym (append_assoc (begun paste.mark) (byte ∷ []) rest)
+            ∙ ap (λ it. it ++ rest) moved
+            ∙ append_assoc gone (begun (heard paste byte).mark) rest
+            ∙ ap (λ it. gone ++ it) same
+            ∙ sym (append_assoc gone front (closes ++ back)))
+
+-- After `ESC [ 200 ~` no place is the key's until `ESC [ 201 ~` has come, whatever is there.
+pub nothing_in_a_paste : (paste : Paste) (key : ℕ) (before text rest : List ℕ)
+    → ((front back : List ℕ) → text ≢ front ++ (closes ++ back))
+    → ¬ Detaches paste key ((before ++ (opens ++ text)) ++ rest) (length (before ++ (opens ++ text)))
+nothing_in_a_paste paste key before text rest goes_on (_, outside, _) =
+    let so_far = before ++ (opens ++ text) in
+    let state : after paste so_far ≡ after (record { pasting = true; mark = 0 }) text = in_pieces paste before (opens ++ text) in
+    let over : (after (record { pasting = true; mark = 0 }) text).pasting ≡ false =
+      sym (ap (λ it. it.pasting) (ap (after paste) (take_left so_far rest) ∙ state)) ∙ outside in
+    let (front, back, same) = only_its_end (record { pasting = true; mark = 0 }) text refl over in
+    goes_on front back same
+
+-- Outside of one the key's byte always leaves.
+pub the_key_leaves : (paste : Paste) (key : ℕ) (before rest : List ℕ) → (after paste before).pasting ≡ false
+    → Detaches paste key (before ++ (key ∷ rest)) (length before)
+the_key_leaves paste key before rest outside =
+    (omega only (length-append before (key ∷ rest)),
+      ap (λ it. (after paste it).pasting) (take_left before (key ∷ rest)) ∙ outside,
+      inl (rest, drop_left before (key ∷ rest)))
+
+-- ---- One more byte of the input
+
+-- The byte that ends a mark begins no key.
+no_tilde : (key : ℕ) (input : List ℕ) → key < 32 → get_elem? input 0 ≡ Some 126 → ¬ Spelled key input
+no_tilde key input small is (inl (next, same)) =
+    let it : key ≡ 126 = grind_qf only (is, same) in omega only (it, small)
+no_tilde key input small is (inr (inl (next, same))) = grind_qf only (is, same)
+no_tilde key input small is (inr (inr (tail, same, _))) = grind_qf only (is, same)
+
+pub one_on : (start before now : Paste) (input : List ℕ) (at : ℕ) {byte : ℕ} → get_elem? (drop at input) 0 ≡ Some byte
+    → before ≡ after start (take at input) → now ≡ heard before byte → now ≡ after start (take (at + 1) input)
+one_on start before now input at {byte} is so_far new =
+    new ∙ ap (λ it. heard it byte) so_far
+      ∙ sym (in_pieces start (take at input) (byte ∷ []))
+      ∙ ap (after start) (sym (take_next input at (sym (at_drop input at) ∙ is)))
+
+began : (before : Paste) (byte : ℕ) → before.pasting ≡ false → (heard before byte).pasting ≡ true → byte ≡ 126
+began before byte outside within = grind_qf only (outside, within)
+
+-- The byte that begins a paste is no key either, so a paste may be asked after as soon as its byte was heard.
+pub not_begun : (start before now : Paste) (key : ℕ) (input : List ℕ) (at : ℕ) {byte : ℕ} → key < 32
+    → get_elem? (drop at input) 0 ≡ Some byte → before ≡ after start (take at input) → now ≡ heard before byte
+    → now.pasting ≡ true → ¬ Detaches start key input at
+not_begun start before now key input at {byte} small is so_far new within (_, outside, spelled) =
+    let tilde = began before byte (ap (λ it. it.pasting) so_far ∙ outside) (sym (ap (λ it. it.pasting) new) ∙ within) in
+    no_tilde key (drop at input) small (is ∙ ap (λ it. Some it) tilde) spelled
+
+pub none_yet : (start : Paste) (key : ℕ) (input : List ℕ) (at : ℕ) → NoneBefore start key input at
+    → ¬ Detaches start key input at → NoneBefore start key input (at + 1)
+none_yet start key input at none not_here place before here =
+    let which : (place < at) ⊎ (place ≡ at) = omega only before in
+    elim which [
+      | inl earlier ↦ none place earlier here
+      | inr same ↦ not_here (subst (Detaches start key input) same here)
+    ]

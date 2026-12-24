@@ -1,0 +1,24 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.attach.crate.given use find_detach-given, with_ctrl-given
+from Rattle.attach.crate.proofs.Spelling use skip
+from Rattle.attach.specs use NoneBefore, after, in_field, in_sequence
+from RattleGenerated.Prelude use drop, length, take, ◌+◌, ◌-◌, ◌≡◌, ◌≤◌
+
+abbrev pub with_ctrl {𝓁} : with_ctrl-given {𝓁, _}
+with_ctrl = record {
+  loop-at = λ now. (now.at ≤ length now.args.tail.now)
+      × (skip in_field (drop now.at now.args.tail.now) ≡ skip in_field now.args.tail.now);
+  loop-at-measure = λ now. length now.tail - now.at;
+  loop-end = λ now. (now.end ≤ length now.args.tail.now) × (now.at + 2 ≤ now.end)
+      × (skip in_sequence (drop now.end now.args.tail.now) ≡ skip in_sequence (drop (now.at + 2) now.args.tail.now));
+  loop-end-measure = λ now. length now.tail - now.end;
+}
+
+abbrev pub find_detach {𝓁} : find_detach-given {𝓁, _}
+find_detach = record {
+  loop-at = λ now. (now.at ≤ length now.args.input.now)
+      × (now.paste.old ≡ after now.args.paste.old (take now.at now.args.input.now))
+      × NoneBefore now.args.paste.old now.args.key now.args.input.now now.at;
+}

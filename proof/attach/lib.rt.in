@@ -1,0 +1,36 @@
+//! Where a person's input has the key that leaves the session.
+
+#![total]
+#![targets("aarch64-macos", "x86_64-linux")]
+
+ghost { from Rattle.core.specs.Text.Str use in_lowercase };
+
+#[derive(Default)]
+// item tarae/src/attach.rs Paste
+
+pub fn detach_key(name: &str) -> Option<u8>
+    ensures control { (key : ℕ) → result ≡ Some key → specs.IsDetachKey key }
+    ensures named { (key : ℕ) → result ≡ Some key ↔ specs.Names (in_lowercase name.now) key }
+// body tarae/src/attach.rs
+
+impl Paste {
+    fn heard(&mut self, b: u8)
+        ensures { self.new ≡ specs.heard self.old b }
+    // body tarae/src/attach.rs
+}
+
+fn with_ctrl(tail: &[u8]) -> bool
+    ensures { result ≡ true ↔ specs.WithCtrl tail.now }
+// body tarae/src/attach.rs
+
+fn is_detach(input: &[u8], key: u8) -> bool
+    requires { key < 32 }
+    ensures { result ≡ true ↔ specs.Spelled key input.now }
+// body tarae/src/attach.rs
+
+fn find_detach(input: &[u8], key: u8, paste: &mut Paste) -> Option<usize>
+    requires { key < 32 }
+    ensures found { (at : ℕ) → result ≡ Some at → specs.First paste.old key input.now at }
+    ensures none { result ≡ None → specs.NoneBefore paste.old key input.now (length input.now) }
+    ensures heard { result ≡ None → paste.new ≡ specs.after paste.old input.now }
+// body tarae/src/attach.rs

@@ -71,35 +71,64 @@ impl Paste {
     }
 }
 
-/// Where in `input` the detach key is, outside of a paste and in either spelling: the control byte, or the key as the
-/// kitty protocol and xterm's modifyOtherKeys write it once a program has asked for that. `paste` is what the reads
-/// before this one left.
+/// Whether `tail`, which follows `ESC [` and the code of a key, says that the key was pressed with Ctrl alone:
+/// `:shifted:base` may come first; then `;5`, perhaps with `:event` or more fields, and `u`.
+fn with_ctrl(tail: &[u8]) -> bool {
+    let mut at = 0;
+    if !tail.is_empty() && tail[0] == b':' {
+        while at < tail.len() && tail[at] != b';' && !(0x40..=0x7e).contains(&tail[at]) {
+            at += 1;
+        }
+    }
+    if tail.len() - at < 3 || tail[at] != b';' || tail[at + 1] != b'5' {
+        return false;
+    }
+    let mut end = at + 2;
+    if tail[end] == b':' || tail[end] == b';' {
+        while end < tail.len() && !(0x40..=0x7e).contains(&tail[end]) {
+            end += 1;
+        }
+    }
+    end < tail.len() && tail[end] == b'u'
+}
+
+/// Whether `input` starts with the detach key, in either spelling: the control byte, or the key as the kitty protocol
+/// and xterm's modifyOtherKeys write it once a program has asked for that.
+fn is_detach(input: &[u8], key: u8) -> bool {
+    if !input.is_empty() && input[0] == key {
+        return true;
+    }
+    let Some(rest) = input.strip_prefix(b"\x1b[") else {
+        return false;
+    };
+    let code = key + if key <= 26 { 0x60 } else { 0x40 };
+    let digits = [b'0' + code / 100, b'0' + code / 10 % 10, b'0' + code % 10];
+    let digits = if code < 100 {
+        &digits[1..]
+    } else {
+        &digits[..]
+    };
+    if let Some(xterm) = rest.strip_prefix(b"27;5;")
+        && let Some(tail) = xterm.strip_prefix(digits)
+    {
+        return !tail.is_empty() && tail[0] == b'~';
+    }
+    match rest.strip_prefix(digits) {
+        Some(tail) => with_ctrl(tail),
+        None => false,
+    }
+}
+
+/// Where in `input` the detach key is, outside of a paste. `paste` is what the reads before this one left.
 fn find_detach(input: &[u8], key: u8, paste: &mut Paste) -> Option<usize> {
-    let code = u32::from(key) + if key <= 26 { 0x60 } else { 0x40 };
-    let xterm = format!("\x1b[27;5;{code}~").into_bytes();
-    let kitty = format!("\x1b[{code}").into_bytes();
     for at in 0..input.len() {
         let rest = &input[at..];
         paste.heard(rest[0]);
         if paste.pasting {
             continue;
         }
-        if rest[0] == key || rest.starts_with(&xterm) {
+        if is_detach(rest, key) {
             return Some(at);
-        }
-        if let Some(tail) = rest.strip_prefix(kitty.as_slice()) {
-            // `:shifted:base` may follow the code; then `;5`, perhaps with `:event`.
-            let end = tail.iter().position(|b| (0x40..=0x7e).contains(b));
-            if let Some(end) = end.filter(|end| tail[*end] == b'u') {
-                let mut fields = tail[..end].split(|b| *b == b';');
-                let alternates = fields.next().unwrap_or(b"");
-                let modifiers = fields.next().unwrap_or(b"");
-                if (alternates.is_empty() || alternates[0] == b':')
-                    && modifiers.split(|b| *b == b':').next() == Some(b"5")
-                {
-                    return Some(at);
-                }
-            }
         }
     }
     None

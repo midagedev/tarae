@@ -1,0 +1,328 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Keys
+pub mod Pastes
+pub mod Spelling
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌, ◌%◌
+from Rattle.attach.crate.needs use
+    find_detach-loop-at-preserved-2-goal, find_detach-loop-at-preserved-goal,
+    find_detach-returns-clause-heard-goal, is_detach-returns-goal,
+    is_detach-returns-in-Some-goal, with_ctrl-loop-at-preserved-goal, with_ctrl-loop-end-preserved-goal,
+    with_ctrl-returns-goal, with_ctrl-returns-then-tail-ne53-goal
+from Rattle.attach.crate.proofs.Keys use
+    kitty_only, no_prefix, same_rest, stripped, three_digits, two_digits, xterm_only
+from Rattle.attach.crate.proofs.Pastes use none_yet, not_begun, one_on
+from Rattle.attach.crate.proofs.Spelling use
+    answers, colon_first, five_at, is_u, no_colon_first, no_separator_at, not_five, not_semicolon, nothing_first,
+    past_alternates, past_more, says_five, separator_at, skip, skip_end, skip_next, skip_stop, too_short, u_at, u_end
+from Rattle.attach.specs use Detaches, NoneBefore, Spelled, WithCtrl, after, code, digits, ends, heard, in_field, in_sequence
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from RattleLanguage.Target use address_space
+from RattleGenerated.Prelude use
+    Bool, List, Some, [], drop, eqb, false, inl, inr, length, refl, take, true, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from native.List use get_elem?, length-drop, take_of_length-le
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto)
+
+-- ---- with_ctrl
+
+pub with_ctrl-loop-at-preserved {𝓁} : with_ctrl-loop-at-preserved-goal {𝓁}
+with_ctrl-loop-at-preserved known =
+    let tail = known.args.tail.now in
+    let plain : ends known.element-tail-2.value ≡ false =
+      grind only (known.new.ensures.value, known.contains.ensures.value, known.if-not-contains.is) in
+    let goes_on : in_field known.element-tail-2.value ≡ true = grind_qf only (plain, known.if-tail-ne59.is) in
+    (omega only (known.at.is, known.if-at-len.is, known.len.ensures.value),
+      ap (λ n. skip in_field (drop n tail)) known.at.is
+        ∙ skip_next in_field tail known.loop-at.at known.element-tail-2.is goes_on
+        ∙ known.loop-at.invariant.1)
+
+pub with_ctrl-loop-end-preserved {𝓁} : with_ctrl-loop-end-preserved-goal {𝓁}
+with_ctrl-loop-end-preserved known =
+    let tail = known.args.tail.now in
+    let plain : ends known.element-tail-4.value ≡ false =
+      grind only (known.new-then-end-len.ensures.value, known.contains-then-end-len.ensures.value,
+        known.if-not-contains-then-end-len.is) in
+    let goes_on : in_sequence known.element-tail-4.value ≡ true = grind_qf only plain in
+    (omega only (known.end-2.is, known.if-end-len.is, known.len-then-tail-eq59.ensures.value),
+      omega only (known.end-2.is, known.loop-end.invariant.1),
+      ap (λ n. skip in_sequence (drop n tail)) known.end-2.is
+        ∙ skip_next in_sequence tail known.loop-end.end known.element-tail-4.is goes_on
+        ∙ known.loop-end.invariant.2)
+
+pub with_ctrl-returns-then-tail-ne53 {𝓁} : with_ctrl-returns-then-tail-ne53-goal {𝓁}
+with_ctrl-returns-then-tail-ne53 known =
+    let tail = known.args.tail.now in
+    let at = known.after-if-not-is_empty.at in
+    let here : past_alternates tail ≡ drop at tail =
+      elim known.after-if-not-is_empty.branch [
+        | inl way ↦
+            let stopped : skip in_field (drop way.loop-at.at tail) ≡ drop way.loop-at.at tail =
+              elim way.not-then-at-len.branch [
+                | inl out ↦ skip_end in_field tail way.loop-at.at (omega only (out.if-at-len.is, way.len.ensures.value))
+                | inr (inl it) ↦
+                    skip_stop in_field tail way.loop-at.at it.element-tail-2.is (grind_qf only it.if-tail-ne59.is)
+                | inr (inr it) ↦
+                    let last : ends it.element-tail-2.value ≡ true =
+                      grind only (it.new.ensures.value, it.contains.ensures.value, it.if-not-contains.is) in
+                    skip_stop in_field tail way.loop-at.at it.element-tail-2.is (grind_qf only last)
+              ] in
+            colon_first tail way.element-tail.is way.if-tail-eq58.is ∙ sym way.loop-at.invariant.1 ∙ stopped
+              ∙ ap (λ n. drop n tail) (sym way.at-is)
+        | inr way ↦
+            let whole : past_alternates tail ≡ tail =
+              elim way.not-then-not-is_empty.branch [
+                | inl it ↦ nothing_first tail (sym known.is_empty.ensures.value ∙ it.if-not-is_empty.is)
+                | inr it ↦ no_colon_first tail it.element-tail.is it.if-tail-eq58.is
+              ] in
+            whole ∙ ap (λ n. drop n tail) (sym way.at-is)
+      ] in
+    let no : says_five (drop at tail) ≡ false =
+      elim known.after-if-len-lt3-2.branch [
+        | inl (way) ↦ elim way.after-if-len-lt3-3.branch [
+            | inl it ↦
+                too_short (drop at tail) (omega only (it.if-len-lt3.is, known.len-2.ensures.value, length-drop at tail))
+            | inr it ↦ not_semicolon tail at it.element-tail.is it.if-tail-ne59-else-len-lt3.is
+          ]
+        | inr way ↦ not_five tail at way.element-tail.is way.element-tail-2.is way.if-tail-ne53.is
+      ] in
+    answers tail false (ap says_five here ∙ no)
+
+pub with_ctrl-returns {𝓁} : with_ctrl-returns-goal {𝓁}
+with_ctrl-returns known =
+    let tail = known.args.tail.now in
+    let at = known.after-if-not-is_empty.at in
+    let end = known.after-if-tail-eq58.end in
+    let here : past_alternates tail ≡ drop at tail =
+      elim known.after-if-not-is_empty.branch [
+        | inl way ↦
+            let stopped : skip in_field (drop way.loop-at.at tail) ≡ drop way.loop-at.at tail =
+              elim way.not-then-at-len.branch [
+                | inl out ↦ skip_end in_field tail way.loop-at.at (omega only (out.if-at-len.is, way.len.ensures.value))
+                | inr (inl it) ↦
+                    skip_stop in_field tail way.loop-at.at it.element-tail-2.is (grind_qf only it.if-tail-ne59.is)
+                | inr (inr it) ↦
+                    let last : ends it.element-tail-2.value ≡ true =
+                      grind only (it.new.ensures.value, it.contains.ensures.value, it.if-not-contains.is) in
+                    skip_stop in_field tail way.loop-at.at it.element-tail-2.is (grind_qf only last)
+              ] in
+            colon_first tail way.element-tail.is way.if-tail-eq58.is ∙ sym way.loop-at.invariant.1 ∙ stopped
+              ∙ ap (λ n. drop n tail) (sym way.at-is)
+        | inr way ↦
+            let whole : past_alternates tail ≡ tail =
+              elim way.not-then-not-is_empty.branch [
+                | inl it ↦ nothing_first tail (sym known.is_empty.ensures.value ∙ it.if-not-is_empty.is)
+                | inr it ↦ no_colon_first tail it.element-tail.is it.if-tail-eq58.is
+              ] in
+            whole ∙ ap (λ n. drop n tail) (sym way.at-is)
+      ] in
+    let third = subst (λ n. get_elem? tail n ≡ Some known.element-tail-3.value) known.end.is known.element-tail-3.is in
+    let there : past_more (drop (at + 2) tail) ≡ drop end tail =
+      elim known.after-if-tail-eq58.branch [
+        | inl way ↦
+            let which : (known.element-tail-3.value ≡ 58) ⊎ (known.element-tail-3.value ≡ 59) =
+              elim way.after-if-tail-eq58-2.branch [ inl it ↦ inl it.if-tail-eq58-2.is | inr it ↦ inr it.if-tail-eq59.is ] in
+            let stopped : skip in_sequence (drop way.loop-end.end tail) ≡ drop way.loop-end.end tail =
+              elim way.not-then-end-len.branch [
+                | inl out ↦
+                    skip_end in_sequence tail way.loop-end.end
+                      (omega only (out.if-end-len.is, way.len-then-tail-eq59.ensures.value))
+                | inr it ↦
+                    let last : ends it.element-tail-4.value ≡ true =
+                      grind only (it.new-then-end-len.ensures.value, it.contains-then-end-len.ensures.value,
+                        it.if-not-contains-then-end-len.is) in
+                    skip_stop in_sequence tail way.loop-end.end it.element-tail-4.is (grind_qf only last)
+              ] in
+            separator_at tail (at + 2) third which ∙ sym way.loop-end.invariant.2 ∙ stopped
+              ∙ ap (λ n. drop n tail) (sym way.end-is)
+        | inr way ↦
+            no_separator_at tail (at + 2) third way.if-tail-eq58-2.is way.if-tail-eq59.is
+              ∙ ap (λ n. drop n tail) (sym (way.end-is ∙ known.end.is))
+      ] in
+    let last : is_u (drop end tail) ≡ known.after-if-end-len-2.value =
+      elim known.after-if-end-len-2.branch [
+        | inl way ↦ u_at tail end way.element-tail-4.is ∙ grind_qf only (way.if-tail-eq117.is, way.value-is)
+        | inr way ↦
+            let no : is_u (drop end tail) ≡ false =
+              elim way.not-then-end-len-2.branch [
+                | inl it ↦ u_end tail end (omega only (it.if-end-len-2.is, known.len-3.ensures.value))
+                | inr it ↦ u_at tail end it.element-tail-4.is ∙ grind_qf only it.if-tail-eq117.is
+              ] in
+            no ∙ sym way.value-is
+      ] in
+    answers tail known.after-if-end-len-2.value
+      (ap says_five here
+        ∙ five_at tail at known.element-tail.is known.element-tail-2.is known.if-tail-ne59-else-len-lt3.is known.if-tail-ne53.is
+        ∙ ap is_u there ∙ last)
+
+-- ---- is_detach
+
+pub is_detach-returns-in-Some {𝓁} : is_detach-returns-in-Some-goal {𝓁}
+is_detach-returns-in-Some known =
+    let input = known.args.input.now in
+    let key = known.args.key in
+    let rest = known.in-Some.field-0.now in
+    let xterm = known.in-Some-strip_prefix.field-0.now in
+    let tail = known.in-Some-strip_prefix-2.field-0.now in
+    let other : (next : List ℕ) → input ≢ key ∷ next =
+      λ next same. elim known.not-then-not-is_empty.branch [
+        | inl way ↦ grind only (same, way.if-not-is_empty.is, known.is_empty.ensures.value)
+        | inr way ↦ grind_qf only (same, way.element-input.is, way.if-input-key.is)
+      ] in
+    let starts : input ≡ 27 ∷ 91 ∷ rest =
+      stripped (27 ∷ 91 ∷ []) input known.strip_prefix-rest.result known.in-Some.field-0
+        known.strip_prefix-rest.ensures.value known.in-Some.is in
+    let is_code : known.code.result ≡ code key =
+      elim known.if-key-le26.branch [
+        | inl way ↦ grind only (known.code.is, way.if-key-le26.is, way.value-is)
+        | inr way ↦ grind only (known.code.is, way.if-key-le26.is, way.value-is)
+      ] in
+    let spelled : known.if-code-lt100.digits.now ≡ digits (code key) =
+      elim known.if-code-lt100.branch [
+        | inl way ↦
+            ap (λ it. it.now) way.digits-is ∙ way.index-digits.ensures.value
+              ∙ two_digits known.code.result way.if-code-lt100.is ∙ ap digits is_code
+        | inr way ↦
+            ap (λ it. it.now) way.digits-is ∙ ap (λ it. it.now) way.index-digits-else-code-lt100.ensures.value
+              ∙ three_digits known.code.result way.if-code-lt100.is ∙ ap digits is_code
+      ] in
+    let five : rest ≡ 50 ∷ 55 ∷ 59 ∷ 53 ∷ 59 ∷ xterm =
+      stripped (50 ∷ 55 ∷ 59 ∷ 53 ∷ 59 ∷ []) rest known.strip_prefix.result known.in-Some-strip_prefix.field-0
+        known.strip_prefix.ensures.value known.in-Some-strip_prefix.is in
+    let its_code : xterm ≡ digits (code key) ++ tail =
+      stripped known.if-code-lt100.digits.now xterm known.strip_prefix-in-Some.result known.in-Some-strip_prefix-2.field-0
+        known.strip_prefix-in-Some.ensures.value known.in-Some-strip_prefix-2.is
+        ∙ ap (λ it. it ++ tail) spelled in
+    let whole : rest ≡ 50 ∷ 55 ∷ 59 ∷ 53 ∷ 59 ∷ (digits (code key) ++ tail) =
+      five ∙ ap (λ it. 50 ∷ 55 ∷ 59 ∷ 53 ∷ 59 ∷ it) its_code in
+    ((λ yes. elim known.after-if-not-is_empty-in-Some.branch [
+        | inl way ↦
+            let last : tail ≡ 126 ∷ drop 1 tail =
+              drop_next tail 0 way.element-tail.is ∙ ap (λ it. it ∷ drop 1 tail) way.if-tail-eq126.is in
+            inr (inl (drop 1 tail,
+              starts ∙ ap (λ it. 27 ∷ 91 ∷ it)
+                (whole ∙ ap (λ it. 50 ∷ 55 ∷ 59 ∷ 53 ∷ 59 ∷ (digits (code key) ++ it)) last)))
+        | inr way ↦ absurd (grind_qf only (yes, way.value-is))
+      ]),
+      (λ it.
+        let (next, last) = xterm_only key input rest tail known.requires other starts whole it in
+        elim known.after-if-not-is_empty-in-Some.branch [
+          | inl way ↦ way.value-is
+          | inr way ↦ elim way.not-then-not-is_empty-in-Some.branch [
+              | inl it ↦ absurd (grind only (last, it.if-not-is_empty-in-Some.is, known.is_empty-in-Some.ensures.value))
+              | inr it ↦ absurd (grind_qf only (last, it.element-tail.is, it.if-tail-eq126.is))
+            ]
+        ]))
+
+pub is_detach-returns {𝓁} : is_detach-returns-goal {𝓁}
+is_detach-returns known =
+    let input = known.args.input.now in
+    let key = known.args.key in
+    let rest = known.in-Some.field-0.now in
+    let other : (next : List ℕ) → input ≢ key ∷ next =
+      λ next same. elim known.not-then-not-is_empty.branch [
+        | inl way ↦ grind only (same, way.if-not-is_empty.is, known.is_empty.ensures.value)
+        | inr way ↦ grind_qf only (same, way.element-input.is, way.if-input-key.is)
+      ] in
+    let starts : input ≡ 27 ∷ 91 ∷ rest =
+      stripped (27 ∷ 91 ∷ []) input known.strip_prefix-rest.result known.in-Some.field-0
+        known.strip_prefix-rest.ensures.value known.in-Some.is in
+    let is_code : known.code.result ≡ code key =
+      elim known.if-key-le26.branch [
+        | inl way ↦ grind only (known.code.is, way.if-key-le26.is, way.value-is)
+        | inr way ↦ grind only (known.code.is, way.if-key-le26.is, way.value-is)
+      ] in
+    let spelled : known.if-code-lt100.digits.now ≡ digits (code key) =
+      elim known.if-code-lt100.branch [
+        | inl way ↦
+            ap (λ it. it.now) way.digits-is ∙ way.index-digits.ensures.value
+              ∙ two_digits known.code.result way.if-code-lt100.is ∙ ap digits is_code
+        | inr way ↦
+            ap (λ it. it.now) way.digits-is ∙ ap (λ it. it.now) way.index-digits-else-code-lt100.ensures.value
+              ∙ three_digits known.code.result way.if-code-lt100.is ∙ ap digits is_code
+      ] in
+    let not_xterm : (next : List ℕ) → rest ≢ 50 ∷ 55 ∷ 59 ∷ 53 ∷ 59 ∷ (digits (code key) ++ next) =
+      λ next same. elim known.not-in-Some-2.branch [
+        | inl way ↦
+            no_prefix (50 ∷ 55 ∷ 59 ∷ 53 ∷ 59 ∷ []) rest known.strip_prefix.result known.strip_prefix.ensures.value
+              way.in-None-strip_prefix.is (digits (code key) ++ next) same
+        | inr way ↦
+            let five : rest ≡ 50 ∷ 55 ∷ 59 ∷ 53 ∷ 59 ∷ way.in-Some-strip_prefix.field-0.now =
+              stripped (50 ∷ 55 ∷ 59 ∷ 53 ∷ 59 ∷ []) rest known.strip_prefix.result way.in-Some-strip_prefix.field-0
+                known.strip_prefix.ensures.value way.in-Some-strip_prefix.is in
+            no_prefix known.if-code-lt100.digits.now way.in-Some-strip_prefix.field-0.now way.strip_prefix-in-Some.result
+              way.strip_prefix-in-Some.ensures.value way.in-None-strip_prefix-2.is next
+              (ap (drop 5) (sym five ∙ same) ∙ ap (λ it. it ++ next) (sym spelled))
+      ] in
+    elim known.match-strip_prefix-3.branch [
+      | inl way ↦
+          let tail = way.in-Some-strip_prefix-3.field-0.now in
+          let cut : rest ≡ digits (code key) ++ tail =
+            stripped known.if-code-lt100.digits.now rest known.strip_prefix-2.result way.in-Some-strip_prefix-3.field-0
+              known.strip_prefix-2.ensures.value way.in-Some-strip_prefix-3.is
+              ∙ ap (λ it. it ++ tail) spelled in
+          ((λ yes.
+              inr (inr (tail, starts ∙ ap (λ it. 27 ∷ 91 ∷ it) cut, way.with_ctrl.ensures.value.0 (sym way.value-is ∙ yes)))),
+            (λ it.
+              let (last, same, held) = kitty_only key input rest other starts not_xterm it in
+              way.value-is ∙ way.with_ctrl.ensures.value.1
+                (subst WithCtrl (same_rest (digits (code key)) last tail (sym same ∙ cut)) held)))
+      | inr way ↦
+          ((λ yes. absurd (grind_qf only (yes, way.value-is))),
+            (λ it.
+              let (last, same, _) = kitty_only key input rest other starts not_xterm it in
+              absurd (no_prefix known.if-code-lt100.digits.now rest known.strip_prefix-2.result
+                known.strip_prefix-2.ensures.value way.in-None-strip_prefix-3.is last
+                (same ∙ ap (λ it. it ++ last) (sym spelled)))))
+    ]
+
+-- ---- find_detach
+
+pub find_detach-loop-at-preserved {𝓁} : find_detach-loop-at-preserved-goal {𝓁}
+find_detach-loop-at-preserved known =
+    let input = known.args.input.now in
+    let start = known.args.paste.old in
+    let key = known.args.key in
+    let at = known.loop-at.at in
+    let (_, so_far, none) = known.loop-at.invariant in
+    let is = ap (λ it. get_elem? it 0) (sym known.index-rest.ensures.value) ∙ known.element-rest.is in
+    let below : at + 1 ≤ length input = omega only (known.loop-at-test.is, known.len.ensures.value) in
+    let next : (at + 1) % address_space known.target ≡ at + 1 =
+      grind only (known.loop-at-test.is, known.len.range) in
+    let not_here : ¬ Detaches start key input at =
+      not_begun start known.loop-at.paste known.borrow-heard.new key input at known.requires is so_far
+        known.heard.ensures.value known.if-pasting.is in
+    subst (λ n. (n ≤ length input) × (known.borrow-heard.new ≡ after start (take n input)) × NoneBefore start key input n)
+      (sym next)
+      (below, one_on start known.loop-at.paste known.borrow-heard.new input at is so_far known.heard.ensures.value,
+        none_yet start key input at none not_here)
+
+pub find_detach-loop-at-preserved-2 {𝓁} : find_detach-loop-at-preserved-2-goal {𝓁}
+find_detach-loop-at-preserved-2 known =
+    let input = known.args.input.now in
+    let start = known.args.paste.old in
+    let key = known.args.key in
+    let at = known.loop-at.at in
+    let (_, so_far, none) = known.loop-at.invariant in
+    let is = ap (λ it. get_elem? it 0) (sym known.index-rest.ensures.value) ∙ known.element-rest.is in
+    let below : at + 1 ≤ length input = omega only (known.loop-at-test.is, known.len.ensures.value) in
+    let next : (at + 1) % address_space known.target ≡ at + 1 =
+      grind only (known.loop-at-test.is, known.len.range) in
+    let not_here : ¬ Detaches start key input at =
+      λ (_, _, spelled).
+        let yes = known.is_detach.ensures.value.1 (subst (Spelled key) (sym known.index-rest.ensures.value) spelled) in
+        grind_qf only (yes, known.if-is_detach.is) in
+    subst (λ n. (n ≤ length input) × (known.borrow-heard.new ≡ after start (take n input)) × NoneBefore start key input n)
+      (sym next)
+      (below, one_on start known.loop-at.paste known.borrow-heard.new input at is so_far known.heard.ensures.value,
+        none_yet start key input at none not_here)
+
+pub find_detach-returns-clause-heard {𝓁} : find_detach-returns-clause-heard-goal {𝓁}
+find_detach-returns-clause-heard known _ =
+    known.end-paste ∙ known.loop-at.invariant.1
+      ∙ ap (after known.args.paste.old)
+        (take_of_length-le known.args.input.now (omega only (known.loop-at-test.is, known.len.ensures.value)))

@@ -1,0 +1,231 @@
+-- The grammar of what follows `ESC [ CODE` if Ctrl was held, and a test that decides it.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.attach.specs use All, IsAlternates, IsMore, WithCtrl, in_field, in_sequence
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, inl, inr, refl, true, ⊤, Option, Some, drop, length, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌↔◌, ◌⊎◌
+from native.List use drop_of_length-le, get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev pub skip : (ℕ → Bool) → List ℕ → List ℕ
+skip test [] = []
+skip test (byte ∷ rest) = cond (test byte) (skip test rest) (byte ∷ rest)
+
+abbrev pub is_u : List ℕ → Bool
+is_u [] = false
+is_u (byte ∷ _) = eqb byte 117
+
+abbrev pub separates : ℕ → Bool
+separates byte = cond (eqb byte 58) true (eqb byte 59)
+
+abbrev pub past_more : List ℕ → List ℕ
+past_more [] = []
+past_more (byte ∷ rest) = cond (separates byte) (skip in_sequence (byte ∷ rest)) (byte ∷ rest)
+
+abbrev pub says_five : List ℕ → Bool
+says_five [] = false
+says_five (_ ∷ []) = false
+says_five (a ∷ b ∷ rest) = cond (eqb a 59) (cond (eqb b 53) (is_u (past_more rest)) false) false
+
+abbrev pub past_alternates : List ℕ → List ℕ
+past_alternates [] = []
+past_alternates (byte ∷ rest) = cond (eqb byte 58) (skip in_field (byte ∷ rest)) (byte ∷ rest)
+
+abbrev pub is_with_ctrl : List ℕ → Bool
+is_with_ctrl tail = says_five (past_alternates tail)
+
+same_byte : (a b : ℕ) → eqb a b ≡ true → a ≡ b
+same_byte a b is = grind_qf only is
+
+skip_split : (test : ℕ → Bool) (list : List ℕ) → (front : List ℕ) × All test front × (list ≡ front ++ skip test list)
+skip_split test [] = ([], tt, refl)
+skip_split test (byte ∷ rest) = go (test byte) refl (skip_split test rest)
+  where
+    go : (is : Bool) → test byte ≡ is
+        → ((front : List ℕ) × All test front × (rest ≡ front ++ skip test rest))
+        → (front : List ℕ) × All test front × (byte ∷ rest ≡ front ++ cond (test byte) (skip test rest) (byte ∷ rest))
+    go true is (front, all, same) =
+        (byte ∷ front, (is, all),
+          ap (λ it. byte ∷ it) same ∙ ap (λ it. byte ∷ (front ++ cond it (skip test rest) (byte ∷ rest))) (sym is))
+    go false is _ = ([], tt, ap (λ it. cond it (skip test rest) (byte ∷ rest)) (sym is))
+
+skip_over : (test : ℕ → Bool) (front : List ℕ) (byte : ℕ) (rest : List ℕ) → All test front → test byte ≡ false
+    → skip test (front ++ (byte ∷ rest)) ≡ byte ∷ rest
+skip_over test [] byte rest _ stops = ap (λ it. cond it (skip test rest) (byte ∷ rest)) stops
+skip_over test (first ∷ front) byte rest (goes_on, all) stops =
+    ap (λ it. cond it (skip test (front ++ (byte ∷ rest))) (first ∷ (front ++ (byte ∷ rest)))) goes_on
+      ∙ skip_over test front byte rest all stops
+
+u_first : (list : List ℕ) → is_u list ≡ true → (next : List ℕ) × (list ≡ 117 ∷ next)
+u_first [] is = absurd (grind_qf only is)
+u_first (byte ∷ rest) is = (rest, ap (λ it. it ∷ rest) (same_byte byte 117 is))
+
+separator : (byte : ℕ) → separates byte ≡ true → (byte ≡ 58) ⊎ (byte ≡ 59)
+separator byte is = grind_qf only is
+
+more_of : (list : List ℕ) → (more : List ℕ) × IsMore more × (list ≡ more ++ past_more list)
+more_of [] = ([], inl refl, refl)
+more_of (byte ∷ rest) = go (separates byte) refl
+  where
+    go : (is : Bool) → separates byte ≡ is
+        → (more : List ℕ) × IsMore more
+          × (byte ∷ rest ≡ more ++ cond (separates byte) (skip in_sequence (byte ∷ rest)) (byte ∷ rest))
+    go true is =
+        let (front, all, same) = skip_split in_sequence rest in
+        let on : in_sequence byte ≡ true = grind_qf only (separator byte is) in
+        (byte ∷ front, inr (byte, front, refl, separator byte is, all),
+          ap (λ it. byte ∷ it) same
+            ∙ ap (λ it. byte ∷ (front ++ cond it (skip in_sequence rest) (byte ∷ rest))) (sym on)
+            ∙ ap (λ it. byte ∷ (front ++ cond it (skip in_sequence (byte ∷ rest)) (byte ∷ rest))) (sym is))
+    go false is = ([], inl refl, ap (λ it. cond it (skip in_sequence (byte ∷ rest)) (byte ∷ rest)) (sym is))
+
+more_back : (more next : List ℕ) → IsMore more → past_more (more ++ (117 ∷ next)) ≡ 117 ∷ next
+more_back more next (inl none) = ap (λ it. past_more (it ++ (117 ∷ next))) none
+more_back more next (inr (first, rest, same, inl is, all)) =
+    ap (λ it. past_more (it ++ (117 ∷ next))) (same ∙ ap (λ it. it ∷ rest) is)
+      ∙ skip_over in_sequence rest 117 next all refl
+more_back more next (inr (first, rest, same, inr is, all)) =
+    ap (λ it. past_more (it ++ (117 ∷ next))) (same ∙ ap (λ it. it ∷ rest) is)
+      ∙ skip_over in_sequence rest 117 next all refl
+
+five_of : (list : List ℕ) → says_five list ≡ true
+    → (rest : List ℕ) × (list ≡ 59 ∷ 53 ∷ rest) × (is_u (past_more rest) ≡ true)
+five_of [] is = absurd (grind_qf only is)
+five_of (_ ∷ []) is = absurd (grind_qf only is)
+five_of (a ∷ b ∷ rest) is =
+    let first : a ≡ 59 = grind_qf only is in
+    let second : b ≡ 53 = grind_qf only is in
+    (rest, ap (λ it. it ∷ b ∷ rest) first ∙ ap (λ it. 59 ∷ it ∷ rest) second, grind_qf only is)
+
+alternates_of : (list : List ℕ) → (front : List ℕ) × IsAlternates front × (list ≡ front ++ past_alternates list)
+alternates_of [] = ([], inl refl, refl)
+alternates_of (byte ∷ rest) = go (eqb byte 58) refl
+  where
+    go : (is : Bool) → eqb byte 58 ≡ is
+        → (front : List ℕ) × IsAlternates front
+          × (byte ∷ rest ≡ front ++ cond (eqb byte 58) (skip in_field (byte ∷ rest)) (byte ∷ rest))
+    go true is =
+        let (front, all, same) = skip_split in_field rest in
+        let colon = same_byte byte 58 is in
+        (byte ∷ front, inr (front, ap (λ it. it ∷ front) colon, all),
+          ap (λ it. byte ∷ it) same
+            ∙ ap (λ it. byte ∷ (front ++ cond it (skip in_field rest) (byte ∷ rest))) (sym (ap in_field colon))
+            ∙ ap (λ it. byte ∷ (front ++ cond it (skip in_field (byte ∷ rest)) (byte ∷ rest))) (sym is))
+    go false is = ([], inl refl, ap (λ it. cond it (skip in_field (byte ∷ rest)) (byte ∷ rest)) (sym is))
+
+alternates_back : (front rest : List ℕ) → IsAlternates front → past_alternates (front ++ (59 ∷ rest)) ≡ 59 ∷ rest
+alternates_back front rest (inl none) = ap (λ it. past_alternates (it ++ (59 ∷ rest))) none
+alternates_back front rest (inr (more, same, all)) =
+    ap (λ it. past_alternates (it ++ (59 ∷ rest))) same ∙ skip_over in_field more 59 rest all refl
+
+pub decided : (tail : List ℕ) → (is_with_ctrl tail ≡ true) ↔ WithCtrl tail
+decided tail = (there, back)
+  where
+    there : is_with_ctrl tail ≡ true → WithCtrl tail
+    there is =
+        let (front, is_front, same) = alternates_of tail in
+        let (rest, five, last) = five_of (past_alternates tail) is in
+        let (more, is_more, parts) = more_of rest in
+        let (next, u) = u_first (past_more rest) last in
+        (front, more, next, is_front, is_more,
+          same ∙ ap (λ it. front ++ it) (five ∙ ap (λ it. 59 ∷ 53 ∷ it) (parts ∙ ap (λ it. more ++ it) u)))
+    back : WithCtrl tail → is_with_ctrl tail ≡ true
+    back (front, more, next, is_front, is_more, same) =
+        ap is_with_ctrl same
+          ∙ ap says_five (alternates_back front (53 ∷ (more ++ (117 ∷ next))) is_front)
+          ∙ ap is_u (more_back more next is_more)
+
+-- ---- The same by places in the list, as the loops go
+
+pub skip_next : (test : ℕ → Bool) (list : List ℕ) (at : ℕ) {byte : ℕ} → get_elem? list at ≡ Some byte → test byte ≡ true
+    → skip test (drop (at + 1) list) ≡ skip test (drop at list)
+skip_next test list at {byte} is goes_on =
+    sym (ap (skip test) (drop_next list at is)
+      ∙ ap (λ it. cond it (skip test (drop (at + 1) list)) (byte ∷ drop (at + 1) list)) goes_on)
+
+pub skip_stop : (test : ℕ → Bool) (list : List ℕ) (at : ℕ) {byte : ℕ} → get_elem? list at ≡ Some byte → test byte ≡ false
+    → skip test (drop at list) ≡ drop at list
+skip_stop test list at {byte} is stops =
+    ap (skip test) (drop_next list at is)
+      ∙ ap (λ it. cond it (skip test (drop (at + 1) list)) (byte ∷ drop (at + 1) list)) stops
+      ∙ sym (drop_next list at is)
+
+pub skip_end : (test : ℕ → Bool) (list : List ℕ) (at : ℕ) → length list ≤ at → skip test (drop at list) ≡ drop at list
+skip_end test list at over =
+    let nothing = drop_of_length-le list over in ap (skip test) nothing ∙ sym nothing
+
+pub colon_first : (list : List ℕ) {byte : ℕ} → get_elem? list 0 ≡ Some byte → byte ≡ 58
+    → past_alternates list ≡ skip in_field list
+colon_first [] is _ = refl
+colon_first (first ∷ rest) is colon =
+    let it : eqb first 58 ≡ true = grind_qf only (is, colon) in
+    ap (λ it. cond it (skip in_field (first ∷ rest)) (first ∷ rest)) it
+
+pub no_colon_first : (list : List ℕ) {byte : ℕ} → get_elem? list 0 ≡ Some byte → byte ≢ 58 → past_alternates list ≡ list
+no_colon_first [] is _ = refl
+no_colon_first (first ∷ rest) is other =
+    let it : eqb first 58 ≡ false = grind_qf only (is, other) in
+    ap (λ it. cond it (skip in_field (first ∷ rest)) (first ∷ rest)) it
+
+pub nothing_first : (list : List ℕ) → eqb (length list) 0 ≡ true → past_alternates list ≡ list
+nothing_first [] _ = refl
+nothing_first (first ∷ rest) is = absurd (grind only is)
+
+pub separator_at : (list : List ℕ) (at : ℕ) {byte : ℕ} → get_elem? list at ≡ Some byte → (byte ≡ 58) ⊎ (byte ≡ 59)
+    → past_more (drop at list) ≡ skip in_sequence (drop at list)
+separator_at list at {byte} is which =
+    let it : separates byte ≡ true = grind_qf only which in
+    let rest = drop (at + 1) list in
+    ap past_more (drop_next list at is)
+      ∙ ap (λ it. cond it (skip in_sequence (byte ∷ rest)) (byte ∷ rest)) it
+      ∙ sym (ap (skip in_sequence) (drop_next list at is))
+
+pub no_separator_at : (list : List ℕ) (at : ℕ) {byte : ℕ} → get_elem? list at ≡ Some byte → byte ≢ 58 → byte ≢ 59
+    → past_more (drop at list) ≡ drop at list
+no_separator_at list at {byte} is one other =
+    let it : separates byte ≡ false = grind_qf only (one, other) in
+    let rest = drop (at + 1) list in
+    ap past_more (drop_next list at is)
+      ∙ ap (λ it. cond it (skip in_sequence (byte ∷ rest)) (byte ∷ rest)) it
+      ∙ sym (drop_next list at is)
+
+pub u_at : (list : List ℕ) (at : ℕ) {byte : ℕ} → get_elem? list at ≡ Some byte → is_u (drop at list) ≡ eqb byte 117
+u_at list at is = ap is_u (drop_next list at is)
+
+pub u_end : (list : List ℕ) (at : ℕ) → length list ≤ at → is_u (drop at list) ≡ false
+u_end list at over = ap is_u (drop_of_length-le list over)
+
+pub too_short : (list : List ℕ) → length list < 3 → says_five list ≡ false
+too_short [] _ = refl
+too_short (_ ∷ []) _ = refl
+too_short (_ ∷ _ ∷ []) _ = grind_qf
+too_short (_ ∷ _ ∷ _ ∷ _) short = absurd (omega only short)
+
+pub not_semicolon : (list : List ℕ) (at : ℕ) {byte : ℕ} → get_elem? list at ≡ Some byte → byte ≢ 59
+    → says_five (drop at list) ≡ false
+not_semicolon list at {byte} is other = ap says_five (drop_next list at is) ∙ go (drop (at + 1) list)
+  where
+    go : (rest : List ℕ) → says_five (byte ∷ rest) ≡ false
+    go [] = refl
+    go (_ ∷ _) = grind_qf only other
+
+two_on : (list : List ℕ) (at : ℕ) {one two : ℕ} → get_elem? list at ≡ Some one → get_elem? list (at + 1) ≡ Some two
+    → drop at list ≡ one ∷ two ∷ drop (at + 2) list
+two_on list at {one} {two} is then =
+    drop_next list at is ∙ ap (λ it. one ∷ it) (drop_next list (at + 1) then)
+      ∙ ap (λ n. one ∷ two ∷ drop n list) (let it : at + 1 + 1 ≡ at + 2 = omega in it)
+
+pub not_five : (list : List ℕ) (at : ℕ) {one two : ℕ} → get_elem? list at ≡ Some one → get_elem? list (at + 1) ≡ Some two
+    → two ≢ 53 → says_five (drop at list) ≡ false
+not_five list at is then other = ap says_five (two_on list at is then) ∙ grind_qf only other
+
+pub five_at : (list : List ℕ) (at : ℕ) {one two : ℕ} → get_elem? list at ≡ Some one → get_elem? list (at + 1) ≡ Some two
+    → one ≡ 59 → two ≡ 53 → says_five (drop at list) ≡ is_u (past_more (drop (at + 2) list))
+five_at list at {one} {two} is then semicolon five =
+    ap says_five (two_on list at is then
+      ∙ ap (λ it. it ∷ two ∷ drop (at + 2) list) semicolon
+      ∙ ap (λ it. 59 ∷ it ∷ drop (at + 2) list) five)
+
+pub answers : (tail : List ℕ) (result : Bool) → is_with_ctrl tail ≡ result → (result ≡ true) ↔ WithCtrl tail
+answers tail result is =
+    ((λ yes. (decided tail).0 (is ∙ yes)), (λ held. sym is ∙ (decided tail).1 held))

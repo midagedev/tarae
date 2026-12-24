@@ -1,0 +1,92 @@
+-- The spellings of a key, taken apart from the left.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.attach.specs use Spelled, WithCtrl, code, digits
+from Rattle.core.specs.Lemmas.Text.Pattern use same_bytes
+from Rattle.core.specs.Sequences.Slice use Gets
+from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, ltb, refl, take, true, ◌++◌, ◌∷◌,
+    ◌≡◌, ◌≢◌, ◌⊎◌
+from RattleOwnership.References use RefValue
+from native.List use drop_left, length-append, take-append-drop, take_left
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- What `strip_prefix` says of its result.
+abbrev pub Strips : (prefix list : List ℕ) → Option (RefValue (List ℕ)) → Type 0
+Strips prefix list =
+    Gets
+      ((length prefix ≤ length list)
+        × (list_eq (λ x y. is_eq (nat_cmp x y)) (take (length prefix) list) prefix ≡ true))
+      (λ rest. rest.now ≡ drop (length prefix) list)
+
+pub stripped : (prefix list : List ℕ) (result : Option (RefValue (List ℕ))) (rest : RefValue (List ℕ))
+    → Strips prefix list result → result ≡ Some rest → list ≡ prefix ++ rest.now
+stripped prefix list result rest says is =
+    let (fits, left) = subst (Strips prefix list) is says in
+    sym (take-append-drop (length prefix) list)
+      ∙ ap (λ it. it ++ drop (length prefix) list) ((same_bytes (take (length prefix) list) prefix).0 fits.1)
+      ∙ ap (λ it. prefix ++ it) (sym left)
+
+pub no_prefix : (prefix list : List ℕ) (result : Option (RefValue (List ℕ)))
+    → Strips prefix list result → result ≡ None → (rest : List ℕ) → list ≢ prefix ++ rest
+no_prefix prefix list result says is rest same =
+    subst (Strips prefix list) is says
+      (omega only (ap length same, length-append prefix rest),
+        (same_bytes (take (length prefix) list) prefix).1 (ap (take (length prefix)) same ∙ take_left prefix rest))
+
+pub same_rest : (front one other : List ℕ) → front ++ one ≡ front ++ other → one ≡ other
+same_rest front one other same = sym (drop_left front one) ∙ ap (drop (length front)) same ∙ drop_left front other
+
+pub two_digits : (n : ℕ) → n < 100
+    → (48 + n / 10 % 10) ∷ (48 + n % 10) ∷ [] ≡ digits n
+two_digits n small =
+    let first : 48 + n / 10 % 10 ≡ 48 + n / 10 = omega only small in
+    let is : ltb n 100 ≡ true = grind only small in
+    ap (λ it. it ∷ (48 + n % 10) ∷ []) first
+      ∙ ap (λ it. cond it ((48 + n / 10) ∷ (48 + n % 10) ∷ [])
+          ((48 + n / 100) ∷ (48 + n / 10 % 10) ∷ (48 + n % 10) ∷ [])) (sym is)
+
+pub three_digits : (n : ℕ) → 100 ≤ n
+    → (48 + n / 100) ∷ (48 + n / 10 % 10) ∷ (48 + n % 10) ∷ [] ≡ digits n
+three_digits n large =
+    let is : ltb n 100 ≡ false = grind only large in
+    ap (λ it. cond it ((48 + n / 10) ∷ (48 + n % 10) ∷ [])
+      ((48 + n / 100) ∷ (48 + n / 10 % 10) ∷ (48 + n % 10) ∷ [])) (sym is)
+
+-- No code begins as the 27 of the other spelling does.
+no_two : (n : ℕ) (one other : List ℕ) → 64 ≤ n → n < 128 → digits n ++ one ≢ 50 ∷ other
+no_two n one other low high same = go (ltb n 100) refl
+  where
+    go : (is : Bool) → ltb n 100 ≡ is → ⊥
+    go true is =
+        let first : 48 + n / 10 ≡ 50 = grind_qf only (is, same) in omega only (first, low)
+    go false is =
+        let first : 48 + n / 100 ≡ 50 = grind_qf only (is, same) in omega only (first, high)
+
+pub codes : (key : ℕ) → key < 32 → (64 ≤ code key) × (code key < 128)
+codes key small = (grind only small, grind only small)
+
+pub xterm_only : (key : ℕ) (input rest tail : List ℕ) → key < 32
+    → ((next : List ℕ) → input ≢ key ∷ next)
+    → input ≡ 27 ∷ 91 ∷ rest
+    → rest ≡ 50 ∷ 55 ∷ 59 ∷ 53 ∷ 59 ∷ (digits (code key) ++ tail)
+    → Spelled key input
+    → (next : List ℕ) × (tail ≡ 126 ∷ next)
+xterm_only key input rest tail small other starts is (inl (next, same)) = absurd (other next same)
+xterm_only key input rest tail small other starts is (inr (inl (next, same))) =
+    (next, same_rest (digits (code key)) tail (126 ∷ next) (ap (drop 7) (ap (λ it. 27 ∷ 91 ∷ it) (sym is) ∙ sym starts ∙ same)))
+xterm_only key input rest tail small other starts is (inr (inr (last, same, _))) =
+    let range = codes key small in
+    absurd (no_two (code key) last _ range.0 range.1 (sym (ap (drop 2) (ap (λ it. 27 ∷ 91 ∷ it) (sym is) ∙ sym starts ∙ same))))
+
+pub kitty_only : (key : ℕ) (input rest : List ℕ)
+    → ((next : List ℕ) → input ≢ key ∷ next)
+    → input ≡ 27 ∷ 91 ∷ rest
+    → ((next : List ℕ) → rest ≢ 50 ∷ 55 ∷ 59 ∷ 53 ∷ 59 ∷ (digits (code key) ++ next))
+    → Spelled key input
+    → (tail : List ℕ) × (rest ≡ digits (code key) ++ tail) × WithCtrl tail
+kitty_only key input rest other starts not_xterm (inl (next, same)) = absurd (other next same)
+kitty_only key input rest other starts not_xterm (inr (inl (next, same))) =
+    absurd (not_xterm (126 ∷ next) (ap (drop 2) (sym starts ∙ same)))
+kitty_only key input rest other starts not_xterm (inr (inr (tail, same, held))) =
+    (tail, ap (drop 2) (sym starts ∙ same), held)
