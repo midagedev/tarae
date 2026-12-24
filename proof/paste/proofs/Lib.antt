@@ -1,0 +1,65 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Pasted
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
+from Rattle.core.specs.Lemmas.Traits.CmpLists use nat_eq_is_eqb
+from Rattle.core.specs.Traits.Cmp use list_eq
+from Rattle.paste.crate.invariants use left
+from Rattle.paste.crate.needs use bracketed-loop-bytes-preserved-2-goal, bracketed-returns-clause-closes-goal,
+    bracketed-returns-clause-no_line_feed-goal
+from Rattle.paste.crate.proofs.Pasted use ended, has-append, not_ended, only_at_end, tail_of, taken_off
+from Rattle.paste.specs use NoClose, closing, has, lines, opening
+from RattleGenerated.Prelude use [], eqb, false, inl, inr, length, take, true, ◌++◌, ◌∷◌, ◌≡◌
+from Prim.Native.Nat use ◌-◌
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto, append_assoc, append-nil)
+
+pub bracketed-loop-bytes-preserved-2 {𝓁} : bracketed-loop-bytes-preserved-2-goal {𝓁}
+bracketed-loop-bytes-preserved-2 known =
+    let ((body, begins), clean, none, keeps) = known.loop-bytes.invariant in
+    let list = known.loop-bytes.out in
+    let text = known.args.text.now in
+    let byte = known.if-b-eq10.value in
+    let ahead = lines (left known.not-then-b-eq13.bytes) in
+    let other : eqb byte 10 ≡ false = grind only (known.if-b-eq10.branch) in
+    let step : lines (left known.loop-bytes.bytes) ≡ byte ∷ ahead =
+      grind only (known.if-b-eq10.branch, known.not-then-b-eq13.branch, known.next.ensures.value, known.in-Some.is) in
+    let keeps_on : NoClose (lines text) → list ++ byte ∷ ahead ≡ opening ++ lines text =
+      λ whole. ap (λ it. list ++ it) (sym step) ∙ keeps whole in
+    let pushed : known.borrow-push.new ≡ list ++ byte ∷ [] = known.push.ensures.value in
+    let seen : known.deref.result.now ≡ list ++ byte ∷ [] = grind only (known.deref.ensures.value, pushed) in
+    let says : known.ends_with.result ≡ list_eq eqb closing (tail_of (list ++ byte ∷ [])) =
+      known.ends_with.ensures.value ∙ ap (λ eq. list_eq eq closing (tail_of known.deref.result.now)) nat_eq_is_eqb
+        ∙ ap (λ it. list_eq eqb closing (tail_of it)) seen in
+    elim known.if-ends_with.branch [
+      | inl way ↦
+          let whole = ended (list ++ byte ∷ []) (sym says ∙ way.if-ends_with.is) in
+          let front : known.if-ends_with.out ≡ take (length (list ++ byte ∷ []) - 6) (list ++ byte ∷ []) =
+            grind only (way.out-is, way.truncate.ensures.keeps, way.len-then-ends_with.ensures.value,
+              way.len-then-ends_with-2.ensures.value, pushed) in
+          taken_off list body text ahead known.if-ends_with.out byte begins clean none other keeps_on
+            (whole ∙ ap (λ it. it ++ closing) (sym front))
+      | inr way ↦
+          let new : known.if-ends_with.out ≡ list ++ byte ∷ [] = way.out-is ∙ pushed in
+          ((body ++ byte ∷ [], new ∙ ap (λ it. it ++ byte ∷ []) begins),
+            subst NoClose (sym new) (not_ended list byte clean (sym says ∙ way.if-ends_with.is)),
+            ap (has 10) new ∙ has-append 10 list (byte ∷ []) ∙ grind only (none, other),
+            λ whole. ap (λ it. it ++ ahead) new ∙ append_assoc list (byte ∷ []) ahead ∙ keeps_on whole)
+    ]
+
+pub bracketed-returns-clause-closes {𝓁} : bracketed-returns-clause-closes-goal {𝓁}
+bracketed-returns-clause-closes known before after is =
+    let (_, clean, _, _) = known.loop-bytes.invariant in
+    only_at_end known.loop-bytes.out clean before after
+      (sym (equal_appends known.extend_from_slice-2.ensures.value) ∙ is)
+
+pub bracketed-returns-clause-no_line_feed {𝓁} : bracketed-returns-clause-no_line_feed-goal {𝓁}
+bracketed-returns-clause-no_line_feed known =
+    let (_, _, none, _) = known.loop-bytes.invariant in
+    ap (has 10) (equal_appends known.extend_from_slice-2.ensures.value)
+      ∙ has-append 10 known.loop-bytes.out closing ∙ grind only none

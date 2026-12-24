@@ -1,0 +1,26 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Traits.Iterator use Peeking
+from Rattle.paste.crate.given use bracketed-given
+from Rattle.paste.specs use NoClose, has, lines, opening
+from RattleGenerated.Prelude use List, None, Option, Some, [], false, length, ◌++◌, ◌∷◌, ◌≡◌
+from Prim.Native.Nat use ℕ
+
+-- What an iterator that was perhaps peeked at has left.
+abbrev pub left_of : Option (Option ℕ) → List ℕ → List ℕ
+left_of None source = source
+left_of (Some None) _ = []
+left_of (Some (Some byte)) source = byte ∷ source
+
+abbrev pub left : Peeking (List ℕ) ℕ → List ℕ
+left it = left_of it.peeked it.source
+
+abbrev pub bracketed {𝓁} : bracketed-given {𝓁, _}
+bracketed = record {
+  loop-bytes = λ now. ((body : List ℕ) × (now.out ≡ opening ++ body))
+      × NoClose now.out
+      × (has 10 now.out ≡ false)
+      × (NoClose (lines now.text.now) → now.out ++ lines (left now.bytes) ≡ opening ++ lines now.text.now);
+  loop-bytes-measure = λ now. length (left now.bytes);
+}

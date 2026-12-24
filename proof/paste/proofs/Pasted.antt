@@ -1,0 +1,142 @@
+-- Where the sequence that ends a paste can be in the bytes that are written.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from Rattle.core.specs.Lemmas.Traits.CmpLists use list_eq_itself, same_if_list_eq
+from Rattle.core.specs.Traits.Cmp use list_eq
+from Rattle.paste.specs use NoClose, closing, has, lines, opening
+from RattleGenerated.Prelude use List, [], drop, eqb, false, length, inl, inr, refl, take, true, ◌++◌, ◌∷◌, ◌≡◌, ◌⊎◌, ◌||◌
+from native.List use drop_left, length-append, take-append-drop
+from std.List use append-nil, append_assoc
+from std.Path use ap, sym, ◌∙◌
+
+no_length : (list : List ℕ) → length list ≡ 0 → list ≡ []
+no_length [] _ = refl
+no_length (_ ∷ _) is = absurd omega
+
+-- Behind the opening bracket it can't begin inside of that.
+pub past_open : (before rest after : List ℕ) → opening ++ rest ≡ before ++ closing ++ after
+    → (more : List ℕ) × (before ≡ opening ++ more) × (rest ≡ more ++ closing ++ after)
+past_open [] rest after is = absurd grind
+past_open (a ∷ []) rest after is = absurd grind
+past_open (a ∷ b ∷ []) rest after is = absurd grind
+past_open (a ∷ b ∷ c ∷ []) rest after is = absurd grind
+past_open (a ∷ b ∷ c ∷ d ∷ []) rest after is = absurd grind
+past_open (a ∷ b ∷ c ∷ d ∷ e ∷ []) rest after is = absurd grind
+past_open (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ more) rest after is = (more, grind, grind)
+
+-- With one more byte it is either at the very end or was there before.
+pub with_one : (list : List ℕ) (byte : ℕ) (before after : List ℕ) → list ++ byte ∷ [] ≡ before ++ closing ++ after
+    → (after ≡ []) ⊎ ((rest : List ℕ) × (list ≡ before ++ closing ++ rest))
+with_one [] byte before after is = absurd (grind (ap length is, length-append before (closing ++ after)))
+with_one (a ∷ []) byte [] after is = absurd grind
+with_one (a ∷ b ∷ []) byte [] after is = absurd grind
+with_one (a ∷ b ∷ c ∷ []) byte [] after is = absurd grind
+with_one (a ∷ b ∷ c ∷ d ∷ []) byte [] after is = absurd grind
+with_one (a ∷ b ∷ c ∷ d ∷ e ∷ []) byte [] after is = inl grind
+with_one (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ rest) byte [] after is = inr (rest, grind)
+with_one (a ∷ list) byte (b ∷ before) after is =
+    elim (with_one list byte before after grind) [
+      | inl ends ↦ inl ends
+      | inr (rest, was) ↦ inr (rest, grind)
+    ]
+
+-- The same with the closing bracket: it can't begin in what is before and end in the bracket.
+pub with_close : (list before after : List ℕ) → list ++ closing ≡ before ++ closing ++ after
+    → (after ≡ []) ⊎ ((rest : List ℕ) × (list ≡ before ++ closing ++ rest))
+with_close [] before after is =
+    let sizes : 6 ≡ length before + 6 + length after =
+      ap length is ∙ length-append (before ++ closing) after
+        ∙ ap (λ n. n + length after) (length-append before closing) in
+    inl (no_length after (omega only sizes))
+with_close (a ∷ []) [] after is = absurd grind
+with_close (a ∷ b ∷ []) [] after is = absurd grind
+with_close (a ∷ b ∷ c ∷ []) [] after is = absurd grind
+with_close (a ∷ b ∷ c ∷ d ∷ []) [] after is = absurd grind
+with_close (a ∷ b ∷ c ∷ d ∷ e ∷ []) [] after is = absurd grind
+with_close (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ rest) [] after is = inr (rest, grind)
+with_close (a ∷ list) (b ∷ before) after is =
+    elim (with_close list before after grind) [
+      | inl ends ↦ inl ends
+      | inr (rest, was) ↦ inr (rest, grind)
+    ]
+
+pub only_at_end : (list : List ℕ) → NoClose list → (before after : List ℕ) → list ++ closing ≡ before ++ closing ++ after
+    → after ≡ []
+only_at_end list clean before after is =
+    elim (with_close list before after is) [ inl ends ↦ ends | inr (rest, was) ↦ absurd (clean before rest was) ]
+
+-- What is left when a whole one was taken off the end.
+pub without_it : (list : List ℕ) (byte : ℕ) (front : List ℕ) → NoClose list → list ++ byte ∷ [] ≡ front ++ closing
+    → NoClose front
+without_it list byte front clean is before after has_it =
+    let all : list ++ byte ∷ [] ≡ before ++ closing ++ (after ++ closing) =
+      is ∙ ap (λ it. it ++ closing) has_it ∙ append_assoc (before ++ closing) after closing in
+    elim (with_one list byte before (after ++ closing) all) [
+      | inl none ↦ absurd (omega (ap length none, length-append after closing))
+      | inr (rest, was) ↦ clean before rest was
+    ]
+
+pub has-append : (byte : ℕ) (one other : List ℕ) → has byte (one ++ other) ≡ (has byte one || has byte other)
+has-append byte [] other = refl
+has-append byte (first ∷ one) other = grind (has-append byte one other)
+
+abbrev pub tail_of : List ℕ → List ℕ
+tail_of list = drop (length list - 6) list
+
+pub ended : (list : List ℕ) → list_eq eqb closing (tail_of list) ≡ true
+    → list ≡ take (length list - 6) list ++ closing
+ended list says =
+    let same : closing ≡ tail_of list = same_if_list_eq eqb closing (tail_of list) says (λ _ _ is. grind) in
+    sym (take-append-drop (length list - 6) list) ∙ ap (λ it. take (length list - 6) list ++ it) (sym same)
+
+pub not_ended : (list : List ℕ) (byte : ℕ) → NoClose list
+    → list_eq eqb closing (tail_of (list ++ byte ∷ [])) ≡ false → NoClose (list ++ byte ∷ [])
+not_ended list byte clean says before after is =
+    elim (with_one list byte before after is) [
+      | inl ends ↦
+          let whole : list ++ byte ∷ [] ≡ before ++ closing =
+            is ∙ ap (λ it. before ++ closing ++ it) ends ∙ append-nil (before ++ closing) in
+          let size : length (before ++ closing) - 6 ≡ length before =
+            omega (length-append before closing) in
+          let tail : tail_of (list ++ byte ∷ []) ≡ closing =
+            ap tail_of whole ∙ ap (λ n. drop n (before ++ closing)) size ∙ drop_left before closing in
+          let itself = list_eq_itself eqb closing (λ _. grind) in
+          absurd (grind only (tail, itself, says))
+      | inr (rest, was) ↦ clean before rest was
+    ]
+
+-- The four things that hold of what is written, after one that was closing has been taken off the end of it.
+pub taken_off : (list body text ahead front : List ℕ) (byte : ℕ)
+    → list ≡ opening ++ body → NoClose list → has 10 list ≡ false → eqb byte 10 ≡ false
+    → (NoClose (lines text) → list ++ byte ∷ ahead ≡ opening ++ lines text)
+    → list ++ byte ∷ [] ≡ front ++ closing
+    → ((body : List ℕ) × (front ≡ opening ++ body)) × NoClose front × (has 10 front ≡ false)
+      × (NoClose (lines text) → front ++ ahead ≡ opening ++ lines text)
+taken_off list body text ahead front byte begins clean none other keeps is =
+    let from_open : opening ++ (body ++ byte ∷ []) ≡ front ++ closing ++ [] =
+      sym (ap (λ it. it ++ byte ∷ []) begins) ∙ is ∙ sym (append-nil (front ++ closing)) in
+    let (more, front_is, _) = past_open front (body ++ byte ∷ []) [] from_open in
+    let no_feed : (has 10 front || has 10 closing) ≡ false =
+      sym (has-append 10 front closing) ∙ sym (ap (has 10) is) ∙ has-append 10 list (byte ∷ []) ∙ grind only (none, other) in
+    ((more, front_is), without_it list byte front clean is, grind only no_feed,
+      λ whole.
+        let all : opening ++ lines text ≡ front ++ closing ++ ahead =
+          sym (keeps whole) ∙ sym (append_assoc list (byte ∷ []) ahead) ∙ ap (λ it. it ++ ahead) is in
+        let (more, _, there) = past_open front (lines text) ahead all in
+        absurd (whole more ahead there))
+
+-- So a text with neither LF nor ESC goes in as it is.
+same_lines : (text : List ℕ) → has 10 text ≡ false → lines text ≡ text
+same_lines [] _ = refl
+same_lines (byte ∷ []) none = grind
+same_lines (byte ∷ next ∷ rest) none =
+    let later = same_lines (next ∷ rest) (grind only none) in
+    grind only (later, none)
+
+pub unchanged : (text : List ℕ) → has 10 text ≡ false → has 27 text ≡ false → NoClose (lines text) × (lines text ≡ text)
+unchanged text no_feed no_escape =
+    let same = same_lines text no_feed in
+    (λ before after is.
+      let front = has-append 27 before closing in
+      let all = has-append 27 (before ++ closing) after in
+      let one : has 27 text ≡ has 27 (before ++ closing ++ after) = ap (has 27) (sym same ∙ is) in
+      absurd (grind only (front, all, one, no_escape)), same)

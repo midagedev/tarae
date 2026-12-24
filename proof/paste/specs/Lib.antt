@@ -1,0 +1,36 @@
+-- What goes to a program as a paste, and what a checkpoint's bytes say.
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use little_endian
+from RattleGenerated.Prelude use Bool, List, [], cond, eqb, false, ◌&&◌, ◌||◌, ◌++◌, ◌∷◌, ◌≡◌
+
+-- `ESC [ 2 0 0 ~`
+abbrev pub opening : List ℕ
+opening = 27 ∷ 91 ∷ 50 ∷ 48 ∷ 48 ∷ 126 ∷ []
+
+-- `ESC [ 2 0 1 ~`
+abbrev pub closing : List ℕ
+closing = 27 ∷ 91 ∷ 50 ∷ 48 ∷ 49 ∷ 126 ∷ []
+
+-- What would end a paste is nowhere in these bytes.
+abbrev pub NoClose : List ℕ → Type 0
+NoClose bytes = (before after : List ℕ) → bytes ≡ before ++ closing ++ after → ⊥
+
+abbrev pub has : ℕ → List ℕ → Bool
+has _ [] = false
+has byte (first ∷ rest) = eqb first byte || has byte rest
+
+abbrev pub starts : ℕ → List ℕ → Bool
+starts _ [] = false
+starts byte (first ∷ _) = eqb first byte
+
+-- The text with a CR at the end of each line, where it had LF or CR LF.
+abbrev pub lines : List ℕ → List ℕ
+lines [] = []
+lines (byte ∷ rest) =
+    cond (eqb byte 13 && starts 10 rest) (lines rest) (cond (eqb byte 10) 13 byte ∷ lines rest)
+
+-- Two sizes above zero, two bytes each, the lower first, and then all the rest.
+abbrev pub IsCheckpoint : (cols rows : ℕ) (rest payload : List ℕ) → Type 0
+IsCheckpoint cols rows rest payload =
+    (0 < cols) × (cols < 2 ^ 16) × (0 < rows) × (rows < 2 ^ 16)
+    × (payload ≡ little_endian 2 cols ++ little_endian 2 rows ++ rest)

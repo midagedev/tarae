@@ -1,0 +1,21 @@
+//! A paste, and the checkpoint that a session is taken up from.
+
+#![total]
+#![targets("aarch64-macos", "x86_64-linux")]
+
+pub fn bracketed(text: &str) -> Vec<u8>
+    ensures opens { (body : List ℕ) × (result ≡ specs.opening ++ body ++ specs.closing) }
+    ensures closes { (before after : List ℕ) → result ≡ before ++ specs.closing ++ after → after ≡ [] }
+    ensures no_line_feed { specs.has 10 result ≡ false }
+    ensures keeps { specs.NoClose (specs.lines text.now) → result ≡ specs.opening ++ specs.lines text.now ++ specs.closing }
+// body tarae/src/session.rs
+
+fn decode_checkpoint(payload: &[u8]) -> Option<(u16, u16, &[u8])>
+    ensures gives {
+        (cols rows : ℕ) (rest : _) → result ≡ Some (cols, rows, rest)
+            → specs.IsCheckpoint cols rows rest.now payload.now
+    }
+    ensures refuses {
+        result ≡ None → (cols rows : ℕ) (rest : List ℕ) → specs.IsCheckpoint cols rows rest payload.now → ⊥
+    }
+// body tarae/src/session.rs

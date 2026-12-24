@@ -28,6 +28,8 @@ A proof of a function also means that it doesn't panic: no index out of range, n
 | `place::newer_slot`, `slot_to_write` | a checkpoint is never written over the slot that a reader takes; a write that dies half way leaves the older one in force, and a complete one is the newest |
 | `QueryFilter`, all of it: what a person who attached sees of the output | everything passes, each byte once and in order, except what may be a question to the terminal: ENQ, `ESC Z`, and whole control sequences and strings. In the place of one of those there is nothing or `ESC \`. What is held back until it is known is never more than 4 KiB and an ESC. Which sequences are questions is not part of the contract. That none gets through which tarae answers itself is tested with random output, not proved, and does not hold if a program writes control characters or bytes that aren't ASCII into the middle of the question |
 | `Draft`, all of it: whether a person has something half-written | text typed is a draft, and Enter and Ctrl-C end it. Once it isn't sure how much there is, deleting takes nothing away. In a paste they are text like all others, and only `ESC [ 201 ~` ends the paste, in whatever pieces it arrives: `in_pieces` and `only_its_end` in `proof/draft/proofs/Pastes.antt`. Of a sequence at most 64 bytes are kept. Where a paste begins, that deleting as much as was typed ends the draft, what the keys spelled the kitty way mean, and that other input may be cut anywhere is tested, not proved |
+| `session::bracketed`: a text on its way in as a paste | no text can close its own bracket: what goes in is `ESC [ 200 ~`, a body and `ESC [ 201 ~`, and that end is nowhere but at the very end. There is no line feed in it. With CR for each LF and CR LF, a text that doesn't hold that end goes in whole and otherwise unchanged. What is left of one that does hold it is tested, not proved |
+| `session::decode_checkpoint` | gives exactly the two sizes and all the bytes after them, and refuses only what is too short or has a size of zero |
 | `ModeLatch::feed` and what it calls | the modes after any bytes are those of the table in `proof/modes/specs/Lib.antt`, applied byte by byte: so it makes no difference where the output is cut into pieces |
 | `Tokenizer::next` and what it calls, in tarae-vt | no output of a program makes it panic, and it keeps at most 16 KiB of an OSC. It gives the first token of the table in `proof/token/specs/Lib.antt`, applied byte by byte, and says how many bytes that took: so it makes no difference where the output is cut into pieces |
 | `unheard` and what it calls, in tarae-vt | what is passed over before the tokenizer is only text and whole sequences `ESC [ [0-9:;]* m`, and as much of that as there is. By the table of the tokenizer nothing else is lost: `nothing_is_lost` in `proof/token/proofs/Colours.antt` says that whatever comes after it gives the same tokens as if it had been read. That `feed` calls it only outside of a sequence was read, not proved |
@@ -39,7 +41,7 @@ A proof of a function also means that it doesn't panic: no index out of range, n
 | `Parser::number` and what it calls | what it accepts is a number of JSON, and what it gives is worth what the text says: an integer from -2^63 to 2^64 - 1 is exact, but for -0, and anything else is the finite `f64` that is nearest. That it refuses only what is none is tested, not proved |
 | `resume::read` and what it calls | no report of OSC 7577 makes it panic, whatever is in it, and neither does the hash over it. That it refuses what the protocol wants refused, and that the hash is SHA-256, is tested, not proved |
 
-Each of them was also broken on purpose, in 264 places altogether that `proof/*/broken` lists, and the proof of the
+Each of them was also broken on purpose, in 279 places altogether that `proof/*/broken` lists, and the proof of the
 broken code was refused each time: a contract that says nothing would have let it pass.
 
 ## Assumed
@@ -85,7 +87,7 @@ the tokens, how a report of OSC 7501 is read and kept, that a checkpoint brings 
 
 ```sh
 python3 tools/prove.py              # everything in proof/
-python3 tools/prove.py ring         # one of wire, ring, modes, json, token, resume, status, queue, held, filter, draft
+python3 tools/prove.py ring         # one of wire, ring, modes, json, token, resume, status, queue, held, filter, draft, paste
 python3 tools/prove.py --broken     # breaks the code and expects a refusal
 ```
 
