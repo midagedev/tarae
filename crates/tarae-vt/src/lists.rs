@@ -1,7 +1,7 @@
 //! What the library's lists do, in less code: for lists of up to some thousands that nobody waits for.
 //!
-//! `slice::sort_by` and `Vec::retain` are compiled again for each type and each closure, 4 KB and 1 KB a time. Here the
-//! sort exists once and calls the closure through a pointer, and [`keep`] is a short loop.
+//! `slice::sort_by`, `Vec::retain` and `collect` are compiled again for each type and each closure, 4 KB, 1 KB and 800
+//! bytes a time. Here the sort exists once and calls the closure through a pointer, and the other two are short loops.
 
 use std::cmp::Ordering;
 
@@ -39,18 +39,37 @@ fn places(len: usize, order: &mut dyn FnMut(usize, usize) -> Ordering) -> Vec<us
 pub fn keep<T>(items: &mut Vec<T>, mut is_kept: impl FnMut(&T) -> bool) {
     let mut count = 0;
     for at in 0..items.len() {
-        if is_kept(&items[at]) {
-            swap(items, count, at);
-            count += 1;
+        if items.get(at).is_some_and(&mut is_kept) {
+            count = swap(items, count, at);
         }
     }
     items.truncate(count);
 }
 
-/// Once for each type, as it is long for a large one.
+/// Swaps two, and gives the place after `a`. Once for each type, as it is long for a large one.
 #[inline(never)]
-fn swap<T>(items: &mut [T], a: usize, b: usize) {
+fn swap<T>(items: &mut [T], a: usize, b: usize) -> usize {
     items.swap(a, b);
+    a + 1
+}
+
+/// `collect` into a `Vec`, without the room that it makes beforehand: 300 bytes less in each place.
+pub trait ToList: Iterator + Sized {
+    fn listed(self) -> Vec<Self::Item> {
+        let mut all = Vec::new();
+        for item in self {
+            put(&mut all, item);
+        }
+        all
+    }
+}
+
+impl<I: Iterator> ToList for I {}
+
+/// `push`, which is otherwise copied into each place with all that makes the list longer.
+#[inline(never)]
+fn put<T>(all: &mut Vec<T>, item: T) {
+    all.push(item);
 }
 
 #[cfg(test)]
