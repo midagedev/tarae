@@ -3,10 +3,10 @@
 //! The key `B=1`, which says that a picture is the content of its cells as sixels are, is the core's own. So a snapshot
 //! with pictures is for a client that has the same core, and only one that says it draws pictures gets it.
 
-use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
+use crate::table::Table;
 use yeoul::{Grid, Image, ImageFormat, Placement, Source};
 
 /// The most base64 in one command, as the protocol has it.
@@ -22,7 +22,7 @@ pub(crate) struct PicturesDump {
     /// Commands that send the pictures, and place those that are made of characters.
     send: String,
     /// For each row of the dump, what puts pictures in place once that row is painted.
-    after_row: HashMap<usize, String>,
+    after_row: Table<usize, String>,
 }
 
 impl PicturesDump {
@@ -84,7 +84,7 @@ impl PicturesDump {
                     break;
                 }
                 let last = (row + count).min(rows) - 1;
-                let text = out.after_row.entry(last).or_default();
+                let text = out.after_row.of(last);
                 text.push_str("\x1b7");
                 if last > row {
                     let _ = write!(text, "\x1b[{}A", last - row);

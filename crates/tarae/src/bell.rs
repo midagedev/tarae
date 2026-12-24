@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use crate::sys::{c, start};
+use tarae_vt::lists::Grow;
 
 #[derive(Default)]
 pub struct Bell {
@@ -50,7 +51,7 @@ impl Bell {
             rung: AtomicBool::new(false),
             pipe: File::from(theirs),
         });
-        self.listeners().push(Arc::clone(&line));
+        self.listeners().put(Arc::clone(&line));
         Ok(Listener {
             bell: Arc::clone(self),
             line,

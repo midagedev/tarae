@@ -9,6 +9,8 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use tarae_vt::lists::{self, Grow};
+
 use crate::json::{self, Value, json};
 use crate::sys::{c, proc};
 
@@ -51,8 +53,8 @@ fn hex(bytes: &[u8]) -> String {
     };
     let mut out = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
-        out.push(digit(byte >> 4));
-        out.push(digit(byte & 15));
+        out.put(digit(byte >> 4));
+        out.put(digit(byte & 15));
     }
     out
 }
@@ -83,7 +85,7 @@ enum Says {
 fn read(body: &[u8], token: &[u8], now: u64) -> Option<Report> {
     let (front, mac) = split_mac(body)?;
     let mut signed = front.to_vec();
-    signed.push(b':');
+    signed.put(b':');
     signed.extend_from_slice(token);
     if hex(&sha256(signed)).as_bytes() != mac {
         return None;
@@ -122,7 +124,7 @@ fn pairs(front: &[u8]) -> Vec<(&[u8], &[u8])> {
     let mut pairs = Vec::new();
     for pair in front.split(|byte| *byte == b':') {
         let mut parts = pair.splitn(2, |byte| *byte == b'=');
-        pairs.push(match (parts.next(), parts.next()) {
+        pairs.put(match (parts.next(), parts.next()) {
             (Some(key), Some(value)) => (key, value),
             _ => (&[][..], pair),
         });
@@ -170,7 +172,7 @@ fn says(front: &[u8]) -> Option<Says> {
         if !is_key(key) || !value.iter().all(|byte| is_value_byte(*byte)) || seen.contains(&key) {
             return None;
         }
-        seen.push(key);
+        seen.put(key);
         match key {
             b"pid" | b"time" => {
                 number(value)?;
@@ -204,7 +206,7 @@ fn command(value: &[u8]) -> Option<Vec<String>> {
         if argv.len() == MAX_ARGUMENTS {
             return None;
         }
-        argv.push(text(element)?);
+        argv.put(text(element)?);
     }
     let program = argv.first()?;
     let is_name = !program.is_empty() && !program.starts_with('-') && !program.contains('/');
@@ -320,9 +322,9 @@ const ROUNDS: [u32; 64] = [
 
 fn sha256(mut message: Vec<u8>) -> [u8; 32] {
     let bits = (message.len() as u64).wrapping_mul(8);
-    message.push(0x80);
+    message.put(0x80);
     while message.len() % 64 != 56 {
-        message.push(0);
+        message.put(0);
     }
     message.extend_from_slice(&bits.to_be_bytes());
     let mut state = [
@@ -430,7 +432,7 @@ impl Resume {
         if self.token.is_some() {
             self.judge(&body, now, program);
         } else if self.early.len() < MAX_EARLY {
-            self.early.push((now, body));
+            self.early.put((now, body));
         }
     }
 
@@ -446,11 +448,11 @@ impl Resume {
         {
             return;
         }
-        self.last.retain(|(it, _)| *it != pid);
+        lists::keep(&mut self.last, |(it, _)| *it != pid);
         if self.last.len() == MAX_LAST {
             self.last.remove(0);
         }
-        self.last.push((pid, report.time));
+        self.last.put((pid, report.time));
 
         let own = self.kept.as_ref().is_some_and(|kept| kept.pid == pid);
         let started = proc::stamp(pid);

@@ -3,7 +3,6 @@
 //! It owns no session. It starts keepers, reads their rings and answers questions; killed at any moment, it
 //! comes back, finds the keepers still running, and answers the same questions.
 
-use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
@@ -13,8 +12,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use tarae_vt::lists::{self, Grow};
+
 use tarae_ring::{ChildState, Writer};
 use tarae_vt::TaskStatus;
+use tarae_vt::table::Table;
 
 use crate::home;
 use crate::host::{self, Host};
@@ -39,12 +41,12 @@ const LARGE: usize = 256 << 10;
 
 struct Daemon {
     home: PathBuf,
-    sessions: Mutex<BTreeMap<String, Arc<Session>>>,
+    sessions: Mutex<Table<String, Arc<Session>>>,
     /// Its bell is rung for every change to one of them, and when one comes or goes.
     host: Arc<Host>,
     next_id: Mutex<u64>,
     /// Ids whose program may already be running while `sessions` does not have them yet.
-    starting: Mutex<std::collections::HashSet<String>>,
+    starting: Mutex<Vec<String>>,
 }
 
 /// A refusal a caller can act on: a stable code, and a sentence for a person.
@@ -105,7 +107,7 @@ pub fn run() -> io::Result<()> {
     let daemon = Arc::new(Daemon {
         host: Arc::new(Host::new(&home)),
         home,
-        sessions: Mutex::new(BTreeMap::new()),
+        sessions: Mutex::new(Table::new()),
         next_id: Mutex::new(1),
         starting: Mutex::default(),
     });
@@ -158,7 +160,7 @@ fn peer_uid(stream: &UnixStream) -> Option<c::uid_t> {
 }
 
 impl Daemon {
-    fn sessions(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Arc<Session>>> {
+    fn sessions(&self) -> std::sync::MutexGuard<'_, Table<String, Arc<Session>>> {
         self.sessions.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -442,8 +444,8 @@ impl Daemon {
         const PAUSE: Duration = Duration::from_millis(100);
         const SECOND: Duration = Duration::from_secs(1);
         let quiet = Duration::from_millis(uint(p, "quiet_ms", 600));
-        let mut told: BTreeMap<String, Value> = BTreeMap::new();
-        let mut seen: BTreeMap<String, Seen> = BTreeMap::new();
+        let mut told: Table<String, Value> = Table::new();
+        let mut seen: Table<String, Seen> = Table::new();
         let Ok(mut listener) = self.host.bell.listen() else {
             return;
         };
@@ -467,7 +469,7 @@ impl Daemon {
             told.retain(|id, _| {
                 let here = sessions.iter().any(|s| s.id == *id);
                 if !here {
-                    lines.push(json!({"event": "removed", "session": id}));
+                    lines.put(json!({"event": "removed", "session": id}));
                 }
                 here
             });
@@ -504,7 +506,7 @@ impl Daemon {
                     "tasks": status.tasks, "settled": status.is_settled(quiet),
                 });
                 if told.get(&s.id) != Some(&line) {
-                    lines.push(line.clone());
+                    lines.put(line.clone());
                     told.insert(s.id.clone(), line);
                 }
                 let it = Seen {
@@ -534,7 +536,7 @@ impl Daemon {
         }
     }
 
-    fn starting(&self) -> std::sync::MutexGuard<'_, std::collections::HashSet<String>> {
+    fn starting(&self) -> std::sync::MutexGuard<'_, Vec<String>> {
         self.starting.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -616,11 +618,11 @@ impl Daemon {
             "COLORTERM=truecolor".into(),
             "TERM_PROGRAM=tarae".into(),
         ]);
-        env.push(format!("TARAE_SESSION={id}").into());
-        env.push(format!("TARAE_HOME={}", self.home.display()).into());
+        env.put(format!("TARAE_SESSION={id}").into());
+        env.put(format!("TARAE_HOME={}", self.home.display()).into());
         let resume_token = resume::new_token();
         if let Some(token) = &resume_token {
-            env.push(format!("{}{token}", resume::VARIABLE).into());
+            env.put(format!("{}{token}", resume::VARIABLE).into());
         }
 
         let path_var = env.iter().find_map(|e| {
@@ -652,7 +654,7 @@ impl Daemon {
             env,
         };
         let label = p.get("label").and_then(Value::as_str).map(str::to_owned);
-        self.starting().insert(id.clone());
+        self.starting().put(id.clone());
         let mut keeper = start_keeper(&spec);
         if keeper
             .as_ref()
@@ -684,12 +686,12 @@ impl Daemon {
                 self.sessions().insert(id.clone(), Arc::clone(&session));
                 // Others may have been said since it was opened, when it wasn't among the sessions yet.
                 session.recolor();
-                self.starting().remove(&id);
+                lists::keep(&mut self.starting(), |it| *it != id);
                 self.host.bell.ring();
                 Ok(json!({"id": id, "pid": pid}))
             }
             Err(e) => {
-                self.starting().remove(&id);
+                lists::keep(&mut self.starting(), |it| *it != id);
                 let _ = std::fs::remove_dir_all(&dir);
                 Err(refuse("spawn_failed", e.to_string()))
             }

@@ -1,7 +1,7 @@
 //! Program status: OSC 7501 records (Program Status Protocol, rev 0.4), OSC 133 shell marks, explicit reports,
 //! and the one answer a caller wants out of them.
 
-use std::collections::BTreeMap;
+use crate::table::Table;
 
 /// The longest OSC 7501 body that is read at all.
 pub(crate) const MAX_BODY: usize = 4096;
@@ -140,7 +140,7 @@ pub struct ProgramStatus {
     pub state: SessionState,
     pub source: StatusSource,
     /// The OSC 7501 records by task id; the root record is `""`.
-    pub tasks: BTreeMap<String, TaskStatus>,
+    pub tasks: Table<String, TaskStatus>,
     /// Set when `state` is blocked and the record that decided it gave a kind.
     pub blocked_kind: Option<BlockedKind>,
     /// From the record that decided `state`.
@@ -159,7 +159,7 @@ impl ProgramStatus {
     pub fn replay(&self) -> Vec<u8> {
         let mut out = String::new();
         let mut asks = false;
-        for (id, task) in &self.tasks {
+        for (id, task) in self.tasks.iter() {
             out.push_str("\x1b]7501;");
             if !id.is_empty() {
                 out.push_str("id=");
@@ -227,7 +227,7 @@ struct Record {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct StatusTable {
-    records: BTreeMap<String, Record>,
+    records: Table<String, Record>,
     clock: u64,
     seen_7501: bool,
     seen_133: bool,
@@ -322,7 +322,7 @@ impl StatusTable {
         }
         // Later pairs replace earlier ones; a pair that is not `key=value` in the protocol's alphabet is skipped
         // and the rest of the report still counts.
-        let mut pairs: BTreeMap<&str, &str> = BTreeMap::new();
+        let mut pairs: Vec<(&str, &str)> = Vec::new();
         for pair in body.split(':') {
             let Some((key, value)) = pair.split_once('=') else {
                 continue;
@@ -331,14 +331,15 @@ impl StatusTable {
             let key_ok = (1..=MAX_KEY).contains(&key.len())
                 && key.bytes().all(|byte| byte.is_ascii_lowercase());
             if key_ok && value.bytes().all(is_value_byte) {
-                pairs.insert(key, value);
+                pairs.push((key, value));
             }
         }
-        let id = pairs.get("id").copied().unwrap_or("");
+        let field = |name: &str| pairs.iter().rev().find(|it| it.0 == name).map(|it| it.1);
+        let id = field("id").unwrap_or("");
         if !id.is_empty() && !is_id(id) {
             return Osc7501::Ignored;
         }
-        let state = match pairs.get("state").copied() {
+        let state = match field("state") {
             Some("idle") => TaskState::Idle,
             Some("working") => TaskState::Working,
             Some("done") => TaskState::Done,
@@ -352,37 +353,32 @@ impl StatusTable {
             _ => return Osc7501::Ignored,
         };
         // Every field is checked before the table is touched: a discarded report changes nothing.
-        let Ok(title) = pairs
-            .get("title")
+        let Ok(title) = field("title")
             .map(|value| text_field(value, MAX_TITLE_ENCODED, MAX_TITLE))
             .transpose()
         else {
             return Osc7501::Ignored;
         };
-        let Ok(message) = pairs
-            .get("msg")
+        let Ok(message) = field("msg")
             .map(|value| text_field(value, MAX_MSG_ENCODED, MAX_MSG))
             .transpose()
         else {
             return Osc7501::Ignored;
         };
-        let kind = match pairs.get("kind").copied() {
+        let kind = match field("kind") {
             Some("permission") => Some(BlockedKind::Permission),
             Some("question") => Some(BlockedKind::Question),
             Some("auth") => Some(BlockedKind::Auth),
             _ => None,
         };
-        let progress = pairs
-            .get("progress")
+        let progress = field("progress")
             .and_then(|value| value.parse::<u8>().ok())
             .filter(|value| *value <= 100);
         let status = TaskStatus {
             state,
             kind: kind.filter(|_| state == TaskState::Blocked),
             progress: progress.filter(|_| matches!(state, TaskState::Working | TaskState::Blocked)),
-            app: pairs
-                .get("app")
-                .copied()
+            app: field("app")
                 .filter(|value| is_name(value))
                 .map(str::to_owned),
             title,
@@ -457,7 +453,7 @@ impl StatusTable {
     /// Takes back a status computed earlier (a checkpoint). The table then answers `aggregate()` with it.
     pub(crate) fn restore(&mut self, status: &ProgramStatus) {
         *self = StatusTable::default();
-        for (id, task) in &status.tasks {
+        for (id, task) in status.tasks.iter() {
             self.clock += 1;
             self.records.insert(
                 id.clone(),
@@ -514,7 +510,7 @@ impl StatusTable {
     }
 
     pub(crate) fn aggregate(&self) -> ProgramStatus {
-        let tasks: BTreeMap<String, TaskStatus> = self
+        let tasks: Table<String, TaskStatus> = self
             .records
             .iter()
             .map(|(id, record)| (id.clone(), record.status.clone()))
@@ -567,7 +563,7 @@ impl StatusTable {
     fn decider(&self) -> Option<(&String, &Record)> {
         let mut best = None;
         let mut lowest = 6; // more than any rank
-        for (id, record) in &self.records {
+        for (id, record) in self.records.iter() {
             let rank = rank(record.status.state, id.is_empty());
             if rank < lowest {
                 lowest = rank;
@@ -605,7 +601,7 @@ mod tests {
     ];
 
     /// The rule said in another way: one search after the other.
-    fn by_searching(records: &BTreeMap<String, Record>) -> Option<&String> {
+    fn by_searching(records: &Table<String, Record>) -> Option<&String> {
         let first = |state| {
             records
                 .iter()
@@ -614,7 +610,7 @@ mod tests {
         first(TaskState::Blocked)
             .or_else(|| first(TaskState::Working))
             .or_else(|| first(TaskState::Error))
-            .or_else(|| records.get_key_value(""))
+            .or_else(|| records.iter().find(|(id, _)| id.is_empty()))
             .or_else(|| first(TaskState::Done))
             .or_else(|| records.iter().next())
             .map(|(id, _)| id)
@@ -624,7 +620,7 @@ mod tests {
     fn the_decider_is_the_one_that_the_searches_find_in_every_small_table() {
         // Each of the root and four tasks is absent or in one of five states.
         for table in 0..6_usize.pow(5) {
-            let mut records = BTreeMap::new();
+            let mut records = Table::new();
             for (place, id) in ["", "a", "a/b", "b", "c"].iter().enumerate() {
                 if let Some(state) = (table / 6_usize.pow(place as u32) % 6).checked_sub(1) {
                     let status = TaskStatus::new(STATES[state]);
