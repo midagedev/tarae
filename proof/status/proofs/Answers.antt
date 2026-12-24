@@ -1,0 +1,46 @@
+-- The answer's fields, one by one, are those of `told`.
+from Prim.Native.Nat use ℕ
+from Rattle.status.specs use Task, answer, report_of, stated
+from Rattle.status.types use BlockedKind, ProgramStatus, SessionState, StatusSource, StatusTable, TaskState, TaskStatus
+from Rattle.std.specs.Collections.BTree use seen
+from RattleGenerated.Prelude use List, None, Option, Some, refl, ◌≡◌
+from RattleOwnership.References use RefValue
+from std.Path use ap, sym, ◌∙◌
+
+pub answered : (known : SessionState × StatusSource) (tasks : List Task) (app : Option (List ℕ))
+    (status : Option (RefValue TaskStatus)) (kind : Option BlockedKind) (progress : Option ℕ) (message : Option (List ℕ))
+    → kind ≡ elim status [ Some it ↦ it.now.kind | None ↦ None ]
+    → progress ≡ elim status [ Some it ↦ it.now.progress | None ↦ None ]
+    → message ≡ elim status [ Some it ↦ it.now.message | None ↦ None ]
+    → let whole : ProgramStatus = record {
+          state = known.0; source = known.1; tasks = tasks; blocked_kind = kind; progress = progress; app = app;
+          message = message
+        } in
+      whole ≡ answer known tasks app (seen status)
+answered known tasks app (Some _) _ _ _ kind progress message = λ i. record {
+  state = known.0; source = known.1; tasks = tasks; blocked_kind = kind i; progress = progress i; app = app;
+  message = message i
+}
+answered known tasks app None _ _ _ kind progress message = λ i. record {
+  state = known.0; source = known.1; tasks = tasks; blocked_kind = kind i; progress = progress i; app = app;
+  message = message i
+}
+
+-- What was reported counts, whichever record would decide.
+pub reported_first : (table : StatusTable) (status : TaskStatus) (one other : Option TaskState)
+    → table.reported ≡ Some status → stated table one ≡ stated table other
+reported_first table status one other is =
+    ap (λ it. stated (record table { reported = it }) one) is
+      ∙ sym (ap (λ it. stated (record table { reported = it }) other) is)
+
+pub as_report : (status : ProgramStatus) (state : Option TaskState)
+    → elim state [
+        | Some state ↦ Some (record {
+            state = state; kind = status.blocked_kind; progress = status.progress; app = status.app; title = None;
+            message = status.message
+          })
+        | None ↦ None
+      ]
+      ≡ report_of status state
+as_report _ (Some _) = refl
+as_report _ None = refl

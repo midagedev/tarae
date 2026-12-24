@@ -1,14 +1,36 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Rattle.status.crate.given use impl-StatusTable-decider-given
+from Rattle.status.crate.given use
+    impl-StatusTable-aggregate-given, impl-StatusTable-decider-given, impl-StatusTable-inherited_app-given,
+    impl-StatusTable-restore-given
+from Rattle.status.crate.proofs.Nearest use Reached
 from Rattle.status.crate.proofs.Ranks use found
-from Rattle.status.specs use decides, seen
+from Rattle.status.specs use decides, recorded, seen, tasks_of
 from Rattle.std.specs.Collections.BTree use entries
-from RattleGenerated.Prelude use length, ◌≡◌
+from RattleGenerated.Prelude use length, ◌++◌, ◌+◌, ◌≡◌
 
 abbrev pub impl-StatusTable-decider {𝓁} : impl-StatusTable-decider-given {𝓁, _}
 impl-StatusTable-decider = record {
   loop-id = λ now. (now.id-iterator.len ≡ length now.id-iterator.left)
       × (found now.lowest now.id-iterator.left (seen now.best) ≡ decides (entries now.args.self.now.records));
+}
+
+abbrev pub impl-StatusTable-restore {𝓁} : impl-StatusTable-restore-given {𝓁, _}
+impl-StatusTable-restore = record {
+  loop-id = λ now. (now.id-iterator.len ≡ length now.id-iterator.left)
+      × (now.self.old.records ++ recorded now.self.old.clock now.id-iterator.left ≡ recorded 0 now.args.status.now.tasks)
+      × (now.self.old.clock + length now.id-iterator.left ≡ length now.args.status.now.tasks);
+}
+
+abbrev pub impl-StatusTable-aggregate {𝓁} : impl-StatusTable-aggregate-given {𝓁, _}
+impl-StatusTable-aggregate = record {
+  loop-id = λ now. (now.id-iterator.len ≡ length now.id-iterator.left)
+      × (now.tasks ++ tasks_of now.id-iterator.left ≡ tasks_of now.args.self.now.records);
+}
+
+abbrev pub impl-StatusTable-inherited_app {𝓁} : impl-StatusTable-inherited_app-given {𝓁, _}
+impl-StatusTable-inherited_app = record {
+  loop-self = λ now. Reached now.args.self.now.records now.args.id.now now.id.now;
+  loop-self-measure = λ now. length now.id.now;
 }

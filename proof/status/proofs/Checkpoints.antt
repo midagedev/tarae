@@ -1,0 +1,168 @@
+-- An answer that a table gave comes back whole from the table that `restore` makes of it.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, text_cmp
+from Rattle.status.specs use
+    Entry, Task, aggregated, decides, ends_at, first_of, inherited_app, named, nearest_app, new_table, or_app, or_else,
+    rank, rank_of, recorded, report_of, restored, session_state, task_state, tasks_of, told
+from Rattle.status.types use
+    Blocked, Done, Error, Idle, None, Osc133, Osc7501, ProgramStatus, Record, Reported, StatusTable, TaskState, TaskStatus,
+    Unknown, Working
+from Rattle.std.specs.Collections.BTree use lookup, pick
+from RattleGenerated.Prelude use
+    Bool, List, Option, Some, [], cond, eqb, false, length, not, refl, take, true, ◌∷◌, ◌≡◌
+from std.Option use none
+from std.Path use ap, sym, ◌∙◌
+
+tasks_kept : (clock : ℕ) (tasks : List Task) → tasks_of (recorded clock tasks) ≡ tasks
+tasks_kept _ [] = refl
+tasks_kept clock (task ∷ rest) = ap (λ list. task ∷ list) (tasks_kept (clock + 1) rest)
+
+-- The table after `restore`, but for what follows from the source.
+again : List Entry → List Entry
+again records = recorded 0 (tasks_of records)
+
+-- ---- The same record decides
+
+abbrev said_by : Option Entry → Option Task
+said_by (Some (id, said)) = Some (id, said.status)
+said_by none = none
+
+abbrev or_task : Option Task → Option Task → Option Task
+or_task (Some task) _ = Some task
+or_task none other = other
+
+said_first : (one other : Option Entry) → said_by (or_else one other) ≡ or_task (said_by one) (said_by other)
+said_first (Some _) _ = refl
+said_first none _ = refl
+
+first_kept : (wanted clock : ℕ) (records : List Entry)
+    → said_by (first_of wanted (recorded clock (tasks_of records))) ≡ said_by (first_of wanted records)
+first_kept _ _ [] = refl
+first_kept wanted clock ((id, said) ∷ rest) =
+    either (eqb (rank said.status.state (eqb (length id) 0)) wanted) (first_kept wanted (clock + 1) rest)
+  where
+    either : (is : Bool)
+        → said_by (first_of wanted (recorded (clock + 1) (tasks_of rest))) ≡ said_by (first_of wanted rest)
+        → said_by (cond is (Some (id, record { status = said.status; updated = clock + 1 }))
+              (first_of wanted (recorded (clock + 1) (tasks_of rest))))
+          ≡ said_by (cond is (Some (id, said)) (first_of wanted rest))
+    either true _ = refl
+    either false later = later
+
+or_kept : (one other one-2 other-2 : Option Entry) → said_by one ≡ said_by one-2 → said_by other ≡ said_by other-2
+    → said_by (or_else one other) ≡ said_by (or_else one-2 other-2)
+or_kept one other one-2 other-2 first second =
+    said_first one other ∙ (λ i. or_task (first i) (second i)) ∙ sym (said_first one-2 other-2)
+
+decider_kept : (records : List Entry) → said_by (decides (recorded 0 (tasks_of records))) ≡ said_by (decides records)
+decider_kept records =
+    or_kept _ _ _ _ (first_kept 0 0 records) (or_kept _ _ _ _ (first_kept 1 0 records)
+      (or_kept _ _ _ _ (first_kept 2 0 records) (or_kept _ _ _ _ (first_kept 3 0 records)
+        (or_kept _ _ _ _ (first_kept 4 0 records) (first_kept 5 0 records)))))
+
+-- ---- The same ancestor names the app
+
+named_kept : (id : List ℕ) (clock : ℕ) (records : List Entry) → named (recorded clock (tasks_of records)) id ≡ named records id
+named_kept _ _ [] = refl
+named_kept id clock ((key, said) ∷ rest) = either (text_cmp id key) (named_kept id (clock + 1) rest)
+  where
+    app_of : Option Record → Option (List ℕ)
+    app_of = elim [ Some it ↦ it.status.app | none ↦ none ]
+
+    either : (way : Ordering)
+        → named (recorded (clock + 1) (tasks_of rest)) id ≡ named rest id
+        → elim (pick way none (Some (record { status = said.status; updated = clock + 1 }))
+              (lookup (text_cmp id) (recorded (clock + 1) (tasks_of rest)))) [ Some it ↦ it.status.app | none ↦ none ]
+          ≡ elim (pick way none (Some said) (lookup (text_cmp id) rest)) [ Some it ↦ it.status.app | none ↦ none ]
+    either Less _ = refl
+    either Equal _ = refl
+    either Greater later = later
+
+nearest_kept : (records : List Entry) (id : List ℕ) (most : ℕ)
+    → nearest_app (recorded 0 (tasks_of records)) id most ≡ nearest_app records id most
+nearest_kept records _ zero = named_kept [] 0 records
+nearest_kept records id (suc n) = λ i.
+    or_app (cond (ends_at id (suc n)) (named_kept (take (suc n) id) 0 records i) none) (nearest_kept records id n i)
+
+-- ---- All of the answer
+
+back : (state : TaskState) → task_state (session_state state) ≡ Some state
+back Idle = refl
+back Working = refl
+back Done = refl
+back Blocked = refl
+back Error = refl
+
+-- What a program said for itself, with this record as the one that decides.
+decided : (records : List Entry) (clock clock-2 : ℕ) (seen_133 running : Bool) (decider decider-2 : Option Entry)
+    → said_by decider-2 ≡ said_by decider
+    → told (record {
+          records = recorded 0 (tasks_of records); clock = clock-2; seen_7501 = true; seen_133 = false;
+          command_running = false; reported = none
+        }) none decider-2
+      ≡ told (record {
+          records = records; clock = clock; seen_7501 = true; seen_133 = seen_133; command_running = running;
+          reported = none
+        }) none decider
+decided records _ _ _ _ none none _ = λ i. record {
+  state = Unknown; source = Osc7501; tasks = tasks_kept 0 (tasks_of records) i;
+  blocked_kind = none; progress = none; app = none; message = none
+}
+decided records _ _ _ _ (Some (id, said)) (Some (id-2, said-2)) same =
+    let one : (id-2, said-2.status) ≡ (id, said.status) =
+      ap (elim [ Some task ↦ task | none ↦ (id, said.status) ]) same in
+    λ i. record {
+      state = session_state (one i).1.state; source = Osc7501; tasks = tasks_kept 0 (tasks_of records) i;
+      blocked_kind = (one i).1.kind; progress = (one i).1.progress;
+      app = nearest_kept records (one i).0 (length (one i).0) i; message = (one i).1.message
+    }
+decided _ _ _ _ _ none (Some _) same = absurd (cc only same)
+decided _ _ _ _ _ (Some _) none same = absurd (cc only same)
+
+from_tasks : (records : List Entry) (clock : ℕ) (seen_133 running : Bool) (decider : Option Entry)
+    → said_by (decides (recorded 0 (tasks_of records))) ≡ said_by decider
+    → let table : StatusTable = record {
+          records = records; clock = clock; seen_7501 = true; seen_133 = seen_133; command_running = running;
+          reported = none
+        } in
+      aggregated (restored (told table none decider)) ≡ told table none decider
+from_tasks records clock seen_133 running (Some it) same =
+    decided records clock (length (tasks_of records)) seen_133 running (Some it) (decides (recorded 0 (tasks_of records))) same
+from_tasks records clock seen_133 running none same =
+    decided records clock (length (tasks_of records)) seen_133 running none (decides (recorded 0 (tasks_of records))) same
+
+pub comes_back : (table : StatusTable) → aggregated (restored (aggregated table)) ≡ aggregated table
+comes_back table = by table.reported table.seen_7501 table.seen_133 table.command_running
+  where
+    with_these : Option TaskStatus → (seen_7501 seen_133 running : Bool) → StatusTable
+    with_these reported seen_7501 seen_133 running = record {
+      records = table.records; clock = table.clock; seen_7501 = seen_7501; seen_133 = seen_133;
+      command_running = running; reported = reported
+    }
+
+    by : (reported : Option TaskStatus) (seen_7501 seen_133 running : Bool)
+        → aggregated (restored (aggregated (with_these reported seen_7501 seen_133 running)))
+          ≡ aggregated (with_these reported seen_7501 seen_133 running)
+    by (Some status) seen_7501 seen_133 running =
+        let answer = aggregated (with_these (Some status) seen_7501 seen_133 running) in
+        ap (λ state. aggregated (record new_table {
+            records = recorded 0 (tasks_of table.records);
+            clock = length (tasks_of table.records);
+            seen_7501 = not (eqb (length (tasks_of table.records)) 0);
+            reported = report_of answer state
+          })) (back status.state)
+          ∙ (λ i. record answer { tasks = tasks_kept 0 (tasks_of table.records) i })
+    by none true seen_133 running =
+        from_tasks table.records table.clock seen_133 running (decides table.records) (decider_kept table.records)
+    by none false true true = λ i. record {
+      state = Working; source = Osc133; tasks = tasks_kept 0 (tasks_of table.records) i;
+      blocked_kind = none; progress = none; app = none; message = none
+    }
+    by none false true false = λ i. record {
+      state = Idle; source = Osc133; tasks = tasks_kept 0 (tasks_of table.records) i;
+      blocked_kind = none; progress = none; app = none; message = none
+    }
+    by none false false _ = λ i. record {
+      state = Unknown; source = None; tasks = tasks_kept 0 (tasks_of table.records) i;
+      blocked_kind = none; progress = none; app = none; message = none
+    }

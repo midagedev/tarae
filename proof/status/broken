@@ -10,3 +10,30 @@ decider: let mut lowest = 6; @@ let mut lowest = 5;
 decider: rank < lowest @@ rank <= lowest
 decider: lowest = rank; @@ lowest = 0;
 decider: id.is_empty() @@ !id.is_empty()
+is_beneath: key.len() > id.len() @@ key.len() >= id.len()
+is_beneath: key.starts_with(id) @@ id.starts_with(key)
+is_beneath: == b'/' @@ != b'/'
+clear: !is_beneath(key, id) @@ is_beneath(key, id)
+clear: is_beneath(key, id) @@ is_beneath(id, key)
+clear: key != id @@ key == id
+prompt_mark: TaskState::Working | TaskState::Blocked @@ TaskState::Working
+prompt_mark: !matches! @@ matches!
+prompt_mark: self.command_running = false; @@ self.command_running = true;
+prompt_mark: self.command_running = false, @@ self.command_running = true,
+prompt_mark: self.seen_133 = true @@ self.seen_7501 = true
+reset: reported, @@ reported: None,
+report: self.reported = status @@ self.reported = None
+restore: self.clock += 1 @@ self.clock += 2
+restore: = !status.tasks.is_empty() @@ = status.tasks.is_empty()
+restore: SessionState::Done => Some(TaskState::Done) @@ SessionState::Done => Some(TaskState::Idle)
+restore: kind: status.blocked_kind @@ kind: None
+restore: => self.seen_7501 = true @@ => self.seen_133 = true
+restore: status.state == SessionState::Working @@ status.state != SessionState::Working
+inherited_app: |(parent, _)| parent @@ |(_, child)| child
+inherited_app: rsplit_once('/') @@ rsplit_once('.')
+inherited_app: return Some(app.clone()) @@ return None
+aggregate: && self.seen_7501 @@ && !self.seen_7501
+aggregate: reported.app.clone() @@ reported.title.clone()
+aggregate: status.message.clone() @@ status.title.clone()
+aggregate: |status| status.kind @@ |_| None
+aggregate: |status| status.progress @@ |_| None

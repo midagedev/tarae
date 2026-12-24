@@ -1,0 +1,147 @@
+-- The walk from an id to its parent, and to that one's: it passes over no ancestor.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Str use after_ascii
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+from Rattle.core.specs.Text.Str use IsBoundary, is_utf8
+from Rattle.core.specs.Text.Str.Pattern use EndIs, IsLastMatch, NoneEnds
+from Rattle.core.specs.Text.Utf8 use IsLast, encode
+from Rattle.status.specs use Entry, ends_at, named, nearest_app, or_app
+from RattleGenerated.Prelude use
+    Bool, List, Option, Some, [], cond, eqb, false, inl, inr, length, refl, take, true, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-take, length-append, lengths, take-append_of_le,
+    take-length, take-take, take_left
+from std.Option use none
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- The walk is at an id that is an ancestor of the first or that itself, and what is longer named no app.
+abbrev pub Reached : List Entry → (whole id : List ℕ) → Type 0
+Reached records whole id =
+    (id ≡ take (length id) whole)
+    × length id ≤ length whole
+    × ((eqb (length id) 0 || ends_at whole (length id)) ≡ true)
+    × (nearest_app records whole (length id) ≡ nearest_app records whole (length whole))
+
+pub at_first : (records : List Entry) (id : List ℕ) → Reached records id id
+at_first records id = (sym (take-length id), omega, grind, refl)
+
+IsSlash : List ℕ → Option ℕ → Type 0
+IsSlash = EndIs IsLast λ it. it ≡ 47
+
+no_slash : (text : List ℕ) (low i : ℕ) → is_utf8 text ≡ true → NoneEnds (EndIs IsLast λ it. it ≡ 47) text low → low ≤ i + 1
+    → get_elem? text i ≢ Some 47
+no_slash text low i valid nowhere above is =
+    nowhere (i + 1) above
+      (subst (IsBoundary text) next (after_ascii text i 47 valid is omega)) 47 (take i text) (omega, take_next text i is) refl
+  where
+    next : suc i ≡ i + 1
+    next = omega
+
+not_an_end : (whole id : List ℕ) (i : ℕ) → id ≡ take (length id) whole → length id ≤ length whole → i < length id
+    → get_elem? id i ≢ Some 47
+    → ends_at whole i ≡ false
+not_an_end whole id i part within below differs =
+    let there : get_elem? id i ≡ Some (get_or id i 0) = get_elem?-eq-get_or id 0 below in
+    let same : get_or id i 0 ≡ get_or whole i 0 =
+      ap (λ it. get_or it i 0) part ∙ get_or-take (length id) whole i 0 below in
+    let other : get_or id i 0 ≢ 47 = λ is. differs (there ∙ ap Some is) in
+    grind only (same, other, below, within)
+
+skipped : (records : List Entry) (whole : List ℕ) (high low : ℕ) → low ≤ high
+    → ((i : ℕ) → low < i → i ≤ high → ends_at whole i ≡ false)
+    → nearest_app records whole high ≡ nearest_app records whole low
+skipped records whole zero low under _ = let same : zero ≡ low = omega only under in ap (nearest_app records whole) same
+skipped records whole (suc high) low under between =
+    let cases : (low ≡ suc high) ⊎ (low ≤ high) = omega only under in
+    elim cases [
+      | inl same ↦ ap (nearest_app records whole) (sym same)
+      | inr lower ↦
+          ap (λ is. or_app (cond is (named records (take (suc high) whole)) none) (nearest_app records whole high))
+              (between (suc high) (omega only lower) omega)
+            ∙ skipped records whole high low lower (λ i above within. between i above (omega only within))
+    ]
+
+passed : (records : List Entry) (whole : List ℕ) (most low : ℕ) → named records (take most whole) ≡ none → low < most
+    → ((i : ℕ) → low < i → i < most → ends_at whole i ≡ false)
+    → nearest_app records whole most ≡ nearest_app records whole low
+passed records whole zero low _ below _ = absurd (omega only below)
+passed records whole (suc most) low silent below between =
+    whichever (ends_at whole (suc most))
+      ∙ skipped records whole most low (omega only below) (λ i above within. between i above (omega only within))
+  where
+    whichever : (is : Bool) → or_app (cond is (named records (take (suc most) whole)) none) (nearest_app records whole most)
+        ≡ nearest_app records whole most
+    whichever true = ap (λ it. or_app it (nearest_app records whole most)) silent
+    whichever false = refl
+
+lower : (records : List Entry) (whole id : List ℕ) (low : ℕ) → Reached records whole id → named records id ≡ none
+    → low < length id
+    → ((i : ℕ) → low < i → i < length id → get_elem? id i ≢ Some 47)
+    → nearest_app records whole low ≡ nearest_app records whole (length whole)
+lower records whole id low (part, within, _, so_far) silent below none_between =
+    sym (passed records whole (length id) low (ap (named records) (sym part) ∙ silent) below
+        (λ i above under. not_an_end whole id i part within under (none_between i above under)))
+      ∙ so_far
+
+last_of : (front : List ℕ) (byte : ℕ) (after : List ℕ) → get_or ((front ++ [ byte ]) ++ after) (length front) 0 ≡ byte
+last_of [] _ _ = refl
+last_of (_ ∷ front) byte after = last_of front byte after
+
+pub to_root : (records : List Entry) (whole id : List ℕ) → Reached records whole id → named records id ≡ none
+    → eqb (length id) 0 ≡ false
+    → is_utf8 id ≡ true
+    → NoneEnds (EndIs IsLast λ it. it ≡ 47) id 0
+    → Reached records whole []
+to_root records whole id reached silent more valid nowhere =
+    (refl, omega, refl, lower records whole id 0 reached silent (grind only more)
+      (λ i _ _. no_slash id 0 i valid nowhere omega))
+
+pub to_parent : (records : List Entry) (whole id parent match after : List ℕ) → Reached records whole id
+    → named records id ≡ none
+    → is_utf8 id ≡ true
+    → IsLastMatch (EndIs IsLast λ it. it ≡ 47) id parent match after
+    → Reached records whole parent
+to_parent records whole id parent match after reached silent valid (parts, (c, rest, ends, is, one), nowhere) =
+    let size : length match ≡ 1 = one ∙ ap (λ it. length (encode it)) is in
+    let slash : parent ++ match ≡ rest ++ [ 47 ] = ends.1 ∙ ap (λ it. rest ++ encode it) is in
+    let front : length parent ≡ length rest = grind only (ap length slash, size, lengths) in
+    let at : get_or id (length parent) 0 ≡ 47 =
+      ap (λ it. get_or it (length parent) 0) (parts ∙ ap (λ it. it ++ after) slash)
+        ∙ ap (λ n. get_or ((rest ++ [ 47 ]) ++ after) n 0) front
+        ∙ last_of rest 47 after in
+    let below : length parent < length id = grind only (ap length parts, size, lengths) in
+    let joined : length (parent ++ match) ≡ length parent + 1 = grind only (size, lengths) in
+    let start : parent ≡ take (length parent) id =
+      sym (take_left parent match)
+        ∙ sym (take-append_of_le (length parent) (parent ++ match) after (omega only joined))
+        ∙ ap (take (length parent)) (sym parts) in
+    let part : parent ≡ take (length parent) whole =
+      start ∙ ap (take (length parent)) reached.0 ∙ take-take (length parent) (length id) whole
+        ∙ ap (λ n. take n whole) (grind only below) in
+    let same : get_or id (length parent) 0 ≡ get_or whole (length parent) 0 =
+      ap (λ it. get_or it (length parent) 0) reached.0 ∙ get_or-take (length id) whole (length parent) 0 below in
+    (part, omega only (below, reached.1), grind only (at, same),
+      lower records whole id (length parent) reached silent below
+        (λ i above under. no_slash id (length (parent ++ match) + 1) i valid nowhere (omega only (joined, above))))
+
+-- Both ends of a turn: there was a '/', or there was none.
+pub walked {ℓ} : {Text : Type 0} (text : Text → List ℕ) (Gives : Text × Text → Text → Type ℓ) (Dropped Dropped-2 : Type ℓ)
+    → ((parts : Text × Text) (given : Text) → Gives parts given → given ≡ parts.0)
+    → (root : Text) → text root ≡ []
+    → (records : List Entry) (whole id : List ℕ)
+    → Reached records whole id
+    → named records id ≡ none
+    → eqb (length id) 0 ≡ false
+    → is_utf8 id ≡ true
+    → (found : Option (Text × Text)) (next : Text)
+    → (elim found [
+        | Some parts ↦ (match : List ℕ) × IsLastMatch (EndIs IsLast λ it. it ≡ 47) id (text parts.0) match (text parts.1)
+        | none ↦ NoneEnds (EndIs IsLast λ it. it ≡ 47) id 0
+      ])
+    → (elim found [ Some parts ↦ Gives parts next × Dropped | none ↦ (next ≡ root) × Dropped-2 ])
+    → Reached records whole (text next)
+walked text _ _ _ gives root empty records whole id reached silent more valid (Some parts) next (match, last) (given, _) =
+    subst (λ it. Reached records whole (text it)) (sym (gives parts next given))
+      (to_parent records whole id (text parts.0) match (text parts.1) reached silent valid last)
+walked text _ _ _ _ root empty records whole id reached silent more valid none next nowhere (is, _) =
+    subst (Reached records whole) (sym (ap text is ∙ empty)) (to_root records whole id reached silent more valid nowhere)

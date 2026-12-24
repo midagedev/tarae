@@ -1,17 +1,46 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
+pub mod Answers
+pub mod Beneath
+pub mod Checkpoints
+pub mod Keys
+pub mod Nearest
+pub mod Options
 pub mod Ranks
 
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.status.crate.needs use impl-StatusTable-decider-loop-id-preserved-goal, impl-StatusTable-decider-returns-goal
+from Rattle.status.crate.needs use
+    impl-StatusTable-aggregate-loop-id-preserved-goal, impl-StatusTable-aggregate-returns-goal,
+    impl-StatusTable-clear-returns-goal, impl-StatusTable-decider-loop-id-preserved-goal,
+    impl-StatusTable-decider-returns-goal, impl-StatusTable-inherited_app-loop-self-init-goal,
+    impl-StatusTable-inherited_app-loop-self-preserved-goal, impl-StatusTable-prompt_mark-returns-goal,
+    impl-StatusTable-restore-loop-id-preserved-goal, impl-StatusTable-restore-returns-goal, is_beneath-returns-goal
+from Rattle.status.crate.closures use
+    impl-StatusTable-aggregate-closure-1-FnOnce-members, impl-StatusTable-aggregate-closure-2-FnOnce-members,
+    impl-StatusTable-aggregate-closure-3-FnOnce-members, impl-StatusTable-aggregate-closure-4-FnOnce-members,
+    impl-StatusTable-clear-closure-1-FnMut-members, impl-StatusTable-inherited_app-closure-2-FnOnce-members,
+    impl-StatusTable-prompt_mark-closure-1-FnMut-members
+from Rattle.status.crate.proofs.Answers use answered, as_report, reported_first
+from Rattle.status.crate.proofs.Beneath use next_byte, starts_not, starts_otherwise, starts_so, too_short
+from Rattle.status.crate.proofs.Keys use next_put, records_ascend, sifted, tasks_ascend
 from Rattle.core.specs.Lemmas.Unsafe.Elements use is_nil
 from Rattle.core.specs.Traits.Iterator use YieldsFirstBy
+from Rattle.status.crate.proofs.Nearest use at_first, walked
+from Rattle.status.crate.proofs.Options use chained, mapped
 from Rattle.status.crate.proofs.Ranks use better, found, nothing_left, skipped
-from Rattle.status.specs use Entry, decides, rank, rank_of, seen
-from Rattle.std.specs.Collections.BTree use both_now, entries
+from Rattle.core.specs.Traits.Clone use same
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.status.specs use
+    Entry, Task, answer, decides, inherited_app, is_beneath, is_going, named, only, rank, rank_of, recorded, seen,
+    seen as decider_seen, state_of, stated, taken_back, task_state,
+    tasks_of, told, new_table
+from Rattle.std.specs.Collections.BTree use both_now, entries, seen as seen_one
 from Rattle.std.specs.Collections.Walking use Reads
-from RattleGenerated.Prelude use [], inl, inr, length, ◌∷◌, ◌≡◌
+from RattleGenerated.Prelude use
+    Some, [], cond, eqb, false, inl, inr, length, not, refl, take, true, ℕ, ◌++◌, ◌+◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌
+from std.List use append-nil
+from std.Option use none
 from std.Path use ap, subst, sym, ◌∙◌
 
 pub ruleset default_tactic = (auto)
@@ -54,3 +83,227 @@ impl-StatusTable-decider-returns known =
     sym (nothing_left known.loop-id.lowest (seen known.loop-id.best))
       ∙ ap (λ list. found known.loop-id.lowest list (seen known.loop-id.best)) (sym nothing)
       ∙ known.loop-id.invariant.1
+
+pub is_beneath-returns {𝓁} : is_beneath-returns-goal {𝓁}
+is_beneath-returns known = elim known.after-if-len-len.branch [
+  | inl way ↦
+      let starts = starts_so known.args.key.now known.args.id.now way.starts_with.result way.starts_with.ensures.value
+        way.if-starts_with.is in
+      let below = next_byte known.args.key.now known.args.id.now way.element-value.value starts
+        (grind only (way.element-value.is, way.as_bytes.ensures.same, way.len-then-starts_with.ensures.value)) in
+      grind only (below, way.value-is, way.if-as_bytes-eq47.is)
+  | inr way ↦ elim way.not-then-len-len.branch [
+    | inl short ↦
+        way.value-is ∙ sym (too_short known.args.key.now known.args.id.now
+          (omega only (short.if-len-len.is, known.len.ensures.value, known.len-2.ensures.value)))
+    | inr (inl other) ↦
+        way.value-is ∙ sym (starts_otherwise known.args.key.now known.args.id.now
+          (starts_not known.args.key.now known.args.id.now other.starts_with.result other.starts_with.ensures.value other.if-starts_with.is))
+    | inr (inr other) ↦
+        let starts = starts_so known.args.key.now known.args.id.now other.starts_with.result other.starts_with.ensures.value
+          other.if-starts_with.is in
+        let below = next_byte known.args.key.now known.args.id.now other.element-value.value starts
+          (grind only (other.element-value.is, other.as_bytes.ensures.same, other.len-then-starts_with.ensures.value)) in
+        grind only (below, way.value-is, other.if-as_bytes-eq47.is)
+  ]
+]
+
+pub impl-StatusTable-clear-returns {𝓁} : impl-StatusTable-clear-returns-goal {𝓁}
+impl-StatusTable-clear-returns known = elim known.if-is_empty.branch [
+  | inl way ↦
+      let empty : eqb (length known.args.id.now) 0 ≡ true = sym known.is_empty.ensures.value ∙ way.if-is_empty.is in
+      let none_left = way.self-records-is ∙ way.clear.ensures.value in
+      known.end-self ∙ (λ i. record known.args.self.old {
+        records = (none_left ∙ ap (λ it. cond it [] (only (λ entry.
+          not (text_eq entry.0 known.args.id.now || is_beneath entry.0 known.args.id.now)) known.args.self.old.records)) (sym empty)) i
+      })
+  | inr way ↦
+      let (after, sifts, _) = way.retain.ensures.value in
+      let left = sifted (impl-StatusTable-clear-closure-1-FnMut-members {𝓁} (record {})).post
+        (λ entry. not (text_eq entry.0 known.args.id.now || is_beneath entry.0 known.args.id.now))
+        (record { id = record { now = known.args.id } })
+        (λ entry value is_kept next given. grind_qf only given.lower) known.args.self.old.records way.borrow-retain.new after sifts in
+      let some : eqb (length known.args.id.now) 0 ≡ false = sym known.is_empty.ensures.value ∙ way.if-is_empty.is in
+      known.end-self ∙ (λ i. record known.args.self.old {
+        records = (way.self-records-is ∙ left ∙ ap (λ it. cond it [] (only (λ entry.
+          not (text_eq entry.0 known.args.id.now || is_beneath entry.0 known.args.id.now)) known.args.self.old.records)) (sym some)) i
+      })
+]
+
+pub impl-StatusTable-prompt_mark-returns {𝓁} : impl-StatusTable-prompt_mark-returns-goal {𝓁}
+impl-StatusTable-prompt_mark-returns known = elim known.match-mark.branch [
+  | inl way ↦
+      let (after, sifts, _) = way.retain.ensures.value in
+      let left = sifted (impl-StatusTable-prompt_mark-closure-1-FnMut-members {𝓁} (record {})).post
+        (λ entry. not (is_going entry.1.status.state)) (record {})
+        (λ entry value is_kept next given. grind_qf only given.lower) known.args.self.old.records way.borrow-retain.new after sifts in
+      grind_qf only (known.end-self, way.self-records-is, way.self-command_running-is, way.in-PromptStart.is, left)
+  | inr way ↦ grind_qf only (way, known.end-self)
+]
+
+pub impl-StatusTable-restore-loop-id-preserved {𝓁} : impl-StatusTable-restore-loop-id-preserved-goal {𝓁}
+impl-StatusTable-restore-loop-id-preserved known =
+    let before = known.loop-id.id-iterator in
+    let rest = known.borrow-next.new.left in
+    let entry : Task = (known.in-Some.field-0.0.now, known.in-Some.field-0.1.now) in
+    let (parts, fewer) = subst (λ it. Reads (YieldsFirstBy both_now) before it known.borrow-next.new) known.in-Some.is
+      known.next.ensures.value.lower in
+    let (long, whole, count) = known.loop-id.invariant in
+    let clone = known.clone-2.ensures.value.1 (same, (λ _ _ it. it.1 same, (λ _ _ it. it.1 same, λ _ _ it. it.1 same))) in
+    (omega only (fewer, ap length parts, long),
+      next_put known.loop-id.self-records (recorded (known.loop-id.self-clock + 1) rest) _ known.borrow-insert.new
+        (entry.0, record { status = entry.1; updated = known.loop-id.self-clock + 1 }) known.clone.result _
+        (records_ascend 0 _ known.iter.ensures.valid.ascends)
+        (ap (λ list. known.loop-id.self-records ++ recorded known.loop-id.self-clock list) (sym parts) ∙ whole)
+        known.insert.ensures.value.1.1 known.clone.ensures.value
+        (λ i. record { status = clone i; updated = known.loop-id.self-clock + 1 }),
+      omega only (ap length parts, count))
+
+pub impl-StatusTable-aggregate-loop-id-preserved {𝓁} : impl-StatusTable-aggregate-loop-id-preserved-goal {𝓁}
+impl-StatusTable-aggregate-loop-id-preserved known =
+    let before = known.loop-id.id-iterator in
+    let rest = known.borrow-next.new.left in
+    let entry : Entry = (known.in-Some.field-0.0.now, known.in-Some.field-0.1.now) in
+    let (parts, fewer) = subst (λ it. Reads (YieldsFirstBy both_now) before it known.borrow-next.new) known.in-Some.is
+      known.next.ensures.value.lower in
+    let (long, whole) = known.loop-id.invariant in
+    let clone = known.clone-2.ensures.value.1 (same, (λ _ _ it. it.1 same, (λ _ _ it. it.1 same, λ _ _ it. it.1 same))) in
+    (omega only (fewer, ap length parts, long),
+      next_put known.loop-id.tasks (tasks_of rest) _ known.borrow-insert.new
+        (entry.0, entry.1.status) known.clone.result known.clone-2.result
+        (tasks_ascend _ known.iter.ensures.valid.ascends)
+        (ap (λ list. known.loop-id.tasks ++ tasks_of list) (sym parts) ∙ whole)
+        known.insert.ensures.value.1.1 known.clone.ensures.value clone)
+
+pub impl-StatusTable-inherited_app-loop-self-init {𝓁} : impl-StatusTable-inherited_app-loop-self-init-goal {𝓁}
+impl-StatusTable-inherited_app-loop-self-init known = at_first known.args.self.now.records known.args.id.now
+
+pub impl-StatusTable-inherited_app-loop-self-preserved {𝓁} : impl-StatusTable-inherited_app-loop-self-preserved-goal {𝓁}
+impl-StatusTable-inherited_app-loop-self-preserved known =
+    let records = known.args.self.now.records in
+    let id = known.loop-self.id.now in
+    let silent : named records id ≡ none =
+      grind_qf only (known.get.ensures.value, known.and_then.ensures.value, known.in-None.is) in
+    walked (λ it. it.now) ((impl-StatusTable-inherited_app-closure-2-FnOnce-members {𝓁} (record {})).post (record {})) _ _ (λ parts given gives. gives.lower.self-returns) (record { now = [] }) refl records
+      known.args.id.now id known.loop-self.invariant silent (sym known.is_empty.ensures.value ∙ known.if-is_empty.is)
+      known.rsplit_once.ensures.is_utf8 known.rsplit_once.result known.map_or-id.result known.rsplit_once.ensures.value
+      known.map_or-id.ensures.value
+
+pub impl-StatusTable-aggregate-returns {𝓁} : impl-StatusTable-aggregate-returns-goal {𝓁}
+impl-StatusTable-aggregate-returns known =
+    let table = known.args.self.now in
+    let found = known.after-if-is_none.decider in
+    let status = known.match.value-field-0 in
+    let app = known.match.value-field-1 in
+    let decided = cond table.seen_7501 (decides table.records) none in
+    let (ends, _) = subst (λ it. Reads (YieldsFirstBy both_now) known.loop-id.id-iterator it known.borrow-next.new)
+      known.in-None.is known.next.ensures.value.lower in
+    let nothing : known.loop-id.id-iterator.left ≡ [] = elim ends [
+      | inl none_left ↦ is_nil known.loop-id.id-iterator.left (omega only (none_left, known.loop-id.invariant.0))
+      | inr empty ↦ empty
+    ] in
+    let tasks : known.loop-id.tasks ≡ tasks_of table.records =
+      sym (append-nil known.loop-id.tasks)
+        ∙ ap (λ list. known.loop-id.tasks ++ tasks_of list) (sym nothing) ∙ known.loop-id.invariant.1 in
+    let state = mapped ((impl-StatusTable-aggregate-closure-1-FnOnce-members {𝓁} (record {})).post (record {})) _
+      (λ it. it.1.now.status.state) (λ _ _ given. given.lower.self-returns) found known.map.result
+      known.map.ensures.value in
+    let kind = chained ((impl-StatusTable-aggregate-closure-2-FnOnce-members {𝓁} (record {})).post (record {})) _
+      (λ it. it.now.kind) (λ _ _ given. given.lower.self-returns) status known.and_then.result
+      known.and_then.ensures.value in
+    let progress = chained ((impl-StatusTable-aggregate-closure-3-FnOnce-members {𝓁} (record {})).post (record {})) _
+      (λ it. it.now.progress) (λ _ _ given. given.lower.self-returns) status
+      known.and_then-2.result known.and_then-2.ensures.value in
+    let message = chained ((impl-StatusTable-aggregate-closure-4-FnOnce-members {𝓁} (record {})).post (record {})) _
+      (λ it. it.now.message) (λ _ _ given. given.lower.self-returns ∙ given.lower.clone.ensures.1 same)
+      status known.and_then-3.result known.and_then-3.ensures.value in
+    let as_answer = answered known.stated-state.result known.loop-id.tasks app status _ _ _ kind progress message in
+    let is_stated = known.stated-state.ensures.value in
+    as_answer ∙ elim known.match.branch [
+      | inl way ↦
+          let reported = way.in-Some-2.is in
+          let named_app = way.value-field-1-is ∙ way.clone-in-Some.ensures.value.1 same in
+          (λ i. answer ((is_stated ∙ reported_first table _ _ (state_of decided) reported) i) (tasks i) (named_app i)
+              (seen_one (way.value-field-0-is i)))
+            ∙ ap (λ it. told table it decided) (sym reported)
+      | inr way ↦
+          let silent = way.in-None-2.is in
+          let same_one : decider_seen found ≡ decided = elim known.after-if-is_none.branch [
+            | inl on ↦ ap decider_seen on.decider-is ∙ on.decider-decider.ensures.value
+                ∙ ap (λ it. cond it (decides table.records) none) (sym on.if-seen_7501.is)
+            | inr off ↦ elim off.not-then-is_none.branch [
+              | inl never ↦ absurd (grind_qf only (never.if-is_none.is, known.is_none.ensures.value, silent))
+              | inr unseen ↦ ap decider_seen off.decider-is ∙ ap (λ it. cond it (decides table.records) none) (sym unseen.if-seen_7501.is)
+            ]
+          ] in
+          elim way.match-in-None.branch [
+            | inl it ↦
+                let one = it.in-Some-3.is in
+                let entry : Entry = (it.in-Some-3.field-0.0.now, it.in-Some-3.field-0.1.now) in
+                let state_is = state ∙ ap (elim [ Some it ↦ Some it.1.now.status.state | none ↦ none ]) one in
+                let app_is = way.value-field-1-is ∙ it.value-field-1-is ∙ it.inherited_app.ensures.value
+                  ∙ ap (inherited_app table.records) it.deref.ensures.value in
+                (λ i. answer ((is_stated ∙ ap (stated table) state_is) i) (tasks i) (app_is i)
+                    (seen_one ((way.value-field-0-is ∙ it.value-field-0-is) i)))
+                  ∙ (λ i. told table (sym silent i) ((ap decider_seen (sym one) ∙ same_one) i))
+            | inr it ↦
+                let one = it.in-None-3.is in
+                let state_is = state ∙ ap (elim [ Some it ↦ Some it.1.now.status.state | none ↦ none ]) one in
+                (λ i. answer ((is_stated ∙ ap (stated table) state_is) i) (tasks i)
+                    ((way.value-field-1-is ∙ it.value-field-1-is) i)
+                    (seen_one ((way.value-field-0-is ∙ it.value-field-0-is) i)))
+                  ∙ (λ i. told table (sym silent i) ((ap decider_seen (sym one) ∙ same_one) i))
+          ]
+    ]
+
+pub impl-StatusTable-restore-returns {𝓁} : impl-StatusTable-restore-returns-goal {𝓁}
+impl-StatusTable-restore-returns known =
+    let status = known.args.status.now in
+    let new = known.default-self.ensures.value in
+    let (ends, _) = subst (λ it. Reads (YieldsFirstBy both_now) known.loop-id.id-iterator it known.borrow-next.new)
+      known.in-None.is known.next.ensures.value.lower in
+    let nothing : known.loop-id.id-iterator.left ≡ [] = elim ends [
+      | inl none_left ↦ is_nil known.loop-id.id-iterator.left (omega only (none_left, known.loop-id.invariant.0))
+      | inr empty ↦ empty
+    ] in
+    let records : known.loop-id.self-records ≡ recorded 0 status.tasks =
+      sym (append-nil known.loop-id.self-records)
+        ∙ ap (λ list. known.loop-id.self-records ++ recorded known.loop-id.self-clock list) (sym nothing)
+        ∙ known.loop-id.invariant.1 in
+    let clock : known.loop-id.self-clock ≡ length status.tasks =
+      omega only (ap length nothing, known.loop-id.invariant.2) in
+    elim known.match-source.branch [
+      | inl way ↦ 
+          let state : way.match-state.state ≡ task_state status.state = grind_qf only way.match-state in
+          let report = mapped _ _ (λ state. record {
+              state = state; kind = status.blocked_kind; progress = status.progress; app = status.app; title = none;
+              message = status.message
+            })
+            (λ value made given. given.lower.self-returns ∙ (λ i. record {
+              state = value; kind = status.blocked_kind; progress = status.progress;
+              app = given.lower.clone.ensures.1 same i; title = none;
+              message = given.lower.clone-2.ensures.1 same i
+            })) way.match-state.state way.map-reported.result way.map-reported.ensures.value in
+          let is = report ∙ ap (λ it. elim it [
+              | Some state ↦ Some (record {
+                  state = state; kind = status.blocked_kind; progress = status.progress; app = status.app; title = none;
+                  message = status.message
+                })
+              | none ↦ none
+            ]) state ∙ as_report status (task_state status.state) in
+          known.end-self
+            ∙ (λ i. record {
+                records = records i; clock = clock i;
+                seen_7501 = (way.self-seen_7501-is ∙ ap not way.is_empty.ensures.value) i;
+                seen_133 = (way.self-seen_133-is ∙ new.seen_133) i;
+                command_running = (way.self-command_running-is ∙ new.command_running) i;
+                reported = (way.self-reported-is ∙ is) i
+              })
+            ∙ ap (λ source. taken_back source status (record new_table {
+                records = recorded 0 status.tasks; clock = length status.tasks
+              })) (sym way.in-Reported.is)
+      | inr (inl way) ↦ grind_qf only (way, known.end-self, new, records, clock)
+      | inr (inr (inl way)) ↦ let eq = way.eq-command_running.ensures.value in
+          grind_qf only (way, known.end-self, new, records, clock, eq)
+      | inr (inr (inr way)) ↦ grind_qf only (way, known.end-self, new, records, clock)
+    ]

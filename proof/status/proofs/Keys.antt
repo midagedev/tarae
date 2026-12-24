@@ -1,0 +1,82 @@
+-- What the walks over a table's records come to: what `retain` leaves, and a map that is made in the order of the keys.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
+from Rattle.core.specs.Lemmas.Traits.Cmp use flipped, text_total
+from Rattle.core.specs.Traits.Cmp use Less, Ordering, text_cmp, text_eq
+from Rattle.status.specs use Entry, Task, is_beneath, only, recorded, tasks_of
+from Rattle.status.types use Record, TaskStatus
+from Rattle.std.specs.Collections.BTree use Ascends, Each, altered, pick
+from Rattle.std.specs.Collections.Sifting use Keeper, Sifts
+from RattleGenerated.Prelude use Bool, List, Option, Some, [], cond, false, refl, true, ◌++◌, ◌∷◌, ◌≡◌
+from std.List use append_assoc
+from std.Option use none
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- A closure that only looks at each entry leaves those that it keeps, as they were and in order.
+pub sifted {𝓁} : {State : Type 0} (gives : Keeper {𝓁} State (List ℕ) Record) (stays : Entry → Bool) (state : State)
+    → ((entry : Entry) (value : Record) (is_kept : Bool) (next : State)
+        → gives state (record { now = entry.0 }, record { old = entry.1; new = value }) is_kept next
+        → (is_kept ≡ stays entry) × (value ≡ entry.1) × (next ≡ state))
+    → (old kept : List Entry) (after : State)
+    → Sifts gives state old kept after
+    → kept ≡ only stays old
+sifted _ _ _ _ [] kept after sifts = sifts.lower.0
+sifted gives stays state looks (entry ∷ rest) kept after (is_kept, value, next, later, given, others, is) =
+    let (answer, same, still) = looks entry value is_kept next given in
+    let left : later ≡ only stays rest =
+      sifted gives stays state looks rest later after (subst (λ it. Sifts gives it rest later after) still others) in
+    is ∙ (λ i. cond (answer i) ((entry.0, same i) ∷ left i) (left i))
+
+mod _ {V : Type 0} where
+  at_the_end : (front : List (List ℕ × V)) (entry : List ℕ × V) (rest : List (List ℕ × V)) (key : List ℕ)
+      → Each (λ (it : List ℕ × V). text_cmp key it.0 ≡ Less) (front ++ entry ∷ rest)
+      → text_cmp key entry.0 ≡ Less
+  at_the_end [] entry rest key each = each.0
+  at_the_end (_ ∷ front) entry rest key each = at_the_end front entry rest key each.1
+
+  -- The next key in the order goes to the end.
+  pub appended : (front : List (List ℕ × V)) (entry : List ℕ × V) (rest : List (List ℕ × V))
+      → Ascends text_cmp (front ++ entry ∷ rest)
+      → altered (text_cmp entry.0) (Some entry) (Some entry.1) front ≡ front ++ [ entry ]
+  appended [] entry rest _ = refl
+  appended (first ∷ front) entry rest (each, others) =
+      let after = flipped text_total {x = first.0} {y = entry.0} (at_the_end front entry rest first.0 each) in
+      ap (λ way. pick way (entry ∷ first ∷ front) ((first.0, entry.1) ∷ front)
+            (first ∷ altered (text_cmp entry.0) (Some entry) (Some entry.1) front)) after
+        ∙ ap (λ list. first ∷ list) (appended front entry rest others)
+
+  pub next_put : (front rest total new : List (List ℕ × V)) (entry : List ℕ × V) (key : List ℕ) (value : V)
+      → Ascends text_cmp total
+      → front ++ entry ∷ rest ≡ total
+      → new ≡ altered (text_cmp key) (Some (key, value)) (Some value) front
+      → key ≡ entry.0
+      → value ≡ entry.1
+      → new ++ rest ≡ total
+  next_put front rest total new entry key value ascends parts put same_key same_value =
+      ap (λ list. list ++ rest) (put
+          ∙ (λ i. altered (text_cmp (same_key i)) (Some (same_key i, same_value i)) (Some (same_value i)) front)
+          ∙ appended front entry rest (subst (Ascends text_cmp) (sym parts) ascends))
+        ∙ append_assoc front [ entry ] rest
+        ∙ parts
+
+-- Both ways of writing the table's list keep the keys, and so their order.
+each_task : (key : List ℕ) (records : List Entry)
+    → Each (λ (it : Entry). text_cmp key it.0 ≡ Less) records
+    → Each (λ (it : Task). text_cmp key it.0 ≡ Less) (tasks_of records)
+each_task _ [] _ = tt
+each_task key (_ ∷ rest) (first, others) = (first, each_task key rest others)
+
+pub tasks_ascend : (records : List Entry) → Ascends text_cmp records → Ascends text_cmp (tasks_of records)
+tasks_ascend [] _ = tt
+tasks_ascend (entry ∷ rest) (each, others) = (each_task entry.0 rest each, tasks_ascend rest others)
+
+each_record : (key : List ℕ) (clock : ℕ) (tasks : List Task)
+    → Each (λ (it : Task). text_cmp key it.0 ≡ Less) tasks
+    → Each (λ (it : Entry). text_cmp key it.0 ≡ Less) (recorded clock tasks)
+each_record _ _ [] _ = tt
+each_record key clock (_ ∷ rest) (first, others) = (first, each_record key (clock + 1) rest others)
+
+pub records_ascend : (clock : ℕ) (tasks : List Task) → Ascends text_cmp tasks → Ascends text_cmp (recorded clock tasks)
+records_ascend _ [] _ = tt
+records_ascend clock (task ∷ rest) (each, others) =
+    (each_record task.0 (clock + 1) rest each, records_ascend (clock + 1) rest others)

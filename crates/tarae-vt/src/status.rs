@@ -247,6 +247,10 @@ fn is_id(text: &str) -> bool {
     text.len() <= MAX_ID && text.split('/').count() <= MAX_DEPTH && text.split('/').all(is_name)
 }
 
+fn is_beneath(key: &str, id: &str) -> bool {
+    key.len() > id.len() && key.starts_with(id) && key.as_bytes()[id.len()] == b'/'
+}
+
 fn is_value_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b',' | b'+' | b'/' | b'=' | b'-')
 }
@@ -416,12 +420,8 @@ impl StatusTable {
         if id.is_empty() {
             self.records.clear();
         } else {
-            self.records.retain(|key, _| {
-                key != id
-                    && !(key.len() > id.len()
-                        && key.starts_with(id)
-                        && key.as_bytes()[id.len()] == b'/')
-            });
+            self.records
+                .retain(|key, _| key != id && !is_beneath(key, id));
         }
     }
 
@@ -457,7 +457,7 @@ impl StatusTable {
     /// Takes back a status computed earlier (a checkpoint). The table then answers `aggregate()` with it.
     pub(crate) fn restore(&mut self, status: &ProgramStatus) {
         *self = StatusTable::default();
-        for (id, task) in &status.tasks {
+        for (id, task) in status.tasks.iter() {
             self.clock += 1;
             self.records.insert(
                 id.clone(),
@@ -509,16 +509,15 @@ impl StatusTable {
             if id.is_empty() {
                 return None;
             }
-            id = id.rfind('/').map_or("", |cut| &id[..cut]);
+            id = id.rsplit_once('/').map_or("", |(parent, _)| parent);
         }
     }
 
     pub(crate) fn aggregate(&self) -> ProgramStatus {
-        let tasks: BTreeMap<String, TaskStatus> = self
-            .records
-            .iter()
-            .map(|(id, record)| (id.clone(), record.status.clone()))
-            .collect();
+        let mut tasks = BTreeMap::new();
+        for (id, record) in self.records.iter() {
+            tasks.insert(id.clone(), record.status.clone());
+        }
         let decider = if self.reported.is_none() && self.seen_7501 {
             self.decider()
         } else {

@@ -13,19 +13,25 @@ ghost { from Rattle.std.specs.Collections.BTree use entries };
 #[derive(Clone, Copy)]
 // item tarae-vt/src/status.rs BlockedKind
 
-#[derive(Drop)]
+#[derive(Clone, Drop)]
 // item tarae-vt/src/status.rs TaskStatus
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 // item tarae-vt/src/status.rs SessionState
 
 #[derive(Clone, Copy, Default)]
 // item tarae-vt/src/status.rs StatusSource
 
 #[derive(Drop)]
-// item tarae-vt/src/status.rs Record
+// item tarae-vt/src/status.rs ProgramStatus
+
+#[derive(Clone, Copy)]
+// item tarae-vt/src/status.rs PromptMark
 
 #[derive(Drop)]
+// item tarae-vt/src/status.rs Record
+
+#[derive(Drop, Default)]
 // item tarae-vt/src/status.rs StatusTable
 
 fn session_state(state: TaskState) -> SessionState
@@ -36,7 +42,43 @@ fn rank(state: TaskState, is_root: bool) -> u8
     ensures { result ≡ specs.rank state is_root }
 // body tarae-vt/src/status.rs
 
+fn is_beneath(key: &str, id: &str) -> bool
+    ensures { result ≡ specs.is_beneath key.now id.now }
+// body tarae-vt/src/status.rs
+
 impl StatusTable {
+    #[partial]
+    #[never_panics]
+    fn clear(&mut self, id: &str)
+        ensures { self.new ≡ specs.cleared id.now self.old }
+    // body tarae-vt/src/status.rs
+
+    #[partial]
+    #[never_panics]
+    pub(crate) fn prompt_mark(&mut self, mark: PromptMark)
+        ensures { self.new ≡ specs.marked mark self.old }
+    // body tarae-vt/src/status.rs
+
+    pub(crate) fn reset(&mut self)
+        ensures { self.new ≡ record specs.new_table { reported = self.old.reported } }
+    // body tarae-vt/src/status.rs
+
+    pub(crate) fn report(&mut self, status: Option<TaskStatus>)
+        ensures { self.new ≡ record self.old { reported = status } }
+    // body tarae-vt/src/status.rs
+
+    pub(crate) fn restore(&mut self, status: &ProgramStatus)
+        ensures { self.new ≡ specs.restored status.now }
+    // body tarae-vt/src/status.rs
+
+    fn inherited_app(&self, id: &str) -> Option<String>
+        ensures { result ≡ specs.inherited_app (entries self.now.records) id.now }
+    // body tarae-vt/src/status.rs
+
+    pub(crate) fn aggregate(&self) -> ProgramStatus
+        ensures { result ≡ specs.aggregated self.now }
+    // body tarae-vt/src/status.rs
+
     fn stated(&self, decider: Option<TaskState>) -> (SessionState, StatusSource)
         ensures { result ≡ specs.stated self.now decider }
     // body tarae-vt/src/status.rs

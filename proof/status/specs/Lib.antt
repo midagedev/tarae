@@ -1,9 +1,13 @@
 -- Which of the things that were said about a session counts.
 from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.core.specs.Traits.Cmp use text_cmp, text_eq
+from Rattle.std.specs.Collections.BTree use lookup
 from Rattle.status.types use
-    Blocked, Done, Error, Idle, None, Osc133, Osc7501, Record, Reported, SessionState, StatusSource, StatusTable,
-    TaskState, Unknown, Working
-from RattleGenerated.Prelude use Bool, List, Option, Some, [], cond, eqb, false, length, true, ◌∷◌
+    Blocked, CommandEnd, CommandStart, Done, Error, Idle, None, Osc133, Osc7501, OutputStart, ProgramStatus, PromptMark,
+    PromptStart, Record, Reported, SessionState, StatusSource, StatusTable, TaskState, TaskStatus, Unknown, Working
+from native.List use get_or, take
+from RattleGenerated.Prelude use
+    Bool, List, Option, Some, [], cond, eqb, false, length, not, true, ◌&&◌, ◌++◌, ◌+◌, ◌||◌, ◌∷◌
 from std.Option use none
 from RattleOwnership.References use RefValue
 
@@ -54,3 +58,155 @@ decides list =
 abbrev pub seen : Option (RefValue (List ℕ) × RefValue Record) → Option Entry
 seen (Some (id, said)) = Some (id.now, said.now)
 seen none = none
+
+-- ---- What removes records
+
+abbrev pub only : (Entry → Bool) → List Entry → List Entry
+only _ [] = []
+only stays (entry ∷ rest) = cond (stays entry) (entry ∷ only stays rest) (only stays rest)
+
+-- Its id is this one, a '/' and what comes after that.
+abbrev pub is_beneath : (key id : List ℕ) → Bool
+is_beneath key [] = eqb (get_or key 0 0) 47
+is_beneath [] (_ ∷ _) = false
+is_beneath (x ∷ key) (y ∷ id) = eqb x y && is_beneath key id
+
+abbrev pub cleared : List ℕ → StatusTable → StatusTable
+cleared id table = record table {
+  records = cond (eqb (length id) 0) [] (only (λ entry. not (text_eq entry.0 id || is_beneath entry.0 id)) table.records)
+}
+
+abbrev pub is_going : TaskState → Bool
+is_going Working = true
+is_going Blocked = true
+is_going _ = false
+
+-- A new prompt: the program that was working or blocked is gone. What it has done, or failed at, stays.
+abbrev pub marked : PromptMark → StatusTable → StatusTable
+marked PromptStart table = record table {
+  seen_133 = true;
+  command_running = false;
+  records = only (λ entry. not (is_going entry.1.status.state)) table.records
+}
+marked CommandStart table = record table { seen_133 = true }
+marked OutputStart table = record table { seen_133 = true; command_running = true }
+marked (CommandEnd _) table = record table { seen_133 = true; command_running = false }
+
+abbrev pub new_table : StatusTable
+new_table = record {
+  records = [];
+  clock = 0;
+  seen_7501 = false;
+  seen_133 = false;
+  command_running = false;
+  reported = none
+}
+
+-- ---- The answer
+
+abbrev pub Task : Type 0
+Task = List ℕ × TaskStatus
+
+abbrev pub tasks_of : List Entry → List Task
+tasks_of [] = []
+tasks_of ((id, said) ∷ rest) = (id, said.status) ∷ tasks_of rest
+
+-- The app that the record of exactly this id named.
+abbrev pub named : List Entry → List ℕ → Option (List ℕ)
+named records id = elim (lookup (text_cmp id) records) [ Some said ↦ said.status.app | none ↦ none ]
+
+-- An id's ancestors are what stands before each '/' in it, and the root.
+abbrev pub ends_at : List ℕ → ℕ → Bool
+ends_at id at = eqb at (length id) || eqb (get_or id at 0) 47
+
+abbrev pub or_app : Option (List ℕ) → Option (List ℕ) → Option (List ℕ)
+or_app (Some app) _ = Some app
+or_app none other = other
+
+-- Of the id and its ancestors, as far as they are no longer than `most`, the longest that named an app.
+abbrev pub nearest_app : List Entry → List ℕ → (most : ℕ) → Option (List ℕ)
+nearest_app records _ zero = named records []
+nearest_app records id (suc n) =
+    or_app (cond (ends_at id (suc n)) (named records (take (suc n) id)) none) (nearest_app records id n)
+
+abbrev pub inherited_app : List Entry → List ℕ → Option (List ℕ)
+inherited_app records id = nearest_app records id (length id)
+
+abbrev pub state_of : Option Entry → Option TaskState
+state_of (Some (_, said)) = Some said.status.state
+state_of none = none
+
+abbrev pub answer : SessionState × StatusSource → List Task → (app : Option (List ℕ)) → Option TaskStatus → ProgramStatus
+answer (state, source) tasks app (Some status) = record {
+  state = state;
+  source = source;
+  tasks = tasks;
+  blocked_kind = status.kind;
+  progress = status.progress;
+  app = app;
+  message = status.message
+}
+answer (state, source) tasks app none = record {
+  state = state;
+  source = source;
+  tasks = tasks;
+  blocked_kind = none;
+  progress = none;
+  app = app;
+  message = none
+}
+
+-- The state and its source are those of `stated`; the rest is what the report said, or the record that decides.
+abbrev pub told : StatusTable → (reported : Option TaskStatus) → (decider : Option Entry) → ProgramStatus
+told table (Some status) decider =
+    answer (stated table (state_of decider)) (tasks_of table.records) status.app (Some status)
+told table none (Some (id, said)) =
+    answer (stated table (Some said.status.state)) (tasks_of table.records) (inherited_app table.records id) (Some said.status)
+told table none none = answer (stated table none) (tasks_of table.records) none none
+
+abbrev pub aggregated : StatusTable → ProgramStatus
+aggregated table = told table table.reported (cond table.seen_7501 (decides table.records) none)
+
+-- ---- Taking an answer back
+
+abbrev pub recorded : (clock : ℕ) → List Task → List Entry
+recorded _ [] = []
+recorded clock ((id, status) ∷ rest) = (id, record { status = status; updated = clock + 1 }) ∷ recorded (clock + 1) rest
+
+abbrev pub task_state : SessionState → Option TaskState
+task_state Unknown = none
+task_state Idle = Some Idle
+task_state Working = Some Working
+task_state Done = Some Done
+task_state Blocked = Some Blocked
+task_state Error = Some Error
+
+abbrev pub report_of : ProgramStatus → Option TaskState → Option TaskStatus
+report_of _ none = none
+report_of status (Some state) = Some (record {
+  state = state;
+  kind = status.blocked_kind;
+  progress = status.progress;
+  app = status.app;
+  title = none;
+  message = status.message
+})
+
+abbrev pub is_working : SessionState → Bool
+is_working Working = true
+is_working _ = false
+
+abbrev pub taken_back : StatusSource → ProgramStatus → StatusTable → StatusTable
+taken_back Reported status table = record table {
+  seen_7501 = not (eqb (length status.tasks) 0);
+  reported = report_of status (task_state status.state)
+}
+taken_back Osc7501 _ table = record table { seen_7501 = true }
+taken_back Osc133 status table = record table { seen_133 = true; command_running = is_working status.state }
+taken_back None _ table = table
+
+abbrev pub restored : ProgramStatus → StatusTable
+restored status = taken_back status.source status (record new_table {
+  records = recorded 0 status.tasks;
+  clock = length status.tasks
+})

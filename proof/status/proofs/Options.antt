@@ -1,0 +1,22 @@
+-- What `map` and `and_then` give, when what the closure gives is known.
+from RattleGenerated.Prelude use None, Option, Some, refl, ◌≡◌
+from std.Path use ◌∙◌
+
+mod _ {ℓ} {A B : Type 0} (Gives : A → B → Type ℓ) (Dropped : Type ℓ) (does : A → B)
+    (is : (value : A) (given : B) → Gives value given → given ≡ does value) where
+  pub mapped : (found : Option A) (result : Option B)
+      → (elim found [
+          | Some value ↦ (made : B) × (result ≡ Some made) × Gives value made
+          | None ↦ (result ≡ None) × Dropped
+        ])
+      → result ≡ elim found [ Some value ↦ Some (does value) | None ↦ None ]
+  mapped (Some value) result (made, so, given) = so ∙ (λ i. Some (is value made given i))
+  mapped None _ (so, _) = so
+
+mod _ {ℓ} {A B : Type 0} (Gives : A → Option B → Type ℓ) (Dropped : Type ℓ) (does : A → Option B)
+    (is : (value : A) (given : Option B) → Gives value given → given ≡ does value) where
+  pub chained : (found : Option A) (result : Option B)
+      → (elim found [ Some value ↦ Gives value result | None ↦ (result ≡ None) × Dropped ])
+      → result ≡ elim found [ Some value ↦ does value | None ↦ None ]
+  chained (Some value) result given = is value result given
+  chained None _ (so, _) = so
