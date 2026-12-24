@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use tarae_vt::lists;
+use tarae_vt::lists::{self, Grow};
 
 use tarae_ring::{ChildState, Writer};
 use tarae_vt::TaskStatus;
@@ -469,7 +469,7 @@ impl Daemon {
             told.retain(|id, _| {
                 let here = sessions.iter().any(|s| s.id == *id);
                 if !here {
-                    lines.push(json!({"event": "removed", "session": id}));
+                    lines.put(json!({"event": "removed", "session": id}));
                 }
                 here
             });
@@ -506,7 +506,7 @@ impl Daemon {
                     "tasks": status.tasks, "settled": status.is_settled(quiet),
                 });
                 if told.get(&s.id) != Some(&line) {
-                    lines.push(line.clone());
+                    lines.put(line.clone());
                     told.insert(s.id.clone(), line);
                 }
                 let it = Seen {
@@ -618,11 +618,11 @@ impl Daemon {
             "COLORTERM=truecolor".into(),
             "TERM_PROGRAM=tarae".into(),
         ]);
-        env.push(format!("TARAE_SESSION={id}").into());
-        env.push(format!("TARAE_HOME={}", self.home.display()).into());
+        env.put(format!("TARAE_SESSION={id}").into());
+        env.put(format!("TARAE_HOME={}", self.home.display()).into());
         let resume_token = resume::new_token();
         if let Some(token) = &resume_token {
-            env.push(format!("{}{token}", resume::VARIABLE).into());
+            env.put(format!("{}{token}", resume::VARIABLE).into());
         }
 
         let path_var = env.iter().find_map(|e| {
@@ -654,7 +654,7 @@ impl Daemon {
             env,
         };
         let label = p.get("label").and_then(Value::as_str).map(str::to_owned);
-        self.starting().push(id.clone());
+        self.starting().put(id.clone());
         let mut keeper = start_keeper(&spec);
         if keeper
             .as_ref()

@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use tarae_vt::lists;
+use tarae_vt::lists::{self, Grow};
 
 use tarae_ring::{Backing, ChildState, Lapped, Modes as LatchedModes, Reader};
 use tarae_vt::{
@@ -849,7 +849,7 @@ impl Session {
     pub fn joins(&self, view: View) -> u64 {
         self.change_view(|viewers| {
             viewers.next += 1;
-            viewers.here.push((viewers.next, view));
+            viewers.here.put((viewers.next, view));
             viewers.next
         })
     }
@@ -860,7 +860,7 @@ impl Session {
             // What was said last counts, as with the size of the session.
             if let Some(at) = viewers.here.iter().position(|(it, _)| *it == client) {
                 let (_, view) = viewers.here.remove(at);
-                viewers.here.push((client, View { cell, ..view }));
+                viewers.here.put((client, View { cell, ..view }));
             }
         });
     }
@@ -1435,7 +1435,7 @@ pub fn bracketed(text: &str) -> Vec<u8> {
         if b == b'\r' && bytes.peek() == Some(&b'\n') {
             continue;
         }
-        out.push(if b == b'\n' { b'\r' } else { b });
+        out.put(if b == b'\n' { b'\r' } else { b });
         // Looked for in what has been written, not in what was given: taking one out of the middle can bring
         // the halves of another together.
         if out.ends_with(CLOSE) {
@@ -1467,7 +1467,7 @@ fn mouse_report(
             let c = char::from_u32(u32::from(at) + 33).filter(|c| c.len_utf8() <= 2)?;
             out.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
         } else {
-            out.push(u8::try_from(at.checked_add(33)?).ok()?);
+            out.put(u8::try_from(at.checked_add(33)?).ok()?);
         }
     }
     Some(out)

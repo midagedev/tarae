@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 
-use tarae_vt::lists;
+use tarae_vt::lists::{self, Grow};
 
 pub const SPEC_VERSION: u8 = 1;
 
@@ -87,7 +87,7 @@ pub const FRAME_MAX: usize = 1 << 20;
 
 pub fn frame(kind: u8, payload: &[u8], out: &mut Vec<u8>) {
     debug_assert!(payload.len() <= FRAME_MAX);
-    out.push(kind);
+    out.put(kind);
     out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
     out.extend_from_slice(payload);
 }
@@ -253,7 +253,7 @@ impl<'a> Rest<'a> {
         }
         let mut items = Vec::new();
         for _ in 0..count {
-            items.push(OsString::from_vec(self.block()?.to_vec()));
+            items.put(OsString::from_vec(self.block()?.to_vec()));
         }
         Some(items)
     }

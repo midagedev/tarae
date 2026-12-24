@@ -8,7 +8,7 @@
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 
-use tarae_vt::lists;
+use tarae_vt::lists::{self, Grow};
 
 use super::c;
 
@@ -51,8 +51,8 @@ fn below(root: i32, all: &[Proc]) -> Vec<Proc> {
             // A pid that is its own ancestor cannot happen in a consistent table, but the table is not a
             // snapshot; never loop on it.
             if child.pid != root && !out.iter().any(|p: &Proc| p.pid == child.pid) {
-                out.push(*child);
-                stack.push(child.pid);
+                out.put(*child);
+                stack.put(child.pid);
             }
         }
     }
@@ -202,7 +202,7 @@ fn table() -> Vec<Proc> {
             continue;
         };
         if let Some((ppid, start_ticks)) = parse_stat(&stat) {
-            out.push(Proc {
+            out.put(Proc {
                 pid,
                 ppid,
                 started_us: boot_us + start_ticks * 1_000_000 / ticks,

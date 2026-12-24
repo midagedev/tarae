@@ -8,6 +8,7 @@ use std::io::{self, Write as _};
 use std::ops::{Index, IndexMut};
 use std::os::unix::net::UnixStream;
 
+use tarae_vt::lists::Grow;
 use tarae_vt::table::Table;
 
 /// How deep arrays and objects may nest. The parser recurses, and a request is any program's to write.
@@ -394,7 +395,7 @@ impl Parser<'_> {
             return Ok(Value::Array(items));
         }
         loop {
-            items.push(self.value(depth)?);
+            items.put(self.value(depth)?);
             self.space();
             if self.eat(b']') {
                 return Ok(Value::Array(items));
@@ -520,7 +521,7 @@ impl Parser<'_> {
                     None => "no end of the string",
                 });
             }
-            out.push(self.escape()?);
+            out.put(self.escape()?);
         }
     }
 

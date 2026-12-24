@@ -1,7 +1,8 @@
 //! What the library's lists do, in less code: for lists of up to some thousands that nobody waits for.
 //!
 //! `slice::sort_by`, `Vec::retain` and `collect` are compiled again for each type and each closure, 4 KB, 1 KB and 800
-//! bytes a time. Here the sort exists once and calls the closure through a pointer, and the other two are short loops.
+//! bytes a time. Here the sort exists once and calls the closure through a pointer, and the others are short loops. What is
+//! done for each cell or each byte of output keeps the library's.
 
 use std::cmp::Ordering;
 
@@ -53,24 +54,42 @@ fn swap<T>(items: &mut [T], a: usize, b: usize) -> usize {
     a + 1
 }
 
+/// `push` and `extend` of a `Vec`, and `push` of a `String`. The library's are copied into each place with all that makes
+/// it longer: 130, 800 and 250 bytes a time.
+pub trait Grow<T> {
+    fn put(&mut self, item: T);
+    fn put_all(&mut self, items: impl IntoIterator<Item = T>) {
+        for item in items {
+            self.put(item);
+        }
+    }
+}
+
+// Once for each type, and that is the point of it.
+impl<T> Grow<T> for Vec<T> {
+    #[inline(never)]
+    fn put(&mut self, item: T) {
+        self.push(item);
+    }
+}
+
+impl Grow<char> for String {
+    #[inline(never)]
+    fn put(&mut self, item: char) {
+        self.push(item);
+    }
+}
+
 /// `collect` into a `Vec`, without the room that it makes beforehand: 300 bytes less in each place.
 pub trait ToList: Iterator + Sized {
     fn listed(self) -> Vec<Self::Item> {
         let mut all = Vec::new();
-        for item in self {
-            put(&mut all, item);
-        }
+        all.put_all(self);
         all
     }
 }
 
 impl<I: Iterator> ToList for I {}
-
-/// `push`, which is otherwise copied into each place with all that makes the list longer.
-#[inline(never)]
-fn put<T>(all: &mut Vec<T>, item: T) {
-    all.push(item);
-}
 
 #[cfg(test)]
 mod tests {
@@ -103,5 +122,14 @@ mod tests {
             keep(&mut items, |n| bits >> n & 1 == 1);
             assert_eq!(items, by_std);
         }
+    }
+
+    #[test]
+    fn it_lists_and_adds_as_the_library_does() {
+        let mut all = (0..5).filter(|n| n % 2 == 0).listed();
+        all.put(9);
+        all.put_all([7, 8]);
+        all.put_all(None);
+        assert_eq!(all, [0, 2, 4, 9, 7, 8]);
     }
 }
