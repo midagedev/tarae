@@ -11,6 +11,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use super::c;
+use tarae_vt::lists::Grow;
 
 /// Starts `program` with one argument, in a session of its own, with `/dev/null` as its standard streams. It isn't
 /// waited for.
@@ -118,7 +119,7 @@ fn text(s: &OsStr) -> io::Result<CString> {
 
 fn pointers(of: &[CString]) -> Vec<*const c_char> {
     let mut out: Vec<*const c_char> = of.iter().map(|s| s.as_ptr()).collect();
-    out.push(std::ptr::null());
+    out.put(std::ptr::null());
     out
 }
 
@@ -136,7 +137,7 @@ fn spawn(
         let mut pair = name;
         pair.push("=");
         pair.push(&value);
-        env.push(text(&pair)?);
+        env.put(text(&pair)?);
     }
     let (argv_pointers, env_pointers) = (pointers(&argv), pointers(&env));
     #[cfg(target_os = "linux")]

@@ -5,9 +5,10 @@
 //! descendants too, which is why every entry carries when it started: the caller compares against the moment a
 //! prompt was submitted.
 
-use std::collections::HashMap;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
+
+use tarae_vt::lists::{self, Grow};
 
 use super::c;
 
@@ -19,23 +20,20 @@ pub struct Proc {
     pub started_us: u64,
 }
 
-/// Every live process, by its parent. Reading that costs a call for each process, so whoever asks about several programs
+/// Every live process, in the order of the parents. Reading that costs a call for each process, so whoever asks about several programs
 /// reads it once.
 ///
 /// A process forked during the read may be missing; the caller polls.
-pub struct Processes(HashMap<i32, Vec<Proc>>);
+pub struct Processes(Vec<Proc>);
 
 impl Processes {
     pub fn now() -> Processes {
-        Processes::of(&table())
+        Processes::of(table())
     }
 
-    fn of(all: &[Proc]) -> Processes {
-        let mut children: HashMap<i32, Vec<Proc>> = HashMap::new();
-        for p in all {
-            children.entry(p.ppid).or_default().push(*p);
-        }
-        Processes(children)
+    fn of(mut all: Vec<Proc>) -> Processes {
+        lists::sort_by_key(&mut all, |p| p.ppid);
+        Processes(all)
     }
 
     /// Those below `root`, at any depth. `root` itself is not included.
@@ -44,16 +42,17 @@ impl Processes {
     }
 }
 
-fn below(root: i32, children: &HashMap<i32, Vec<Proc>>) -> Vec<Proc> {
+fn below(root: i32, all: &[Proc]) -> Vec<Proc> {
     let mut out = Vec::new();
     let mut stack = vec![root];
     while let Some(pid) = stack.pop() {
-        for child in children.get(&pid).into_iter().flatten() {
+        let first = all.partition_point(|p| p.ppid < pid);
+        for child in all[first..].iter().take_while(|p| p.ppid == pid) {
             // A pid that is its own ancestor cannot happen in a consistent table, but the table is not a
             // snapshot; never loop on it.
             if child.pid != root && !out.iter().any(|p: &Proc| p.pid == child.pid) {
-                out.push(*child);
-                stack.push(child.pid);
+                out.put(*child);
+                stack.put(child.pid);
             }
         }
     }
@@ -203,7 +202,7 @@ fn table() -> Vec<Proc> {
             continue;
         };
         if let Some((ppid, start_ticks)) = parse_stat(&stat) {
-            out.push(Proc {
+            out.put(Proc {
                 pid,
                 ppid,
                 started_us: boot_us + start_ticks * 1_000_000 / ticks,
@@ -286,7 +285,7 @@ mod tests {
 
     #[test]
     fn a_table_with_a_cycle_does_not_loop() {
-        let all = [
+        let all = vec![
             Proc {
                 pid: 2,
                 ppid: 1,
@@ -308,7 +307,7 @@ mod tests {
                 started_us: 0,
             },
         ];
-        let mut pids: Vec<i32> = Processes::of(&all).below(1).iter().map(|p| p.pid).collect();
+        let mut pids: Vec<i32> = Processes::of(all).below(1).iter().map(|p| p.pid).collect();
         pids.sort_unstable();
         assert_eq!(pids, [2, 3]);
     }

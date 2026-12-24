@@ -7,6 +7,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use super::c;
+use tarae_vt::lists::Grow;
 
 /// What to run and the world it runs in. The caller's world, not the keeper's: a keeper is started by a daemon
 /// that may have been launched hours earlier from another directory.
@@ -81,9 +82,9 @@ pub fn spawn(cmd: &Command<'_>) -> Result<Child, SpawnError> {
         .collect::<Result<_, _>>()?;
     let cwd = cstring("cwd", cmd.cwd.as_os_str())?;
     let mut argv_ptrs: Vec<*const std::ffi::c_char> = argv.iter().map(|a| a.as_ptr()).collect();
-    argv_ptrs.push(std::ptr::null());
+    argv_ptrs.put(std::ptr::null());
     let mut env_ptrs: Vec<*const std::ffi::c_char> = env.iter().map(|e| e.as_ptr()).collect();
-    env_ptrs.push(std::ptr::null());
+    env_ptrs.put(std::ptr::null());
 
     let mut size = c::winsize {
         ws_row: cmd.rows,
