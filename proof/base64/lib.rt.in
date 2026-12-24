@@ -3,6 +3,8 @@
 #![total]
 #![targets("aarch64-macos", "x86_64-linux")]
 
+// item tarae-vt/src/picture.rs CHUNK
+
 // shared Base64
 // shared Field
 
@@ -13,3 +15,7 @@ fn letter(bits: u32) -> char
 pub(crate) fn to_base64(bytes: &[u8], out: &mut String)
     ensures { out.new ≡ out.old ++ specs.Base64.encoded bytes.now }
 // body tarae-vt/src/status.rs
+
+fn send_data(data: &[u8], out: &mut String)
+    ensures { specs.Sends specs.comma data.now out.old out.new }
+// body tarae-vt/src/picture.rs

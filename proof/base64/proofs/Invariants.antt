@@ -1,12 +1,21 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Rattle.base64.crate.given use to_base64-given
+from Rattle.base64.crate.given use send_data-given, to_base64-given
+from Rattle.base64.specs use Sends, comma
 from Rattle.base64.specs.Base64 use encoded
-from RattleGenerated.Prelude use length, ◌++◌, ◌≡◌
+from RattleGenerated.Prelude use List, length, ℕ, ◌++◌, ◌≡◌
 
 abbrev pub to_base64 {𝓁} : to_base64-given {𝓁, _}
 to_base64 = record {
   loop-rest = λ now. now.out.old ++ encoded now.rest.now ≡ now.args.out.old ++ encoded now.args.bytes.now;
   loop-rest-measure = λ now. length now.rest;
+}
+
+-- Whatever ends what is left ends all of it.
+abbrev pub send_data {𝓁} : send_data-given {𝓁, _}
+send_data = record {
+  loop-after = λ now. (after : List ℕ) → Sends now.separator.now now.rest.now now.out.old after
+      → Sends comma now.args.«data».now now.args.out.old after;
+  loop-after-measure = λ now. length now.rest;
 }

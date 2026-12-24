@@ -180,9 +180,13 @@ pub fn dark_report(dark: bool) -> &'static [u8] {
 /// What such a report says, if `bytes` are one and nothing else.
 #[must_use]
 pub fn dark_in_report(bytes: &[u8]) -> Option<bool> {
-    [true, false]
-        .into_iter()
-        .find(|dark| dark_report(*dark) == bytes)
+    if bytes == dark_report(true) {
+        Some(true)
+    } else if bytes == dark_report(false) {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 /// How [`Terminal::text`] renders.
@@ -549,19 +553,28 @@ impl Terminal {
     }
 }
 
-/// How many bytes at the end of `bytes` are the start of a UTF-8 character that is not all there yet.
+/// How many bytes at the end of `bytes` are the start of a UTF-8 character that is not all there yet. None if no byte
+/// that follows can finish it.
 fn incomplete_utf8_tail(bytes: &[u8]) -> usize {
-    for (back, byte) in bytes.iter().rev().take(3).enumerate() {
-        let needs = match byte {
-            0x80..=0xbf => continue,
-            0xc2..=0xdf => 2,
-            0xe0..=0xef => 3,
-            0xf0..=0xf4 => 4,
-            _ => 0,
-        };
-        return if needs > back + 1 { back + 1 } else { 0 };
+    match *bytes {
+        [.., 0xc2..=0xf4] => 1,
+        [.., first, second] if can_follow(first, second) => 2,
+        [.., first @ 0xf0..=0xf4, second, 0x80..=0xbf] if can_follow(first, second) => 3,
+        _ => 0,
     }
-    0
+}
+
+/// Whether a character of three or four bytes can begin with these two.
+fn can_follow(first: u8, second: u8) -> bool {
+    let (least, most) = match first {
+        0xe0 => (0xa0, 0xbf),
+        0xed => (0x80, 0x9f),
+        0xf0 => (0x90, 0xbf),
+        0xf4 => (0x80, 0x8f),
+        0xe1..=0xf3 => (0x80, 0xbf),
+        _ => return false,
+    };
+    least <= second && second <= most
 }
 
 /// DECRQM: whether a mode is set, or `None` for a mode this terminal does not have.
@@ -591,4 +604,52 @@ fn mode_value(modes: &Modes, private: bool, mode: u16) -> Option<bool> {
         2031 => modes.color_scheme_reports,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the library says of `bytes`: the part at the end that more bytes could still make a character.
+    fn unfinished(bytes: &[u8]) -> usize {
+        let from = bytes.len().saturating_sub(3);
+        (from..bytes.len())
+            .find(|at| {
+                let error = std::str::from_utf8(&bytes[*at..]).err();
+                error.is_some_and(|it| it.valid_up_to() == 0 && it.error_len().is_none())
+            })
+            .map_or(0, |at| bytes.len() - at)
+    }
+
+    #[test]
+    fn a_character_is_unfinished_only_if_more_bytes_can_finish_it() {
+        for a in 0..=0xff {
+            assert_eq!(incomplete_utf8_tail(&[a]), unfinished(&[a]), "{a:x}");
+            for b in 0..=0xff {
+                let bytes = [a, b];
+                assert_eq!(
+                    incomplete_utf8_tail(&bytes),
+                    unfinished(&bytes),
+                    "{bytes:x?}"
+                );
+                for c in 0..=0xff {
+                    let bytes = [a, b, c];
+                    assert_eq!(
+                        incomplete_utf8_tail(&bytes),
+                        unfinished(&bytes),
+                        "{bytes:x?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn broken_bytes_at_the_end_leave_nothing_open() {
+        for bytes in [&b"a\xe0\x80"[..], b"\xed\xa0", b"\xf0\x80\x80", b"\xf4\x90"] {
+            let mut term = Terminal::new(20, 4, 0);
+            term.feed(bytes, true, 0);
+            assert!(!term.mid_sequence(), "{bytes:x?}");
+        }
+    }
 }

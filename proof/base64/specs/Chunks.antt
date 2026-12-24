@@ -1,0 +1,42 @@
+-- How the bytes of a picture are sent in kitty's graphics protocol.
+from Prim.Native.Nat use ℕ, ◌≤◌
+from Rattle.base64.specs.Base64 use encoded
+from RattleGenerated.Prelude use Bool, List, [], cond, false, length, true, ◌++◌, ◌∷◌, ◌≡◌
+
+abbrev pub comma : List ℕ
+comma = [ 44 ]
+
+-- After the keys that a command has, `m=1;` or `m=0;`: whether another one follows with more of the same picture.
+abbrev pub key : (more : Bool) → List ℕ
+key more = [ 109, 61, cond more 49 48, 59 ]
+
+-- ESC \, and ESC _ G
+abbrev pub ends : List ℕ
+ends = [ 27, 92 ]
+
+abbrev pub starts : List ℕ
+starts = [ 27, 95, 71 ]
+
+-- The rest of a command that is open, with the first payload, and one more command for each of the others. All say that
+-- more follows but for the last.
+abbrev pub commands : (separator : List ℕ) (payloads : List (List ℕ)) → List ℕ
+commands _ [] = []
+commands separator (payload ∷ []) = separator ++ key false ++ payload ++ ends
+commands separator (payload ∷ other ∷ others) =
+    separator ++ key true ++ payload ++ ends ++ starts ++ commands [] (other ∷ others)
+
+-- There is at least one. The last may be shorter than the others, which all have as much as the protocol allows.
+abbrev pub AreFull : List (List ℕ) → Type 0
+AreFull [] = ⊥
+AreFull (payload ∷ []) = length payload ≤ 4096
+AreFull (payload ∷ other ∷ others) = (length payload ≡ 4096) × AreFull (other ∷ others)
+
+abbrev pub together : List (List ℕ) → List ℕ
+together [] = []
+together (payload ∷ others) = payload ++ together others
+
+-- What was added to `before` are the commands with the base64 of `bytes`.
+abbrev pub Sends : (separator bytes before after : List ℕ) → Type 0
+Sends separator bytes before after =
+    (payloads : List (List ℕ)) × AreFull payloads × (together payloads ≡ encoded bytes)
+    × (after ≡ before ++ commands separator payloads)

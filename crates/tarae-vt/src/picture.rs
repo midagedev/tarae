@@ -132,18 +132,33 @@ fn send(out: &mut String, image: &Image, id: u32, number: u32) {
     if number != 0 {
         let _ = write!(out, ",I={number}");
     }
-    let mut chunks = image.data.chunks(CHUNK / 4 * 3).peekable();
+    send_data(&image.data, out);
+}
+
+/// The bytes of a picture, as the rest of a command that has its other keys, and as many more commands as that takes.
+fn send_data(data: &[u8], out: &mut String) {
+    let mut rest = data;
     let mut separator = ",";
-    while let Some(chunk) = chunks.next() {
-        let more = u8::from(chunks.peek().is_some());
-        let _ = write!(out, "{separator}m={more};");
+    loop {
+        let (chunk, after) = rest.split_at(rest.len().min(CHUNK / 4 * 3));
+        out.push_str(separator);
+        out.push_str(if after.is_empty() { "m=0;" } else { "m=1;" });
         to_base64(chunk, out);
         out.push_str("\x1b\\");
-        if more == 1 {
-            out.push_str("\x1b_G");
-            separator = "";
+        if after.is_empty() {
+            return;
         }
+        out.push_str("\x1b_G");
+        separator = "";
+        rest = after;
     }
+}
+
+/// Where a part of `pixels` begins, of which there is at least one, and how many it has: as close to `begin` and `end` as
+/// it can be without being empty or reaching outside.
+fn within(begin: u32, end: u32, pixels: u32) -> (u32, u32) {
+    let begin = begin.min(pixels - 1);
+    (begin, end.clamp(begin + 1, pixels) - begin)
 }
 
 /// The keys of the command that puts `place` in place: which part of the picture, and how large it is.
@@ -165,9 +180,10 @@ fn keys(place: &Placement, (cell_width, cell_height): (f64, f64)) -> String {
     // The part of the picture between two places, of one direction.
     let cut = |start: f64, length: f64, from: f64, to: f64, first: u32, pixels: u32| {
         let scale = f64::from(pixels) / length;
-        let begin = (((from - start) * scale).round() as u32).min(pixels - 1);
-        let end = (((to - start) * scale).round() as u32).clamp(begin + 1, pixels);
-        (first + begin, end - begin)
+        let begin = ((from - start) * scale).round() as u32;
+        let end = ((to - start) * scale).round() as u32;
+        let (begin, count) = within(begin, end, pixels);
+        (first + begin, count)
     };
     let (x, width) = cut(place.x, place.width, left, right.min(cols), x, width);
     let (y, height) = cut(place.y, place.height, top, bottom.min(rows), y, height);
@@ -200,4 +216,59 @@ fn keys(place: &Placement, (cell_width, cell_height): (f64, f64)) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// As a terminal reads it: the values of `m`, and what the payloads are together.
+    fn received(sent: &str) -> (Vec<u8>, String) {
+        let (mut more, mut text) = (Vec::new(), String::new());
+        for command in sent.split_terminator("\x1b\\") {
+            let command = command.strip_prefix("\x1b_G").unwrap_or(command);
+            let (keys, payload) = command.split_once(';').expect("a payload");
+            assert!(payload.len() <= CHUNK && payload.len().is_multiple_of(4));
+            more.push(keys.trim_start_matches(',').as_bytes()[2] - b'0');
+            text.push_str(payload);
+        }
+        (more, text)
+    }
+
+    #[test]
+    fn a_picture_is_sent_in_chunks_that_are_its_base64_together() {
+        for (len, commands) in [
+            (0, 1),
+            (1, 1),
+            (3071, 1),
+            (3072, 1),
+            (3073, 2),
+            (6144, 2),
+            (7000, 3),
+        ] {
+            let data: Vec<u8> = (0..len).map(|at| (at * 7 % 251) as u8).collect();
+            let (mut sent, mut whole) = (String::new(), String::new());
+            send_data(&data, &mut sent);
+            to_base64(&data, &mut whole);
+            assert!(sent.ends_with("\x1b\\"), "{len}");
+            let (more, text) = received(&sent);
+            assert_eq!(text, whole, "{len}");
+            let mut expected = vec![1; commands - 1];
+            expected.push(0);
+            assert_eq!(more, expected, "{len}");
+        }
+    }
+
+    #[test]
+    fn a_part_is_never_empty_and_never_outside() {
+        for pixels in 1..6 {
+            for (begin, end) in (0..9).flat_map(|begin| (0..9).map(move |end| (begin, end))) {
+                let (from, count) = within(begin, end, pixels);
+                assert!(count > 0 && from + count <= pixels);
+                if begin < end && end <= pixels {
+                    assert_eq!((from, from + count), (begin, end));
+                }
+            }
+        }
+    }
 }

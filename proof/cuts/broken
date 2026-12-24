@@ -1,0 +1,24 @@
+# FUNCTION: FROM @@ TO, one place of the code and what comes instead. tools/prove.py --broken expects a refusal.
+incomplete_utf8_tail: 0xc2..=0xf4] => 1 @@ 0xc0..=0xf4] => 1
+incomplete_utf8_tail: 0xc2..=0xf4] => 1 @@ 0xc2..=0xf4] => 2
+incomplete_utf8_tail: first @ 0xf0..=0xf4 @@ first @ 0xe0..=0xf4
+incomplete_utf8_tail: => 3 @@ => 2
+incomplete_utf8_tail: [.., first, second] if can_follow(first, second) => 2 @@ [.., first, second] if can_follow(second, first) => 2
+can_follow: (0xa0, 0xbf) @@ (0x80, 0xbf)
+can_follow: (0x80, 0x9f) @@ (0x80, 0xbf)
+can_follow: (0x90, 0xbf) @@ (0x80, 0xbf)
+can_follow: (0x80, 0x8f) @@ (0x80, 0xbf)
+can_follow: least <= second @@ least < second
+dark_report: 997;1n @@ 997;0n
+dark_in_report: Some(true) @@ Some(false)
+dark_in_report: dark_report(false) @@ dark_report(true)
+size: cols.max(2) @@ cols.max(1)
+size: rows.max(1) @@ rows.min(1)
+mode_value: 1049 => @@ 1047 =>
+mode_value: modes.mouse == MouseMode::Drag @@ modes.mouse == MouseMode::Motion
+mode_value: 4 => Some(modes.insert) @@ 4 => Some(modes.linefeed_newline)
+mode_value: 1006 => modes.mouse_sgr @@ 1006 => modes.mouse_utf8
+mode_value: if !private @@ if private
+within: pixels - 1 @@ pixels
+within: begin + 1, pixels @@ begin, pixels
+within: pixels) - begin @@ pixels)

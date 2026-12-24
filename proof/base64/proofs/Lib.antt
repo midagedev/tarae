@@ -3,16 +3,23 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Back
 pub mod Encoding
+pub mod Sending
 
-from Rattle.base64.crate.needs use letter-returns-goal, to_base64-loop-rest-preserved-goal, to_base64-returns-goal
+from Rattle.base64.crate.needs use
+    letter-returns-goal, send_data-loop-after-preserved-goal, send_data-returns-then-is_empty-goal, to_base64-loop-rest-preserved-goal, to_base64-returns-goal
 from Rattle.base64.crate.proofs.Encoding use four, in_table, lowest_six, pushes, three, two, two_more
+from Rattle.base64.crate.proofs.Sending use last, one_more
+from Rattle.base64.specs use Sends
 from Rattle.base64.specs.Base64 use encoded, letter
+from Rattle.base64.specs.Chunks use ends, key, starts
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use is_nil
 from RattleGenerated.Prelude use
-    bit_and, List, [], drop, inl, inr, length, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌∷◌, ◌≡◌
+    bit_and, List, [], drop, false, inl, inr, length, take, true, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌,
+    ◌<◌, ◌≤◌, ◌^◌, ◌∷◌, ◌≡◌
+from native.List use length-drop, length-take, take-append-drop, take_of_length-le
 from std.List use append-nil
-from std.Path use ap, sym, ◌∙◌
+from std.Path use ap, subst, sym, ◌∙◌
 
 pub ruleset default_tactic = (auto)
 
@@ -96,3 +103,50 @@ to_base64-returns known =
             is_nil rest (omega only (known.if-len-ge3.is, way.if-len-eq1.is, way.if-len-eq2.is)) in
           way.end-out ∙ sym (append-nil out) ∙ finish [] nothing
     ]
+
+-- ---- send_data
+
+pub send_data-returns-then-is_empty {𝓁} : send_data-returns-then-is_empty-goal {𝓁}
+send_data-returns-then-is_empty known =
+    let rest = known.loop-after.rest.now in
+    let room = known.min.result in
+    let chunk = known.split_at-chunk.result.0.now in
+    let few : length rest ≤ room =
+      grind only (length-drop room rest, known.split_at-chunk.ensures.rest, known.is_empty-2.ensures.value, known.if-is_empty-2.is) in
+    let all : chunk ≡ rest = known.split_at-chunk.ensures.front ∙ take_of_length-le rest few in
+    let says : known.if-is_empty.value.now ≡ key false =
+      grind only (known.if-is_empty, known.is_empty.ensures.value, known.is_empty-2.ensures.value, known.if-is_empty-2.is) in
+    known.loop-after.invariant known.args.out.new
+      (last known.loop-after.separator.now rest known.loop-after.out known.args.out.new
+        (omega only (few, known.min.ensures.value))
+        (known.end-out ∙ known.push_str-3.ensures.value
+          ∙ ap (λ it. it ++ ends) (known.to_base64.ensures.value
+            ∙ ap (λ it. known.borrow-push_str-2.new ++ encoded it) all
+            ∙ ap (λ it. it ++ encoded rest) (known.push_str-2.ensures.value
+              ∙ ap (λ it. known.borrow-push_str.new ++ it) says
+              ∙ ap (λ it. it ++ key false) known.push_str.ensures.value))))
+
+pub send_data-loop-after-preserved {𝓁} : send_data-loop-after-preserved-goal {𝓁}
+send_data-loop-after-preserved known after sends =
+    let rest = known.loop-after.rest.now in
+    let room = known.min.result in
+    let chunk = known.split_at-chunk.result.0.now in
+    let others = known.split_at-chunk.result.1.now in
+    let many : room < length rest =
+      grind only (length-drop room rest, known.split_at-chunk.ensures.rest, known.is_empty-2.ensures.value, known.if-is_empty-2.is) in
+    let full : length chunk ≡ 3072 =
+      ap length known.split_at-chunk.ensures.front ∙ grind only (length-take room rest, many, known.min.ensures.value, known.len.ensures.value) in
+    let whole : chunk ++ others ≡ rest =
+      ap (λ it. it ++ others) known.split_at-chunk.ensures.front
+        ∙ ap (λ it. take room rest ++ it) known.split_at-chunk.ensures.rest ∙ take-append-drop room rest in
+    let says : known.if-is_empty.value.now ≡ key true =
+      grind only (known.if-is_empty, known.is_empty.ensures.value, known.is_empty-2.ensures.value, known.if-is_empty-2.is) in
+    known.loop-after.invariant after
+      (subst (λ it. Sends known.loop-after.separator.now it known.loop-after.out after) whole
+        (one_more known.loop-after.separator.now chunk others known.loop-after.out known.borrow-push_str-4.new after full
+          (known.push_str-4.ensures.value ∙ ap (λ it. it ++ starts) (known.push_str-3.ensures.value
+            ∙ ap (λ it. it ++ ends) (known.to_base64.ensures.value
+              ∙ ap (λ it. it ++ encoded chunk) (known.push_str-2.ensures.value
+                ∙ ap (λ it. known.borrow-push_str.new ++ it) says
+                ∙ ap (λ it. it ++ key true) known.push_str.ensures.value))))
+          sends))

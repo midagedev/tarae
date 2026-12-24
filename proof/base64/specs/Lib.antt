@@ -1,5 +1,6 @@
 -- What a text in base64 says.
 pub mod Base64
+pub mod Chunks
 pub mod Field
 
 from Prim.Native.Nat use ℕ
@@ -7,6 +8,7 @@ from Rattle.base64.specs.Base64 use decoded
 from RattleGenerated.Prelude use List, Option, Result, ⊤
 
 pub use Rattle.base64.specs.Base64 as Base64
+pub from Rattle.base64.specs.Chunks use Sends, comma
 pub from Rattle.base64.specs.Field use is_plain, starts_below, trimmed
 
 abbrev pub read : List ℕ → Option (List ℕ)

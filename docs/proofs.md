@@ -50,6 +50,11 @@ A proof of a function also means that it doesn't panic: no index out of range, n
 | `Table`, all of it but `keys`, `values`, `iter_mut` and the conversions, in tarae-vt | its keys are always in order, each once, whatever type they have. `get`, `get_mut` and `contains_key` find a key exactly if it is there; `insert`, `remove` and `of` change the entry of that key and no other; `retain` keeps exactly what it is told to, in order; `iter` gives every entry in the order of the keys. All of this ends and never panics, but for a panic of what `retain` calls |
 | `lists::keep`, in tarae-vt | it does what the library's `Vec::retain` promises: the closure is asked about each item once, in order, and exactly those stay for which it said yes, in the order they had. The crates that use it have a stand-in with the same contract |
 | `to_base64`, in tarae-vt | what is written is the base64 of the bytes as RFC 4648 has it. What was written is read back as it was, by what `proof/report` proves of reading: `comes_back` in `proof/base64/proofs/Back.antt`. That a checkpoint puts the message in and takes it out at the right places is tested, not proved |
+| `send_data`, in tarae-vt: how a snapshot sends the bytes of a picture | what the commands carry is together exactly the base64 of the bytes. Each has 4096 characters of it but the last, which has at most as many, and all say that more follows but the last. There is always at least one, also for no bytes, and each is ended. Nothing in a payload can end it: `plain` in `proof/base64/proofs/Sending.antt`. The keys before it, with the format, the size and the number, are tested, not proved |
+| `within`, in tarae-vt: which part of a picture is shown | it is never empty and never reaches outside, whatever the calculation before it gives, and it is the part that was asked for if that is one. That calculation is with floats, and is tested, not proved |
+| `incomplete_utf8_tail`, in tarae-vt | it is not 0 exactly if the last one, two or three bytes begin a character that more bytes can finish, and then it says how many. So where it gives 0, text in UTF-8 is cut between two characters: `cut_between` in `proof/cuts/proofs/Characters.antt`. That `feed` keeps the last three bytes was read, not proved |
+| `dark_report`, `dark_in_report`, in tarae-vt | the two reports are `ESC [ ? 997 ; 1 n` for dark and `ESC [ ? 997 ; 2 n` for light, and exactly these two are read, each as what it says |
+| `mode_value`, `size`, in tarae-vt | a program that asks for a mode by its number gets what that mode is, by the table in `proof/cuts/specs/Lib.antt`, or that there is none. A terminal has at least two columns and one row, and otherwise the size that was asked for |
 | `json::parse` and what it calls | no text makes it panic: it never cuts a character in two, reads past the end or nests deeper than `MAX_DEPTH`. Its scanners also always end. That the parser itself ends is not proved, nor that the values of arrays and objects are the right ones |
 | `Parser::string`, `escape`, `unicode`, `hex4` | a string that the parser accepts is JSON's, and what it gives is that string's text: each byte as itself, each escape as its character, two halves of a surrogate pair as one. All four refuse only what is none |
 | `json::write_string` | what it writes is a string of JSON that stands for exactly this text, whatever comes after it, and there is no control character in it: no line feed and no escape sequence of a terminal. It gives no error of its own. What is added is only said for a formatter without options, as `{}` gives it. That the rest of the writer puts commas, brackets and keys at the right places is tested, not proved |
@@ -60,7 +65,7 @@ A proof of a function also means that it doesn't panic: no index out of range, n
 | `Parser::number` and what it calls | what it accepts is a number of JSON, and what it gives is worth what the text says: an integer from -2^63 to 2^64 - 1 is exact, but for -0, and anything else is the finite `f64` that is nearest. That it refuses only what is none is tested, not proved |
 | `resume::read` and what it calls | no report of OSC 7577 makes it panic, and it always ends. What it accepts ends in the SHA-256 of what stands before it and the token, is at most a minute old or ahead, and names one process, once. A command from it has at most `MAX_ARGUMENTS` words without control characters, and starts with an absolute path or a name that is no option; a report never both sets and clears one. `sha256` is the hash of FIPS 180-4, as `proof/shared/Sha256.antt` writes it down. That nothing is refused that the protocol allows, and that unknown needs are, is tested, not proved |
 
-Each of them was also broken on purpose, in 588 places altogether that `proof/*/broken` lists, and the proof of the
+Each of them was also broken on purpose, in 618 places altogether that `proof/*/broken` lists, and the proof of the
 broken code was refused each time: a contract that says nothing would have let it pass.
 
 ## Assumed
@@ -74,7 +79,7 @@ broken code was refused each time: a contract that says nothing would have let i
 - **What a caller has to keep to**, where a contract says `requires`. The callers have no proof yet and were read
   instead: a payload is at most 1 MiB, no path, argument or variable of a `Spec` is 4 GiB long, the size of the ring is a power of two and its mask one less (which `geometry`
   establishes), the two checkpoints' sequence numbers differ and are below 2^63,
-  no frame that is pushed is empty, fewer than 2^64 - 1 clients join in the life of a daemon, a mouse button is below 96, the key that leaves is below 32 (which `detach_key` establishes), and a socket or a
+  no frame that is pushed is empty, fewer than 2^64 - 1 clients join in the life of a daemon, a mouse button is below 96, the part of a picture that is shown has at least one pixel each way (which yeoul's `source` sees to), the key that leaves is below 32 (which `detach_key` establishes), and a socket or a
   terminal says that it took no more than it was given, what a keeper holds stays below 4 GiB, no program writes 2^63 bytes, and none sends 2^64 - 1 reports of OSC 7501.
 - **That the newest complete checkpoint is also intact.** Which slot to write is decided by the sequence numbers alone,
   while a reader also checks a checksum. If a machine that lost power left the newest slot with a complete number and
@@ -105,7 +110,7 @@ replies say and which titles, folders and notifications it gives, that a checkpo
 
 ```sh
 python3 tools/prove.py              # everything in proof/
-python3 tools/prove.py ring         # one of wire, ring, modes, json, token, resume, status, queue, held, filter, draft, paste, behind, talk, loan, attach, keys, base64, report, lists, table, scan, procs
+python3 tools/prove.py ring         # one of wire, ring, modes, json, token, resume, status, queue, held, filter, draft, paste, behind, talk, loan, attach, keys, base64, report, lists, table, scan, procs, cuts
 python3 tools/prove.py --broken     # breaks the code and expects a refusal
 ```
 

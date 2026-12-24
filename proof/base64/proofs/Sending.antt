@@ -1,0 +1,75 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Sending ⦃this_target : ThisTarget⦄ where
+
+-- The base64 of the parts of a picture is that of all of it, as each part but the last has a multiple of three bytes.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.base64.specs.Base64 use encoded, letter, letters, padding
+from Rattle.base64.specs.Chunks use AreFull, Sends, commands, ends, key, starts, together
+from RattleGenerated.Prelude use List, [], drop, false, length, refl, take, true, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ⊤
+from native.List use drop_of_length-le, length-append, length-drop, length-take, take-append-drop, take_of_length-le
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Sizes
+
+pub size : (bytes : List ℕ) → length (encoded bytes) ≡ (length bytes + 2) / 3 * 4
+size [] = refl
+size (_ ∷ []) = refl
+size (_ ∷ _ ∷ []) = refl
+size (a ∷ b ∷ c ∷ rest) = omega only (size rest)
+
+pub apart : (thirds : ℕ) (x y : List ℕ) → length x ≡ thirds * 3 → encoded (x ++ y) ≡ encoded x ++ encoded y
+apart _ [] y _ = refl
+apart zero (_ ∷ _) y is = absurd (omega only is)
+apart (suc _) (_ ∷ []) y is = absurd (omega only is)
+apart (suc _) (_ ∷ _ ∷ []) y is = absurd (omega only is)
+apart (suc thirds) (a ∷ b ∷ c ∷ x) y is =
+    ap (λ it. letter (a / 4) ∷ letter (a % 4 * 16 + b / 16) ∷ letter (b % 16 * 4 + c / 64) ∷ letter (c % 64) ∷ it)
+      (apart thirds x y (omega only is))
+
+-- ---- The last command, and one before it
+
+-- What is written after `a` one after the other.
+then : {x a y : List ℕ} (z : List ℕ) → x ≡ a ++ y → x ++ z ≡ a ++ (y ++ z)
+then {a = a} {y = y} z is = ap (λ it. it ++ z) is ∙ append_assoc a y z
+
+pub last : (separator rest out new : List ℕ) → length rest ≤ 3072
+  → new ≡ (((out ++ separator) ++ key false) ++ encoded rest) ++ ends → Sends separator rest out new
+last separator rest out new small is =
+    (encoded rest ∷ [], omega only (size rest, small), append-nil (encoded rest),
+      is ∙ then ends (then (encoded rest) (append_assoc out separator (key false))))
+
+pub one_more : (separator chunk others out mid new : List ℕ) → length chunk ≡ 3072
+  → mid ≡ ((((out ++ separator) ++ key true) ++ encoded chunk) ++ ends) ++ starts
+  → Sends [] others mid new → Sends separator (chunk ++ others) out new
+one_more separator chunk others out mid new full is ([], none, _, _) = absurd none
+one_more separator chunk others out mid new full is (payload ∷ payloads, are, same, sent) =
+    (encoded chunk ∷ payload ∷ payloads, (omega only (size chunk, full), are),
+      ap (λ it. encoded chunk ++ it) same ∙ sym (apart 1024 chunk others full),
+      sent ∙ ap (λ it. it ++ commands [] (payload ∷ payloads)) is
+        ∙ then (commands [] (payload ∷ payloads))
+            (then starts (then ends (then (encoded chunk) (append_assoc out separator (key true))))))
+
+-- ---- No byte of a payload can end the command: each is a letter, a digit, `+`, `/` or `=`.
+
+abbrev pub ArePlain : List ℕ → Type 0
+ArePlain [] = ⊤
+ArePlain (byte ∷ rest) = (43 ≤ byte × byte ≤ 122) × ArePlain rest
+
+a_letter : (n : ℕ) → n < 64 → 43 ≤ letter n × letter n ≤ 122
+a_letter n small = grind only small
+
+abbrev AreBytes : List ℕ → Type 0
+AreBytes [] = ⊤
+AreBytes (byte ∷ rest) = byte < 256 × AreBytes rest
+
+pub plain : (bytes : List ℕ) → AreBytes bytes → ArePlain (encoded bytes)
+plain [] _ = tt
+plain (a ∷ []) (first, _) = (a_letter (a / 4) omega, (a_letter (a % 4 * 16) omega, ((omega, omega), ((omega, omega), tt))))
+plain (a ∷ b ∷ []) (first, (second, _)) =
+    (a_letter (a / 4) omega,
+      (a_letter (a % 4 * 16 + b / 16) omega, (a_letter (b % 16 * 4) omega, ((omega, omega), tt))))
+plain (a ∷ b ∷ c ∷ rest) (first, (second, (third, more))) =
+    (a_letter (a / 4) omega,
+      (a_letter (a % 4 * 16 + b / 16) omega,
+        (a_letter (b % 16 * 4 + c / 64) omega, (a_letter (c % 64) omega, plain rest more))))

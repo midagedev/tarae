@@ -1,0 +1,45 @@
+//! Where the output of a program is cut, small answers of the terminal, and which part of a picture is shown.
+
+#![total]
+#![targets("aarch64-macos", "x86_64-linux")]
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+// item tarae-vt/src/lib.rs MouseMode
+
+#[derive(Clone, Copy)]
+// item tarae-vt/src/lib.rs Modes
+
+fn incomplete_utf8_tail(bytes: &[u8]) -> usize
+    ensures opens { result ≡ 0 ⊎ specs.Ends result bytes.now }
+    ensures all {
+        (before part : List ℕ) → bytes.now ≡ before ++ part → specs.Opens part → result ≡ length part
+    }
+// body tarae-vt/src/lib.rs
+
+fn can_follow(first: u8, second: u8) -> bool
+    ensures { result ≡ specs.second_of first second }
+// body tarae-vt/src/lib.rs
+
+pub fn dark_report(dark: bool) -> &'static [u8]
+    ensures { result.now ≡ specs.report dark }
+// body tarae-vt/src/lib.rs
+
+pub fn dark_in_report(bytes: &[u8]) -> Option<bool>
+    ensures { (dark : Bool) → result ≡ Some dark ↔ bytes.now ≡ specs.report dark }
+// body tarae-vt/src/lib.rs
+
+fn size(cols: u16, rows: u16) -> (u16, u16)
+    ensures least { 2 ≤ result.0 × 1 ≤ result.1 }
+    ensures same { (2 ≤ cols → result.0 ≡ cols) × (1 ≤ rows → result.1 ≡ rows) }
+    ensures raised { (cols < 2 → result.0 ≡ 2) × (rows < 1 → result.1 ≡ 1) }
+// body tarae-vt/src/lib.rs
+
+fn mode_value(modes: &Modes, private: bool, mode: u16) -> Option<bool>
+    ensures { result ≡ specs.value modes.now private mode }
+// body tarae-vt/src/lib.rs
+
+fn within(begin: u32, end: u32, pixels: u32) -> (u32, u32)
+    requires { 0 < pixels }
+    ensures inside { 1 ≤ result.1 × result.0 + result.1 ≤ pixels }
+    ensures same { begin < end → end ≤ pixels → result ≡ (begin, end - begin) }
+// body tarae-vt/src/picture.rs

@@ -1,0 +1,188 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Characters ⦃this_target : ThisTarget⦄ where
+
+-- Which one, two or three bytes begin a character and leave it open.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Text.Utf8 use AreScalars, IsScalar, IsUtf8, encode, encode_all
+from Rattle.cuts.specs use Ends, Opens, second_of
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, drop, eqb, false, inl, inr, leb, length, refl, true, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from native.List use drop-drop, drop_left, length-append
+from Rattle.core.specs.Lemmas.Unsafe.Elements use is_nil
+from std.List use append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Each such start has a character: the one with zeros in all the bits that are missing.
+
+shorter : (a b : ℕ) → Opens (a ∷ b ∷ []) → Opens (a ∷ [])
+shorter a b (c, more, scalar, _, _, is) = (c, b ∷ more, scalar, grind, grind, is)
+
+in_two : (c : ℕ) → 0x80 ≤ c → c < 0x800 → encode c ≡ (0xc0 + c / 0x40) ∷ (0x80 + c % 0x40) ∷ []
+in_two c least most = grind only (least, most)
+
+in_three : (c : ℕ) → 0x800 ≤ c → c < 0x1_0000
+  → encode c ≡ (0xe0 + c / 0x1000) ∷ (0x80 + c / 0x40 % 0x40) ∷ (0x80 + c % 0x40) ∷ []
+in_three c least most = grind only (least, most)
+
+in_four : (c : ℕ) → 0x1_0000 ≤ c
+  → encode c ≡ (0xf0 + c / 0x4_0000) ∷ (0x80 + c / 0x1000 % 0x40) ∷ (0x80 + c / 0x40 % 0x40) ∷ (0x80 + c % 0x40) ∷ []
+in_four c least = grind only least
+
+bounds_of_three : (a b : ℕ) → a < 240 → second_of a b ≡ true
+  → (224 ≤ a) × (128 ≤ b) × (b ≤ 191) × (32 ≤ (a - 224) * 64 + (b - 128)) × (a ≡ 237 → b ≤ 159)
+bounds_of_three a b below can = grind only (below, can)
+
+bounds_of_four : (a b : ℕ) → 240 ≤ a → second_of a b ≡ true
+  → (a ≤ 244) × (128 ≤ b) × (b ≤ 191) × (16 ≤ (a - 240) * 64 + (b - 128)) × ((a - 240) * 64 + (b - 128) ≤ 271)
+bounds_of_four a b above can = grind only (above, can)
+
+pub three_opens : (a b d : ℕ) → 240 ≤ a → second_of a b ≡ true → 128 ≤ d → d ≤ 191 → Opens (a ∷ b ∷ d ∷ [])
+three_opens a b d above can least most =
+    let (highest, low, high, first, last) = bounds_of_four a b above can in
+    let c = (a - 240) * 0x4_0000 + (b - 128) * 0x1000 + (d - 128) * 0x40 in
+    let large : 0x1_0000 ≤ c = omega in
+    let small : c < 0x11_0000 = omega in
+    let one : 0xf0 + c / 0x4_0000 ≡ a = omega in
+    let two : 0x80 + c / 0x1000 % 0x40 ≡ b = omega in
+    let three : 0x80 + c / 0x40 % 0x40 ≡ d = omega in
+    let four : 0x80 + c % 0x40 ≡ 128 = omega in
+    (c, 128 ∷ [], inr (omega only large, small), grind, grind, grind_qf only (in_four c large, one, two, three, four))
+
+pub two_opens : (a b : ℕ) → second_of a b ≡ true → Opens (a ∷ b ∷ [])
+two_opens a b can = go (leb 240 a) refl
+  where
+    go : (is : Bool) → leb 240 a ≡ is → Opens (a ∷ b ∷ [])
+    go true is =
+        let (c, more, scalar, _, _, same) = three_opens a b 128 (grind only is) can omega omega in
+        (c, 128 ∷ more, scalar, grind, grind, same)
+    go false is =
+        let below : a < 240 = grind only is in
+        let (lowest, low, high, first, last) = bounds_of_three a b below can in
+        let c = (a - 224) * 0x1000 + (b - 128) * 0x40 in
+        let large : 0x800 ≤ c = omega in
+        let small : c < 0x1_0000 = omega in
+        let scalar : IsScalar c = grind only (lowest, low, high, below, first, last) in
+        let one : 0xe0 + c / 0x1000 ≡ a = omega in
+        let two : 0x80 + c / 0x40 % 0x40 ≡ b = omega in
+        let three : 0x80 + c % 0x40 ≡ 128 = omega in
+        (c, 128 ∷ [], scalar, grind, grind, grind_qf only (in_three c large small, one, two, three))
+
+pub one_opens : (a : ℕ) → 194 ≤ a → a ≤ 244 → Opens (a ∷ [])
+one_opens a least most = go (leb 224 a) refl
+  where
+    second : (a : ℕ) → 224 ≤ a → a ≤ 244 → (b : ℕ) × (second_of a b ≡ true)
+    second a least most = (cond (eqb a 224) 160 (cond (eqb a 240) 144 128), grind only (least, most))
+
+    go : (is : Bool) → leb 224 a ≡ is → Opens (a ∷ [])
+    go true is =
+        let (b, can) = second a (grind only is) most in
+        shorter a b (two_opens a b can)
+    go false is =
+        let below : a < 224 = grind only is in
+        let c = (a - 192) * 0x40 in
+        let large : 0x80 ≤ c = omega in
+        let small : c < 0x800 = omega in
+        let one : 0xc0 + c / 0x40 ≡ a = omega in
+        let two : 0x80 + c % 0x40 ≡ 128 = omega in
+        (c, 128 ∷ [], inl (omega only small), grind, grind, grind_qf only (in_two c large small, one, two))
+
+-- ---- And no others do.
+
+pub two_open : (a b : ℕ) (more : List ℕ) (c : ℕ) → IsScalar c → more ≢ [] → encode c ≡ a ∷ b ∷ more → second_of a b ≡ true
+two_open a b more c scalar some is = grind only (scalar, some, is)
+
+pub one_open : (a : ℕ) (more : List ℕ) (c : ℕ) → IsScalar c → more ≢ [] → encode c ≡ a ∷ more → 194 ≤ a × a ≤ 244
+one_open a more c scalar some is = grind only (scalar, some, is)
+
+pub three_open : (a b d : ℕ) (more : List ℕ) (c : ℕ) → IsScalar c → more ≢ [] → encode c ≡ a ∷ b ∷ d ∷ more
+  → 240 ≤ a × a ≤ 244 × 128 ≤ d × d ≤ 191
+three_open a b d more c scalar some is = grind only (scalar, some, is)
+
+pub at_most_three : (a b d e : ℕ) (rest more : List ℕ) (c : ℕ) → more ≢ [] → encode c ≡ a ∷ b ∷ d ∷ e ∷ rest ++ more → ⊥
+at_most_three a b d e rest more c some is = grind only (some, is)
+
+below_leads : (a b : ℕ) → a < 192 → second_of a b ≡ false
+below_leads a b small = grind only small
+
+second_is_below : (a b : ℕ) → second_of a b ≡ true → b < 192
+second_is_below a b can = grind only can
+
+abbrev pub Shape : List ℕ → Type 0
+Shape part =
+    ((a : ℕ) × (part ≡ a ∷ []) × 194 ≤ a × a ≤ 244)
+    ⊎ ((a : ℕ) × (b : ℕ) × (part ≡ a ∷ b ∷ []) × (second_of a b ≡ true) × b < 192)
+    ⊎ ((a : ℕ) × (b : ℕ) × (d : ℕ) × (part ≡ a ∷ b ∷ d ∷ []) × (second_of a b ≡ true) × b < 192
+        × (second_of b d ≡ false) × 240 ≤ a × a ≤ 244 × 128 ≤ d × d ≤ 191)
+
+pub shape : (part : List ℕ) → Opens part → Shape part
+shape [] (_, _, _, some, _, _) = absurd (some refl)
+shape (a ∷ []) (c, more, scalar, _, some, is) = 
+    let (least, most) = one_open a more c scalar some is in inl (a, refl, least, most)
+shape (a ∷ b ∷ []) (c, more, scalar, _, some, is) =
+    let can = two_open a b more c scalar some is in
+    inr (inl (a, b, refl, can, second_is_below a b can))
+shape (a ∷ b ∷ d ∷ []) (c, more, scalar, _, some, is) =
+    let can = two_open a b (d ∷ more) c scalar grind is in
+    let small = second_is_below a b can in
+    let (least, most, low, high) = three_open a b d more c scalar some is in
+    inr (inr (a, b, d, refl, can, small, below_leads b d small, least, most, low, high))
+shape (a ∷ b ∷ d ∷ e ∷ rest) (c, more, _, _, some, is) = absurd (at_most_three a b d e rest more c some is)
+
+-- ---- The end of a list.
+
+pub at_end : (before part : List ℕ) → drop (length (before ++ part) - length part) (before ++ part) ≡ part
+at_end before part =
+    ap (λ it. drop it (before ++ part)) (omega only (length-append before part)) ∙ drop_left before part
+
+pub next : (count : ℕ) (bytes : List ℕ) (a : ℕ) (rest : List ℕ) → suc count ≤ length bytes
+  → drop (length bytes - suc count) bytes ≡ a ∷ rest → drop (length bytes - count) bytes ≡ rest
+next count bytes a rest fits is =
+    ap (λ it. drop it bytes) (omega only fits) ∙ sym (drop-drop 1 (length bytes - suc count) bytes) ∙ ap (drop 1) is
+
+pub found : (count : ℕ) (bytes part : List ℕ) (value : ℕ) → value ≡ count → count ≤ length bytes → count ≤ 3
+  → drop (length bytes - count) bytes ≡ part → Opens part → value ≡ 0 ⊎ Ends value bytes
+found count bytes part value same fits few is opens =
+    subst (λ it. it ≡ 0 ⊎ Ends it bytes) (sym same) (inr (fits, few, subst Opens (sym is) opens))
+
+pub fits : (before part bytes : List ℕ) → bytes ≡ before ++ part → length part ≤ length bytes
+fits before part bytes is = omega only (ap length is, length-append before part)
+
+-- ---- Where a stream of whole characters is cut, either the cut is between two of them, or the end is open. So where
+-- `incomplete_utf8_tail` gives 0, both sides are text.
+
+split : (x y front back : List ℕ) → x ++ y ≡ front ++ back
+  → ((more : List ℕ) × (front ≡ x ++ more) × (y ≡ more ++ back)) ⊎ ((more : List ℕ) × (more ≢ []) × (x ≡ front ++ more))
+split [] y front back is = inl (front, refl, is)
+split (a ∷ x) y [] back is = inr (a ∷ x, grind, refl)
+split (a ∷ x) y (b ∷ front) back is =
+    let first : a ≡ b = grind_qf only is in
+    let others : x ++ y ≡ front ++ back = grind_qf only is in
+    elim (split x y front back others) [
+      | inl (more, one, two) ↦ inl (more, grind_qf only (first, one), two)
+      | inr (more, some, one) ↦ inr (more, some, grind_qf only (first, one))
+    ]
+
+pub cut : (characters : List ℕ) (front back : List ℕ) → AreScalars characters → encode_all characters ≡ front ++ back
+  → (IsUtf8 front × IsUtf8 back) ⊎ ((before : List ℕ) × (part : List ℕ) × (front ≡ before ++ part) × Opens part)
+cut [] [] back _ is = inl (([], tt, refl), ([], tt, sym is))
+cut [] (a ∷ front) back _ is = absurd (grind_qf only is)
+cut (c ∷ rest) [] back all is = inl (([], tt, refl), (c ∷ rest, all, sym is))
+cut (c ∷ rest) (a ∷ front) back (scalar, all) is =
+    elim (split (encode c) (encode_all rest) (a ∷ front) back is) [
+      | inr (more, some, one) ↦ inr ([], a ∷ front, refl, (c, more, scalar, grind, some, one))
+      | inl (more, one, two) ↦ elim (cut rest more back all two) [
+          | inl ((some_of, are, same), others) ↦
+              inl ((c ∷ some_of, (scalar, are), one ∙ ap (λ it. encode c ++ it) same), others)
+          | inr (before, part, same, opens) ↦
+              inr (encode c ++ before, part,
+                one ∙ ap (λ it. encode c ++ it) same ∙ sym (append_assoc (encode c) before part), opens)
+        ]
+    ]
+
+pub cut_between : (front back : List ℕ) → IsUtf8 (front ++ back)
+  → ((before part : List ℕ) → front ≡ before ++ part → Opens part → 0 ≡ length part) → IsUtf8 front × IsUtf8 back
+cut_between front back (characters, all, is) closed = elim (cut characters front back all (sym is)) [
+  | inl both ↦ both
+  | inr (before, part, same, (c, more, scalar, some, others, starts)) ↦
+      absurd (some (is_nil part (sym (closed before part same (c, more, scalar, some, others, starts)))))
+]

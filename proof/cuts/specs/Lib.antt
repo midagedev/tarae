@@ -1,0 +1,71 @@
+-- What the end of a program's output leaves open, and what a terminal says of its colours and modes.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Text.Utf8 use IsScalar, encode
+from Rattle.cuts.types use Modes, MouseMode
+from RattleGenerated.Prelude use
+    Bool, List, Option, Some, [], cond, drop, eqb, false, leb, length, true, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from std.Option use none
+
+-- ---- Characters. `part` is the start of one, and something is still missing.
+
+abbrev pub Opens : (part : List ℕ) → Type 0
+Opens part = (c : ℕ) × (more : List ℕ) × IsScalar c × (part ≢ []) × (more ≢ []) × (encode c ≡ part ++ more)
+
+abbrev pub Ends : (count : ℕ) (bytes : List ℕ) → Type 0
+Ends count bytes = (count ≤ length bytes) × (count ≤ 3) × Opens (drop (length bytes - count) bytes)
+
+abbrev pub between : (least it most : ℕ) → Bool
+between least it most = leb least it && leb it most
+
+-- Table 3-7 of the Unicode standard, the second byte of characters that have three or four.
+abbrev pub second_of : (first second : ℕ) → Bool
+second_of first second =
+    cond (eqb first 0xe0) (between 0xa0 second 0xbf) (
+      cond (eqb first 0xed) (between 0x80 second 0x9f) (
+        cond (eqb first 0xf0) (between 0x90 second 0xbf) (
+          cond (eqb first 0xf4) (between 0x80 second 0x8f) (
+            between 0xe1 first 0xf3 && between 0x80 second 0xbf))))
+
+-- ---- The report of the colours: ESC [ ? 997 ; 1 n for dark ones, and 2 for light ones.
+
+abbrev pub report : (dark : Bool) → List ℕ
+report dark = [ 27, 91, 63, 57, 57, 55, 59, cond dark 49 50, 110 ]
+
+-- ---- Modes, by their numbers.
+
+abbrev pub is_mouse : MouseMode → MouseMode → Bool
+is_mouse MouseMode.Click MouseMode.Click = true
+is_mouse MouseMode.Drag MouseMode.Drag = true
+is_mouse MouseMode.Motion MouseMode.Motion = true
+is_mouse _ _ = false
+
+abbrev pub found : List (ℕ × Bool) → ℕ → Option Bool
+found [] _ = none
+found ((number, is_set) ∷ rest) wanted = cond (eqb wanted number) (Some is_set) (found rest wanted)
+
+-- `CSI ? number h`
+abbrev pub of_dec : Modes → List (ℕ × Bool)
+of_dec modes =
+  [ (1, modes.application_cursor)
+  , (6, modes.origin)
+  , (7, modes.autowrap)
+  , (25, modes.cursor_visible)
+  , (1000, is_mouse modes.mouse MouseMode.Click)
+  , (1002, is_mouse modes.mouse MouseMode.Drag)
+  , (1003, is_mouse modes.mouse MouseMode.Motion)
+  , (1004, modes.focus_reporting)
+  , (1005, modes.mouse_utf8)
+  , (1006, modes.mouse_sgr)
+  , (1007, modes.alternate_scroll)
+  , (1049, modes.alt_screen)
+  , (2004, modes.bracketed_paste)
+  , (2026, modes.synchronized_output)
+  , (2031, modes.color_scheme_reports)
+  ]
+
+-- `CSI number h`
+abbrev pub of_ansi : Modes → List (ℕ × Bool)
+of_ansi modes = [ (4, modes.insert), (20, modes.linefeed_newline) ]
+
+abbrev pub value : Modes → (private : Bool) → ℕ → Option Bool
+value modes private = found (cond private (of_dec modes) (of_ansi modes))

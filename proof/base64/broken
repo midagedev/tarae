@@ -7,3 +7,10 @@ to_base64: push_str("==") @@ push_str("=")
 to_base64: u32::from(*a) << 4 @@ u32::from(*a) << 6
 to_base64: bits << 2 @@ bits
 to_base64: out.push('='); @@ 
+send_data: CHUNK / 4 * 3 @@ CHUNK
+send_data: CHUNK / 4 * 3 @@ CHUNK / 4 * 3 - 1
+send_data: { "m=0;" } else { "m=1;" } @@ { "m=1;" } else { "m=0;" }
+send_data: to_base64(chunk, out) @@ to_base64(rest, out)
+send_data: separator = ""; @@ separator = ",";
+send_data: "\x1b_G" @@ "\x1b_g"
+send_data: "\x1b\\" @@ "\x07"
