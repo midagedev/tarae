@@ -31,7 +31,7 @@ started agent, five trials each, counted as submitted when the whole prompt reac
 
 Every tmux command in that table exited 0. If you stay on tmux, use `paste-buffer -p` and wait before Enter; the
 "just started" rows are a race and come out differently each time. Versions, method and the script to repeat it:
-[`real-agents.md`](bench/results/2026-12-22-m4pro/real-agents.md).
+[`real-agents.md`](https://github.com/midagedev/tarae/blob/main/bench/results/2026-12-22-m4pro/real-agents.md).
 
 ## What it does
 
@@ -69,7 +69,7 @@ macOS and Linux, Rust 1.93:
 cargo install --locked tarae
 ```
 
-[`skills/tarae/SKILL.md`](skills/tarae/SKILL.md) teaches an agent to drive other agents with it.
+[`skills/tarae/SKILL.md`](https://github.com/midagedev/tarae/blob/main/skills/tarae/SKILL.md) teaches an agent to drive other agents with it.
 
 ## Speed
 
@@ -90,7 +90,7 @@ tmux sends faster because it waits for nothing; the third and fourth rows are wh
 making sure the prompt stays gone from the input box; an agent that reports its status can end that sooner. tarae uses the
 most memory of the three: a process per session, plus the screen and its history. Most of the process is what macOS
 charges for any: 1.3 MB, where a C program that only waits has 1.2. Method and full tables:
-[`bench/results/2026-12-22-m4pro`](bench/results/2026-12-22-m4pro/README.md).
+[`bench/results/2026-12-22-m4pro`](https://github.com/midagedev/tarae/blob/main/bench/results/2026-12-22-m4pro/README.md).
 
 ## Limits
 
@@ -111,7 +111,7 @@ charges for any: 1.3 MB, where a C program that only waits has 1.2. Method and f
 
 ## Contributing
 
-[`CONTRIBUTING.md`](CONTRIBUTING.md). Contributions made with coding agents are welcome.
+[`CONTRIBUTING.md`](https://github.com/midagedev/tarae/blob/main/CONTRIBUTING.md). Contributions made with coding agents are welcome.
 
 ## Layout
 
