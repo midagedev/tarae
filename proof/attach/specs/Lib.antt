@@ -53,10 +53,15 @@ IsAlternates list = (list ≡ []) ⊎ ((rest : List ℕ) × (list ≡ 58 ∷ res
 abbrev pub IsMore : List ℕ → Type 0
 IsMore list = (list ≡ []) ⊎ ((first : ℕ) × (rest : List ℕ) × (list ≡ first ∷ rest) × ((first ≡ 58) ⊎ (first ≡ 59)) × All in_sequence rest)
 
--- What follows the code if Ctrl alone was held: ALTERNATES `;` `5` MORE `u`, and whatever was typed next.
+-- One more than Ctrl's 4: 5, or 69 with Caps Lock on, 133 with Num Lock on, 197 with both. No other modifier is among them.
+abbrev pub IsCtrl : List ℕ → Type 0
+IsCtrl list = (list ≡ 53 ∷ []) ⊎ (list ≡ 54 ∷ 57 ∷ []) ⊎ (list ≡ 49 ∷ 51 ∷ 51 ∷ []) ⊎ (list ≡ 49 ∷ 57 ∷ 55 ∷ [])
+
+-- What follows the code if Ctrl alone was held: ALTERNATES `;` MODIFIERS MORE `u`, and whatever was typed next.
 abbrev pub WithCtrl : List ℕ → Type 0
-WithCtrl tail = (alternates : List ℕ) × (more : List ℕ) × (next : List ℕ) × IsAlternates alternates × IsMore more
-    × (tail ≡ alternates ++ (59 ∷ 53 ∷ (more ++ (117 ∷ next))))
+WithCtrl tail = (alternates : List ℕ) × (modifiers : List ℕ) × (more : List ℕ) × (next : List ℕ)
+    × IsAlternates alternates × IsCtrl modifiers × IsMore more
+    × (tail ≡ alternates ++ (59 ∷ (modifiers ++ (more ++ (117 ∷ next)))))
 
 -- The key stands at the start of the input: as its byte, as `ESC [ 27 ; 5 ; CODE ~`, or as `ESC [ CODE` with Ctrl.
 abbrev pub Spelled : ℕ → List ℕ → Type 0

@@ -11,8 +11,8 @@ with_ctrl = record {
   loop-at = λ now. (now.at ≤ length now.args.tail.now)
       × (skip in_field (drop now.at now.args.tail.now) ≡ skip in_field now.args.tail.now);
   loop-at-measure = λ now. length now.tail - now.at;
-  loop-end = λ now. (now.end ≤ length now.args.tail.now) × (now.at + 2 ≤ now.end)
-      × (skip in_sequence (drop now.end now.args.tail.now) ≡ skip in_sequence (drop (now.at + 2) now.args.tail.now));
+  loop-end = λ now. (now.end ≤ length now.args.tail.now) × (now.end-initial ≤ now.end)
+      × (skip in_sequence (drop now.end now.args.tail.now) ≡ skip in_sequence (drop now.end-initial now.args.tail.now));
   loop-end-measure = λ now. length now.tail - now.end;
 }
 

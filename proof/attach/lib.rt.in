@@ -19,6 +19,14 @@ impl Paste {
     // body tarae/src/attach.rs
 }
 
+fn ctrl_alone(rest: &[u8]) -> Option<usize>
+    ensures some {
+        (len : ℕ) → result ≡ Some len → (field : List ℕ) × specs.IsCtrl field × (len ≡ length field + 1)
+            × (rest.now ≡ 59 ∷ (field ++ drop len rest.now))
+    }
+    ensures none { result ≡ None → (field next : List ℕ) → specs.IsCtrl field → rest.now ≢ 59 ∷ (field ++ next) }
+// body tarae/src/attach.rs
+
 fn with_ctrl(tail: &[u8]) -> bool
     ensures { result ≡ true ↔ specs.WithCtrl tail.now }
 // body tarae/src/attach.rs

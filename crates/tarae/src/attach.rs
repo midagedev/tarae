@@ -71,8 +71,19 @@ impl Paste {
     }
 }
 
+/// How long the field is that `rest` starts with, its `;` too, if it says Ctrl and no other modifier: 5, one more than
+/// Ctrl's 4. To that kitty adds 64 while Caps Lock is on, and 128 while Num Lock is.
+fn ctrl_alone(rest: &[u8]) -> Option<usize> {
+    match rest {
+        [b';', b'5', ..] => Some(2),
+        [b';', b'6', b'9', ..] => Some(3),
+        [b';', b'1', b'3', b'3', ..] | [b';', b'1', b'9', b'7', ..] => Some(4),
+        _ => None,
+    }
+}
+
 /// Whether `tail`, which follows `ESC [` and the code of a key, says that the key was pressed with Ctrl alone:
-/// `:shifted:base` may come first; then `;5`, perhaps with `:event` or more fields, and `u`.
+/// `:shifted:base` may come first; then the modifiers, perhaps with `:event` or more fields, and `u`.
 fn with_ctrl(tail: &[u8]) -> bool {
     let mut at = 0;
     if !tail.is_empty() && tail[0] == b':' {
@@ -80,11 +91,14 @@ fn with_ctrl(tail: &[u8]) -> bool {
             at += 1;
         }
     }
-    if tail.len() < at + 3 || tail[at] != b';' || tail[at + 1] != b'5' {
+    let Some(rest) = tail.get(at..) else {
         return false;
-    }
-    let mut end = at + 2;
-    if tail[end] == b':' || tail[end] == b';' {
+    };
+    let Some(field) = ctrl_alone(rest) else {
+        return false;
+    };
+    let mut end = at + field;
+    if end < tail.len() && (tail[end] == b':' || tail[end] == b';') {
         while end < tail.len() && !(0x40..=0x7e).contains(&tail[end]) {
             end += 1;
         }
@@ -396,6 +410,39 @@ mod tests {
             find_in_one(b"\x1b[113;5u", detach_key("c-q").unwrap()),
             Some(0)
         );
+    }
+
+    #[test]
+    fn the_detach_key_is_found_with_caps_lock_or_num_lock_on() {
+        let key = detach_key("ctrl-]").unwrap();
+        for input in [
+            &b"\x1b[93;69u"[..],
+            b"\x1b[93;133u",
+            b"\x1b[93;197u",
+            b"\x1b[93;133:1u",
+            b"\x1b[93;133;;4711u",
+            b"\x1b[93::93;69;93u",
+        ] {
+            assert_eq!(find_in_one(input, key), Some(0), "{input:?}");
+        }
+    }
+
+    #[test]
+    fn ctrl_with_another_modifier_does_not_detach() {
+        let key = detach_key("ctrl-]").unwrap();
+        let with_ctrl = [5, 69, 133, 197];
+        for modifiers in (0..=1024).filter(|it| !with_ctrl.contains(it)) {
+            for rest in ["", ":1", ";93"] {
+                let input = format!("\x1b[93;{modifiers}{rest}u");
+                assert_eq!(find_in_one(input.as_bytes(), key), None, "{input:?}");
+            }
+        }
+        for input in [
+            "93;05u", "93;0133u", "93;5", "93;133", "93;19", "93;1u", "93;5~",
+        ] {
+            let input = format!("\x1b[{input}");
+            assert_eq!(find_in_one(input.as_bytes(), key), None, "{input:?}");
+        }
     }
 
     #[test]

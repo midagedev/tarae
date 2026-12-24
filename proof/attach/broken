@@ -6,8 +6,13 @@ heard: (_, 0x1b) => 1, @@ (0, 0x1b) => 1,
 heard: (4, b'1') => 6, @@ (4, b'1') => 5,
 heard: self.pasting = self.mark == 5; @@ self.pasting = self.mark == 6;
 heard: _ => 0, @@ _ => self.mark,
-with_ctrl: tail[at + 1] != b'5' @@ tail[at + 1] != b'6'
-with_ctrl: let mut end = at + 2; @@ let mut end = at + 1;
+ctrl_alone: [b';', b'6', b'9', ..] => Some(3), @@
+ctrl_alone: [b';', b'1', b'3', b'3', ..] | @@
+ctrl_alone: | [b';', b'1', b'9', b'7', ..] @@
+ctrl_alone: b'5', .. @@ b'7', ..
+ctrl_alone: b'1', b'3', b'3' @@ b'1', b'3', b'4'
+ctrl_alone: Some(3) @@ Some(2)
+with_ctrl: let mut end = at + field; @@ let mut end = at + field - 1;
 with_ctrl: tail[at] != b';' && !(0x40..=0x7e) @@ tail[at] != b';' && !(0x41..=0x7e)
 with_ctrl: tail[end] == b'u' @@ tail[end] != b'u'
 is_detach: input[0] == key @@ input[0] == key + 1

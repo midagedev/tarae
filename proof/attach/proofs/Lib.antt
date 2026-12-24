@@ -10,23 +10,53 @@ from Rattle.attach.crate.needs use
     find_detach-loop-at-preserved-2-goal, find_detach-loop-at-preserved-goal,
     find_detach-returns-clause-heard-goal, is_detach-returns-goal,
     is_detach-returns-in-Some-goal, with_ctrl-loop-at-preserved-goal, with_ctrl-loop-end-preserved-goal,
-    with_ctrl-returns-goal, with_ctrl-returns-then-tail-ne53-goal
+    ctrl_alone-returns-clause-some-goal, with_ctrl-returns-else-ctrl_alone-goal, with_ctrl-returns-goal
 from Rattle.attach.crate.proofs.Keys use
-    kitty_only, no_prefix, same_rest, stripped, three_digits, two_digits, xterm_only
+    got, kitty_only, no_prefix, same_rest, stripped, three_digits, two_digits, xterm_only
 from Rattle.attach.crate.proofs.Pastes use none_yet, not_begun, one_on
 from Rattle.attach.crate.proofs.Spelling use
-    answers, colon_first, five_at, is_u, no_colon_first, no_separator_at, not_five, not_semicolon, nothing_first,
-    past_alternates, past_more, says_five, separator_at, skip, skip_end, skip_next, skip_stop, too_short, u_at, u_end
+    answers, colon_first, is_u, no_colon_first, no_separator_at, nothing_first, past_alternates, past_end, past_more,
+    refused, separator_at, skip, skip_end, skip_next, skip_stop, u_at, u_end
 from Rattle.attach.specs use Detaches, NoneBefore, Spelled, WithCtrl, after, code, digits, ends, heard, in_field, in_sequence
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
 from RattleLanguage.Target use address_space
 from RattleGenerated.Prelude use
     Bool, List, Some, [], drop, eqb, false, inl, inr, length, refl, take, true, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
-from native.List use get_elem?, length-drop, take_of_length-le
+from native.List use drop-drop, get_elem?, take_of_length-le
 from std.Path use ap, subst, sym, ◌∙◌
 
 pub ruleset default_tactic = (auto)
+
+-- ---- ctrl_alone
+
+pub ctrl_alone-returns-clause-some {𝓁} : ctrl_alone-returns-clause-some-goal {𝓁}
+ctrl_alone-returns-clause-some known len is = elim known.after-if-len-ge2.branch [
+  | inl way ↦
+      let two : len ≡ 2 = grind_qf only (is, way.value-is) in
+      (53 ∷ [], inl refl, two,
+        grind_qf only (two, way.element-rest.starts, way.element-rest-2.starts, way.if-rest-eq59.is, way.if-rest-eq53.is))
+  | inr (inl way) ↦
+      let three : len ≡ 3 = grind_qf only (is, way.value-is) in
+      (54 ∷ 57 ∷ [], inr (inl refl), three,
+        grind_qf only (three, way.element-rest.starts, way.element-rest-2.starts, way.element-rest-3.starts,
+          way.if-rest-eq59-then-len-ge3.is, way.if-rest-eq54.is, way.if-rest-eq57.is))
+  | inr (inr (inl way)) ↦
+      let four : len ≡ 4 = grind_qf only (is, way.value-is) in
+      elim way.after-if-len-ge4.branch [
+        | inl it ↦
+            (49 ∷ 51 ∷ 51 ∷ [], inr (inr (inl refl)), four,
+              grind_qf only (four, it.element-rest.starts, it.element-rest-2.starts, it.element-rest-3.starts,
+                it.element-rest-4.starts, it.if-rest-eq59-then-len-ge4.is, it.if-rest-eq49.is, it.if-rest-eq51.is,
+                it.if-rest-eq51-then-rest-eq51.is))
+        | inr it ↦
+            (49 ∷ 57 ∷ 55 ∷ [], inr (inr (inr refl)), four,
+              grind_qf only (four, it.element-rest.starts, it.element-rest-2.starts, it.element-rest-3.starts,
+                it.element-rest-4.starts, it.if-rest-eq59-then-len-ge4-2.is, it.if-rest-eq49-then-rest-eq59.is,
+                it.if-rest-eq57-then-rest-eq49.is, it.if-rest-eq55.is))
+      ]
+  | inr (inr (inr way)) ↦ absurd (grind_qf only (is, way.value-is))
+]
 
 -- ---- with_ctrl
 
@@ -44,18 +74,18 @@ with_ctrl-loop-at-preserved known =
 pub with_ctrl-loop-end-preserved {𝓁} : with_ctrl-loop-end-preserved-goal {𝓁}
 with_ctrl-loop-end-preserved known =
     let tail = known.args.tail.now in
-    let plain : ends known.element-tail-4.value ≡ false =
+    let plain : ends known.element-tail-2.value ≡ false =
       grind only (known.new-then-end-len.ensures.value, known.contains-then-end-len.ensures.value,
         known.if-not-contains-then-end-len.is) in
-    let goes_on : in_sequence known.element-tail-4.value ≡ true = grind_qf only plain in
-    (omega only (known.end-2.is, known.if-end-len.is, known.len-then-tail-eq59.ensures.value),
+    let goes_on : in_sequence known.element-tail-2.value ≡ true = grind_qf only plain in
+    (omega only (known.end-2.is, known.if-end-len-then-tail-eq59.is, known.len-then-tail-eq59.ensures.value),
       omega only (known.end-2.is, known.loop-end.invariant.1),
       ap (λ n. skip in_sequence (drop n tail)) known.end-2.is
-        ∙ skip_next in_sequence tail known.loop-end.end known.element-tail-4.is goes_on
+        ∙ skip_next in_sequence tail known.loop-end.end known.element-tail-2.is goes_on
         ∙ known.loop-end.invariant.2)
 
-pub with_ctrl-returns-then-tail-ne53 {𝓁} : with_ctrl-returns-then-tail-ne53-goal {𝓁}
-with_ctrl-returns-then-tail-ne53 known =
+pub with_ctrl-returns-else-ctrl_alone {𝓁} : with_ctrl-returns-else-ctrl_alone-goal {𝓁}
+with_ctrl-returns-else-ctrl_alone known =
     let tail = known.args.tail.now in
     let at = known.after-if-not-is_empty.at in
     let here : past_alternates tail ≡ drop at tail =
@@ -81,22 +111,18 @@ with_ctrl-returns-then-tail-ne53 known =
               ] in
             whole ∙ ap (λ n. drop n tail) (sym way.at-is)
       ] in
-    let no : says_five (drop at tail) ≡ false =
-      elim known.after-if-len-at-2.branch [
-        | inl (way) ↦ elim way.after-if-len-at-3.branch [
-            | inl it ↦
-                too_short (drop at tail) (omega only (it.if-len-at.is, known.len-2.ensures.value, length-drop at tail))
-            | inr it ↦ not_semicolon tail at it.element-tail.is it.if-tail-ne59-else-len-at.is
-          ]
-        | inr way ↦ not_five tail at way.element-tail.is way.element-tail-2.is way.if-tail-ne53.is
-      ] in
-    answers tail false (ap says_five here ∙ no)
+    let rest : known.in-Some.field-0.now ≡ drop at tail =
+      got tail at known.get-rest.result known.in-Some.field-0 known.get-rest.ensures.value
+        known.in-Some.is in
+    refused tail known.in-Some.field-0.now (here ∙ sym rest) (known.ctrl_alone-field.ensures.none known.in-None-ctrl_alone.is)
 
 pub with_ctrl-returns {𝓁} : with_ctrl-returns-goal {𝓁}
 with_ctrl-returns known =
     let tail = known.args.tail.now in
     let at = known.after-if-not-is_empty.at in
-    let end = known.after-if-tail-eq58.end in
+    let len = known.in-Some-ctrl_alone.field-0 in
+    let start = known.end.result in
+    let end = known.after-if-end-len.end in
     let here : past_alternates tail ≡ drop at tail =
       elim known.after-if-not-is_empty.branch [
         | inl way ↦
@@ -120,44 +146,55 @@ with_ctrl-returns known =
               ] in
             whole ∙ ap (λ n. drop n tail) (sym way.at-is)
       ] in
-    let third = subst (λ n. get_elem? tail n ≡ Some known.element-tail-3.value) known.end.is known.element-tail-3.is in
-    let there : past_more (drop (at + 2) tail) ≡ drop end tail =
-      elim known.after-if-tail-eq58.branch [
+    let rest : known.in-Some.field-0.now ≡ drop at tail =
+      got tail at known.get-rest.result known.in-Some.field-0 known.get-rest.ensures.value known.in-Some.is in
+    let (field, is_field, _, parts) = known.ctrl_alone-field.ensures.some len known.in-Some-ctrl_alone.is in
+    let whole : past_alternates tail ≡ 59 ∷ (field ++ drop start tail) =
+      here ∙ sym rest ∙ parts
+        ∙ ap (λ it. 59 ∷ (field ++ it))
+          (ap (drop len) rest ∙ drop-drop len at tail ∙ ap (λ n. drop n tail) (sym known.end.is)) in
+    let there : past_more (drop start tail) ≡ drop end tail =
+      elim known.after-if-end-len.branch [
         | inl way ↦
-            let which : (known.element-tail-3.value ≡ 58) ⊎ (known.element-tail-3.value ≡ 59) =
-              elim way.after-if-tail-eq58-2.branch [ inl it ↦ inl it.if-tail-eq58-2.is | inr it ↦ inr it.if-tail-eq59.is ] in
+            let which : (way.element-tail.value ≡ 58) ⊎ (way.element-tail.value ≡ 59) =
+              elim way.after-if-tail-eq58.branch [
+                | inl it ↦ inl it.if-tail-eq58-then-end-len.is
+                | inr it ↦ inr it.if-tail-eq59.is
+              ] in
             let stopped : skip in_sequence (drop way.loop-end.end tail) ≡ drop way.loop-end.end tail =
-              elim way.not-then-end-len.branch [
+              elim way.not-then-end-len-then-tail-eq59.branch [
                 | inl out ↦
                     skip_end in_sequence tail way.loop-end.end
-                      (omega only (out.if-end-len.is, way.len-then-tail-eq59.ensures.value))
+                      (omega only (out.if-end-len-then-tail-eq59.is, way.len-then-tail-eq59.ensures.value))
                 | inr it ↦
-                    let last : ends it.element-tail-4.value ≡ true =
+                    let last : ends it.element-tail-2.value ≡ true =
                       grind only (it.new-then-end-len.ensures.value, it.contains-then-end-len.ensures.value,
                         it.if-not-contains-then-end-len.is) in
-                    skip_stop in_sequence tail way.loop-end.end it.element-tail-4.is (grind_qf only last)
+                    skip_stop in_sequence tail way.loop-end.end it.element-tail-2.is (grind_qf only last)
               ] in
-            separator_at tail (at + 2) third which ∙ sym way.loop-end.invariant.2 ∙ stopped
+            separator_at tail start way.element-tail.is which ∙ sym way.loop-end.invariant.2 ∙ stopped
               ∙ ap (λ n. drop n tail) (sym way.end-is)
         | inr way ↦
-            no_separator_at tail (at + 2) third way.if-tail-eq58-2.is way.if-tail-eq59.is
-              ∙ ap (λ n. drop n tail) (sym (way.end-is ∙ known.end.is))
+            let none : past_more (drop start tail) ≡ drop start tail =
+              elim way.not-then-end-len.branch [
+                | inl it ↦ past_end tail start (omega only (it.if-end-len.is, known.len-2.ensures.value))
+                | inr it ↦
+                    no_separator_at tail start it.element-tail.is it.if-tail-eq58-then-end-len.is it.if-tail-eq59.is
+              ] in
+            none ∙ ap (λ n. drop n tail) (sym way.end-is)
       ] in
     let last : is_u (drop end tail) ≡ known.after-if-end-len-2.value =
       elim known.after-if-end-len-2.branch [
-        | inl way ↦ u_at tail end way.element-tail-4.is ∙ grind_qf only (way.if-tail-eq117.is, way.value-is)
+        | inl way ↦ u_at tail end way.element-tail.is ∙ grind_qf only (way.if-tail-eq117.is, way.value-is)
         | inr way ↦
-            let no : is_u (drop end tail) ≡ false =
+            let none : is_u (drop end tail) ≡ false =
               elim way.not-then-end-len-2.branch [
                 | inl it ↦ u_end tail end (omega only (it.if-end-len-2.is, known.len-3.ensures.value))
-                | inr it ↦ u_at tail end it.element-tail-4.is ∙ grind_qf only it.if-tail-eq117.is
+                | inr it ↦ u_at tail end it.element-tail.is ∙ grind_qf only it.if-tail-eq117.is
               ] in
-            no ∙ sym way.value-is
+            none ∙ sym way.value-is
       ] in
-    answers tail known.after-if-end-len-2.value
-      (ap says_five here
-        ∙ five_at tail at known.element-tail.is known.element-tail-2.is known.if-tail-ne59-else-len-at.is known.if-tail-ne53.is
-        ∙ ap is_u there ∙ last)
+    answers tail field (drop start tail) known.after-if-end-len-2.value whole is_field (ap is_u there ∙ last)
 
 -- ---- is_detach
 

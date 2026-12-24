@@ -90,3 +90,8 @@ kitty_only key input rest other starts not_xterm (inr (inl (next, same))) =
     absurd (not_xterm (126 ∷ next) (ap (drop 2) (sym starts ∙ same)))
 kitty_only key input rest other starts not_xterm (inr (inr (tail, same, held))) =
     (tail, ap (drop 2) (sym starts ∙ same), held)
+
+-- What `get` with a start says of its result.
+pub got : (list : List ℕ) (at : ℕ) (result : Option (RefValue (List ℕ))) (rest : RefValue (List ℕ))
+    → Gets (at ≤ length list) (λ part. part.now ≡ drop at list) result → result ≡ Some rest → rest.now ≡ drop at list
+got list at result rest says is = (subst (Gets (at ≤ length list) (λ part. part.now ≡ drop at list)) is says).1
