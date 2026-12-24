@@ -1,6 +1,6 @@
 [package]
 name = "tarae"
-version.workspace = true
+version = "0.1.1"
 description = "Keeps terminal programs alive and lets other programs talk to them"
 edition.workspace = true
 rust-version.workspace = true
@@ -27,3 +27,11 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 
 [lints]
 workspace = true
+
+# The same as in the workspace's Cargo.toml, which is what counts here. This one goes with the package: without it
+# `cargo install tarae` would make a program half as big again.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true
