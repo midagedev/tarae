@@ -153,6 +153,33 @@ const CHILD_RUNNING: u64 = 1;
 const CHILD_EXITED: u64 = 2;
 const CHILD_SIGNALED: u64 = 3;
 
+impl ChildState {
+    /// The pid and the status word that say it in the header: how it is with the program in the high half, and in the
+    /// low one the exit code or the signal.
+    #[inline]
+    fn to_words(self) -> (u32, u64) {
+        let (kind, pid, value) = match self {
+            ChildState::NotStarted => (0, 0, 0),
+            ChildState::Running { pid } => (CHILD_RUNNING, pid, 0),
+            ChildState::Exited { pid, code } => (CHILD_EXITED, pid, code),
+            ChildState::Signaled { pid, signal } => (CHILD_SIGNALED, pid, signal),
+        };
+        (pid, (kind << 32) | u64::from(value.cast_unsigned()))
+    }
+
+    /// What the two words say. `proof/ring` proves that it undoes [`to_words`](ChildState::to_words).
+    #[inline]
+    fn from_words(pid: u32, status: u64) -> ChildState {
+        let value = ((status & 0xffff_ffff) as u32).cast_signed();
+        match status >> 32 {
+            CHILD_RUNNING => ChildState::Running { pid },
+            CHILD_EXITED => ChildState::Exited { pid, code: value },
+            CHILD_SIGNALED => ChildState::Signaled { pid, signal: value },
+            _ => ChildState::NotStarted,
+        }
+    }
+}
+
 /// A mapping and the geometry this process trusts for it. Shared by all three handles.
 struct Shared {
     map: Mapping,
@@ -212,13 +239,7 @@ impl Shared {
         // Status first: the writer stores the pid before the status that makes it meaningful.
         let status = self.map.word(OFF_CHILD_STATUS).load(SeqCst);
         let pid = self.map.half(OFF_CHILD_PID).load(SeqCst);
-        let value = status as u32 as i32;
-        match status >> 32 {
-            CHILD_RUNNING => ChildState::Running { pid },
-            CHILD_EXITED => ChildState::Exited { pid, code: value },
-            CHILD_SIGNALED => ChildState::Signaled { pid, signal: value },
-            _ => ChildState::NotStarted,
-        }
+        ChildState::from_words(pid, status)
     }
 
     fn slot(&self, index: usize, field: usize) -> &std::sync::atomic::AtomicU64 {
@@ -277,23 +298,30 @@ impl Shared {
     }
 }
 
+/// Odd, so that multiplying by it loses nothing.
+const K: u64 = 0x9e37_79b9_7f4a_7c15;
+
+/// One step of [`checksum`]. With either argument fixed, no two values of the other give the same.
+#[inline]
+fn mix(h: u64, v: u64) -> u64 {
+    (h ^ v).wrapping_mul(K).rotate_left(29)
+}
+
 /// Detects a torn or damaged checkpoint. Not cryptographic: the other side is a crash, not an adversary.
 /// Covers the slot's sequence number and position as well as the payload, so a payload that was complete for
-/// an earlier write does not verify under a later header.
+/// an earlier write does not verify under a later header. A single wrong word of 8 bytes is always found, as
+/// `proof/ring` proves; more than one is only very likely to be.
 fn checksum(seq: u64, pos: u64, payload: &[u8]) -> u64 {
-    const K: u64 = 0x9e37_79b9_7f4a_7c15;
-    fn mix(h: u64, v: u64) -> u64 {
-        (h ^ v).wrapping_mul(K).rotate_left(29)
-    }
     let mut h = mix(mix(mix(K, seq), pos), payload.len() as u64);
-    let mut words = payload.chunks_exact(8);
-    for chunk in &mut words {
+    let words = payload.chunks_exact(8);
+    let rest = words.remainder();
+    for chunk in words {
         let mut word = [0u8; 8];
         word.copy_from_slice(chunk);
         h = mix(h, u64::from_le_bytes(word));
     }
     let mut last = [0u8; 8];
-    last[..words.remainder().len()].copy_from_slice(words.remainder());
+    last[..rest.len()].copy_from_slice(rest);
     h = mix(h, u64::from_le_bytes(last));
     h ^= h >> 32;
     h = h.wrapping_mul(K);
@@ -379,16 +407,10 @@ impl Writer {
 
     /// Publishes what is known about the program.
     pub fn set_child(&self, child: ChildState) {
-        let (kind, pid, value) = match child {
-            ChildState::NotStarted => (0, 0, 0),
-            ChildState::Running { pid } => (CHILD_RUNNING, pid, 0),
-            ChildState::Exited { pid, code } => (CHILD_EXITED, pid, code),
-            ChildState::Signaled { pid, signal } => (CHILD_SIGNALED, pid, signal),
-        };
+        let (pid, status) = child.to_words();
         let map = &self.shared.map;
         map.half(OFF_CHILD_PID).store(pid, SeqCst);
-        map.word(OFF_CHILD_STATUS)
-            .store((kind << 32) | u64::from(value as u32), SeqCst);
+        map.word(OFF_CHILD_STATUS).store(status, SeqCst);
     }
 
     /// Whether the reader has parked itself and wants a wake-up byte on the control socket.

@@ -1,0 +1,77 @@
+-- What the loop of `checksum` keeps: mixing in what is left gives what mixing in all of it did.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use is_nil
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from Rattle.ring.specs use all_mixed, mix, mixed, word, words
+from Rattle.ring.types use K
+from RattleGenerated.Prelude use List, [], drop, length, min, refl, take, ◌++◌, ◌∷◌, ◌≡◌
+from native.List use
+    drop-append_of_le, drop-replicate, length-append, length-drop, length-take, length-take_of_le, replicate, take-append-drop,
+    take-append_of_le
+from std.List use append-nil
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev pub Going : (seq pos : ℕ) (payload : List ℕ) (h : ℕ) (left : List ℕ) (size : ℕ) (rest : List ℕ) → Type 0
+Going seq pos payload h left size rest =
+    (size ≡ 8) × (length left % 8 ≡ 0)
+    × (mixed h (words (length left / 8) (left ++ rest)) ≡ all_mixed seq pos payload)
+
+begins_with : (seq pos : ℕ) (payload left rest : List ℕ) (size : ℕ) → size ≡ 8
+    → left ≡ take (length payload - length payload % 8) payload → rest ≡ drop (length payload - length payload % 8) payload
+    → Going seq pos payload (mix (mix (mix K seq) pos) (length payload)) left size rest
+begins_with seq pos payload left rest size size_is left_is rest_is =
+    let long : length left ≡ length payload - length payload % 8 =
+      ap length left_is ∙ length-take_of_le (length payload - length payload % 8) payload omega in
+    let whole : left ++ rest ≡ payload =
+      ap (λ it. it ++ rest) left_is ∙ ap (λ it. take (length payload - length payload % 8) payload ++ it) rest_is
+        ∙ take-append-drop (length payload - length payload % 8) payload in
+    let count : length left / 8 ≡ length payload / 8 = omega only long in
+    (size_is, omega only long,
+      ap (λ n. mixed (mix (mix (mix K seq) pos) (length payload)) (words n (left ++ rest))) count
+        ∙ ap (λ it. mixed (mix (mix (mix K seq) pos) (length payload)) (words (length payload / 8) it)) whole)
+
+pub begins : (seq pos : ℕ) (payload left rest : List ℕ) (size : ℕ) {one two h len : ℕ} → size ≡ 8
+    → left ≡ take (length payload - length payload % 8) payload → rest ≡ drop (length payload - length payload % 8) payload
+    → one ≡ mix K seq → two ≡ mix one pos → h ≡ mix two len → len ≡ length payload → Going seq pos payload h left size rest
+begins seq pos payload left rest size {one} {two} {h} {len} size_is left_is rest_is one_is two_is h_is len_is =
+    let state : h ≡ mix (mix (mix K seq) pos) (length payload) =
+      h_is ∙ ap (λ it. mix it len) (two_is ∙ ap (λ it. mix it pos) one_is)
+        ∙ ap (mix (mix (mix K seq) pos)) len_is in
+    subst (λ it. Going seq pos payload it left size rest) (sym state)
+      (begins_with seq pos payload left rest size size_is left_is rest_is)
+
+full_word : (bytes : List ℕ) → length bytes ≡ 8 → word bytes ≡ of_little_endian bytes
+unfolding replicate
+full_word bytes full =
+    ap (λ n. of_little_endian (bytes ++ replicate n 0)) (let is : 8 - length bytes ≡ 0 = omega in is)
+      ∙ ap of_little_endian (append-nil bytes)
+
+pub eight : (left : List ℕ) → length left % 8 ≡ 0 → 0 < length left → length (take 8 left) ≡ 8
+eight left whole some = length-take_of_le 8 left omega
+
+pub goes_on : (seq pos : ℕ) (payload : List ℕ) (h : ℕ) (left : List ℕ) (size : ℕ) (rest : List ℕ)
+    (chunk next : List ℕ) (size_next v : ℕ)
+    → Going seq pos payload h left size rest → 0 < length left → chunk ≡ take 8 left → next ≡ drop 8 left → size_next ≡ size
+    → v ≡ of_little_endian chunk → Going seq pos payload (mix h v) next size_next rest
+goes_on seq pos payload h left size rest chunk next size_next v (size_is, whole, is) some chunk_is next_is same v_is =
+    let long : length next ≡ length left - 8 = ap length next_is ∙ length-drop 8 left in
+    let enough : 8 ≤ length left = omega only (whole, some) in
+    let count : length left / 8 ≡ suc (length next / 8) = omega only (long, enough) in
+    let value : word (take 8 (left ++ rest)) ≡ v =
+      ap word (take-append_of_le 8 left rest enough) ∙ full_word (take 8 left) (eight left whole some)
+        ∙ ap of_little_endian (sym chunk_is) ∙ sym v_is in
+    let after : drop 8 (left ++ rest) ≡ next ++ rest =
+      drop-append_of_le 8 left rest enough ∙ ap (λ it. it ++ rest) (sym next_is) in
+    (same ∙ size_is, omega only (long, whole),
+      ap (λ it. mixed (mix h it) (words (length next / 8) (next ++ rest))) (sym value)
+        ∙ ap (λ it. mixed (mix h (word (take 8 (left ++ rest)))) (words (length next / 8) it)) (sym after)
+        ∙ ap (λ n. mixed h (words n (left ++ rest))) (sym count) ∙ is)
+
+pub ends : (seq pos : ℕ) (payload : List ℕ) (h : ℕ) (left : List ℕ) (size : ℕ) (rest last : List ℕ) (v : ℕ)
+    → Going seq pos payload h left size rest → length left ≡ 0 → last ≡ rest ++ drop (length rest) (replicate 8 0)
+    → v ≡ of_little_endian last → mix h v ≡ all_mixed seq pos payload
+ends seq pos payload h left size rest last v (_, _, is) none last_is v_is =
+    let value : v ≡ word rest =
+      v_is ∙ ap of_little_endian (last_is ∙ ap (λ it. rest ++ it) (drop-replicate (length rest) 8 0)) in
+    ap (mix h) value ∙ ap (λ it. mixed h (words 0 (it ++ rest))) (sym (is_nil left none))
+      ∙ ap (λ n. mixed h (words n (left ++ rest))) (let zero_is : 0 ≡ length left / 8 = omega in zero_is) ∙ is

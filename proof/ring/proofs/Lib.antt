@@ -3,18 +3,33 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Numbers
 pub mod Ring
+pub mod Sums
+pub mod Loop
+pub mod State
 
-from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Numbers.Int use TrueIf
+from Rattle.core.specs.Sequences.Slice.Chunks use CuttingExactly, Cuts, Exactly
 from Rattle.core.specs.Numbers.Unsigned use IsPowerOfTwo
 from Rattle.ring.crate.needs use
+    checksum-copy_from_slice-allowed-goal, checksum-loop-chunk-init-goal, checksum-loop-chunk-preserved-goal,
+    checksum-returns-goal, checksum-returns-clause-position-goal, checksum-returns-clause-sequence-goal,
+    checksum-returns-clause-word-goal, impl-ChildState-from_words-returns-goal, impl-ChildState-to_words-returns-goal,
     impl-Layout-geometry-returns-goal, place-returns-clause-offset-goal, place-returns-clause-reads-goal,
     place-returns-clause-writes-goal
 from Rattle.ring.crate.proofs.Ring use read_whole, write_holds
 from Rattle.ring.crate.proofs.Numbers use by_eight, lowest, made_odd
-from Rattle.ring.specs use Holds, stored
-from RattleGenerated.Prelude use bit_and, length, min, refl, ◌++◌, ◌≡◌
+from Rattle.ring.crate.proofs.Loop use Going, begins, eight, ends, goes_on
+from Rattle.ring.crate.proofs.State use again, both_halves, nothing_else
+from Rattle.ring.crate.proofs.Sums use each_fits, finds_pos, finds_seq, finds_word
+from Rattle.core.specs.Numbers.Int use signed
+from Rattle.ring.specs use Holds, all_mixed, child, finished, folded, stored, sum, told
+from Rattle.ring.types use Exited, K, Running, Signaled
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from native.List use replicate
+from RattleOwnership.References use RefValue
+from RattleGenerated.Prelude use List, None, Option, Some, bit_and, drop, inl, inr, length, min, refl, take, ◌++◌, ◌≡◌
 from native.Bits use bit_and-two-pow-sub-one, two-pow-pos
 from std.Path use ap, subst, sym, ◌∙◌
 
@@ -63,3 +78,128 @@ place-returns-clause-reads known claim memory whole held near there fits =
       (omega only known.requires.mask)
       (known.off.is ∙ masked _ _ _ known.requires.power known.requires.mask)
       known.min.ensures.value fits held near there
+
+-- ---- The sum over a checkpoint
+
+pub checksum-loop-chunk-init {𝓁} : checksum-loop-chunk-init-goal {𝓁}
+checksum-loop-chunk-init known = 
+    begins known.args.seq known.args.pos known.args.payload.now _ _ _
+      known.chunks_exact-words.ensures.value.2 known.chunks_exact-words.ensures.value.1
+      (known.remainder-rest.ensures.value ∙ known.chunks_exact-words.ensures.value.3)
+      known.mix.ensures.value known.mix-2.ensures.value known.mix-h.ensures.value known.len.ensures.value
+
+-- What the iterator does if it still has a chunk, and if it has none.
+one_more : (before after : CuttingExactly ℕ) (chunk : RefValue (List ℕ)) (next : Option (RefValue (List ℕ)))
+    → next ≡ Some chunk → Exactly Cuts before next after → Cuts before.chunks (Some chunk) after.chunks
+one_more before after chunk next is step = (subst (λ it. Exactly Cuts before it after) is step).0
+
+no_more : (before after : CuttingExactly ℕ) (next : Option (RefValue (List ℕ)))
+    → next ≡ None → Exactly Cuts before next after → Cuts before.chunks None after.chunks
+no_more before after next is step = (subst (λ it. Exactly Cuts before it after) is step).0
+
+pub checksum-copy_from_slice-allowed {𝓁} : checksum-copy_from_slice-allowed-goal {𝓁}
+unfolding replicate
+checksum-copy_from_slice-allowed known differ =
+    let step = one_more known.loop-chunk.chunk-iterator known.borrow-next.new _ _ known.in-Some.is known.next.ensures.value.lower in
+    let left = known.loop-chunk.chunk-iterator.chunks.rest in
+    let (size, whole, _) = known.loop-chunk.invariant in
+    absurd (differ (sym (ap length (step.1 ∙ ap (λ n. take n left) size) ∙ eight left whole step.0)))
+
+pub checksum-loop-chunk-preserved {𝓁} : checksum-loop-chunk-preserved-goal {𝓁}
+checksum-loop-chunk-preserved known =
+    let step = one_more known.loop-chunk.chunk-iterator known.borrow-next.new _ _ known.in-Some.is known.next.ensures.value.lower in
+    let left = known.loop-chunk.chunk-iterator.chunks.rest in
+    let size = known.loop-chunk.invariant.0 in
+    subst (λ it. Going known.args.seq known.args.pos known.args.payload.now it known.borrow-next.new.chunks.rest
+        known.borrow-next.new.chunks.size known.remainder-rest.result.now) (sym known.mix-h-2.ensures.value)
+      (goes_on known.args.seq known.args.pos known.args.payload.now known.loop-chunk.h left
+        known.loop-chunk.chunk-iterator.chunks.size known.remainder-rest.result.now known.in-Some.field-0.now
+        known.borrow-next.new.chunks.rest known.borrow-next.new.chunks.size known.from_le_bytes.result
+        known.loop-chunk.invariant step.0 (step.1 ∙ ap (λ n. take n left) size) (step.2.0 ∙ ap (λ n. drop n left) size)
+        step.2.1 (known.from_le_bytes.ensures.value.0 ∙ ap of_little_endian known.copy_from_slice.ensures.value))
+
+summed {𝓁} : checksum-returns-goal {𝓁}
+summed known =
+    let step = no_more known.loop-chunk.chunk-iterator known.borrow-next.new _ known.in-None.is known.next.ensures.value.lower in
+    let rest = known.remainder-rest.result.now in
+    let last : known.borrow-index.new ≡ rest ++ drop (length rest) (replicate 8 0) =
+      known.index.ensures.value.1 ∙ ap (λ it. it ++ drop known.len-2.result (replicate 8 0)) known.copy_from_slice-2.ensures.value
+        ∙ ap (λ n. rest ++ drop n (replicate 8 0)) known.len-2.ensures.value in
+    let state : known.mix-h-3.result ≡ all_mixed known.args.seq known.args.pos known.args.payload.now =
+      known.mix-h-3.ensures.value
+        ∙ ends known.args.seq known.args.pos known.args.payload.now known.loop-chunk.h
+          known.loop-chunk.chunk-iterator.chunks.rest known.loop-chunk.chunk-iterator.chunks.size rest known.borrow-index.new
+          known.from_le_bytes-2.result known.loop-chunk.invariant step.0 last known.from_le_bytes-2.ensures.value.0 in
+    ap (folded 29) (known.wrapping_mul-h.ensures.value ∙ ap (λ it. it * K % 2 ^ 64) known.h.is) ∙ ap finished state
+
+pub checksum-returns {𝓁} : checksum-returns-goal {𝓁}
+checksum-returns known = summed known
+
+pub checksum-returns-clause-word {𝓁} : checksum-returns-clause-word-goal {𝓁}
+checksum-returns-clause-word known other differ same =
+    finds_word known.args.seq known.args.pos known.args.payload.now other
+      (each_fits known.args.payload.now known.ranges.payload-items) differ (same ∙ summed known)
+
+short : {n space : ℕ} → 2 * n < space → space ≡ 2 ^ 64 → n < 2 ^ 64
+short half is = omega
+
+pub checksum-returns-clause-sequence {𝓁} : checksum-returns-clause-sequence-goal {𝓁}
+checksum-returns-clause-sequence known other fits differ same =
+    finds_seq known.args.seq other known.args.pos known.args.payload.now known.ranges.seq fits known.ranges.pos
+      (short known.ranges.payload-length known.wide_words.address_space)
+      (each_fits known.args.payload.now known.ranges.payload-items) differ (same ∙ summed known)
+
+pub checksum-returns-clause-position {𝓁} : checksum-returns-clause-position-goal {𝓁}
+checksum-returns-clause-position known other fits differ same =
+    finds_pos known.args.seq known.args.pos other known.args.payload.now known.ranges.pos fits
+      (short known.ranges.payload-length known.wide_words.address_space)
+      (each_fits known.args.payload.now known.ranges.payload-items) differ (same ∙ summed known)
+
+-- ---- The program's state
+
+pub impl-ChildState-from_words-returns {𝓁} : impl-ChildState-from_words-returns-goal {𝓁}
+impl-ChildState-from_words-returns known = 
+    let number : known.cast_signed-value.result ≡ signed 32 (known.args.status % 2 ^ 32) =
+      known.cast_signed-value.ensures.value ∙ ap (signed 32) (bit_and-two-pow-sub-one 32 known.args.status) in
+    let kind = known.args.status / 2 ^ 32 in
+    let pid = known.args.pid in
+    let same : told kind pid known.cast_signed-value.result ≡ child pid known.args.status = ap (told kind pid) number in
+    elim known.match-status.branch [
+      | inl way ↦ way.value-is ∙ ap (λ it. told it pid known.cast_signed-value.result) (sym way.in_1.is) ∙ same
+      | inr (inl way) ↦ way.value-is ∙ ap (λ it. told it pid known.cast_signed-value.result) (sym way.in_2.is) ∙ same
+      | inr (inr (inl way)) ↦
+          way.value-is ∙ ap (λ it. told it pid known.cast_signed-value.result) (sym way.in_3.is) ∙ same
+      | inr (inr (inr way)) ↦
+          let (one, (two, (three, _))) = way.in_default.is in
+          way.value-is ∙ sym (nothing_else kind pid known.cast_signed-value.result one two three) ∙ same
+    ]
+
+pub impl-ChildState-to_words-returns {𝓁} : impl-ChildState-to_words-returns-goal {𝓁}
+impl-ChildState-to_words-returns known =
+    let number = known.match-self.value-field-2 in
+    let pid = known.match-self.value-field-1 in
+    let kind = known.match-self.value-field-0 in
+    let low : signed 32 known.from.result ≡ number =
+      ap (signed 32) (known.from.ensures.value ∙ known.cast_unsigned.ensures.value)
+        ∙ again number known.ranges-value.value.0 known.ranges-value.value.1 in
+    let small : known.from.result < 2 ^ 32 = omega only (known.from.ensures.value, known.cast_unsigned.range) in
+    let said : told kind pid number ≡ known.args.self =
+      elim known.match-self.branch [
+        | inl way ↦ ap (λ it. told it pid number) way.value-field-0-is ∙ sym way.in-NotStarted.is
+        | inr (inl way) ↦
+            ap (λ it. told it pid number) way.value-field-0-is ∙ ap Running way.value-field-1-is ∙ sym way.in-Running.is
+        | inr (inr (inl way)) ↦
+            ap (λ it. told it pid number) way.value-field-0-is ∙ ap (λ it. Exited it number) way.value-field-1-is
+              ∙ ap (Exited way.in-Exited.pid) way.value-field-2-is ∙ sym way.in-Exited.is
+        | inr (inr (inr way)) ↦
+            ap (λ it. told it pid number) way.value-field-0-is ∙ ap (λ it. Signaled it number) way.value-field-1-is
+              ∙ ap (Signaled way.in-Signaled.pid) way.value-field-2-is ∙ sym way.in-Signaled.is
+      ] in
+    let few : kind < 4 =
+      elim known.match-self.branch [
+        | inl way ↦ omega only way.value-field-0-is
+        | inr (inl way) ↦ omega only way.value-field-0-is
+        | inr (inr (inl way)) ↦ omega only way.value-field-0-is
+        | inr (inr (inr way)) ↦ omega only way.value-field-0-is
+      ] in
+    both_halves kind known.from.result pid number few small low ∙ said

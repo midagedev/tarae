@@ -1,4 +1,5 @@
-//! The ring's arithmetic: which offsets a header can lead to, where bytes go, and which of them are still whole.
+//! The ring's arithmetic: which offsets a header can lead to, where bytes go, which of them are still whole, whether a
+//! checkpoint is, and how the program's state is told.
 
 #![total]
 #![targets("aarch64-macos", "x86_64-linux")]
@@ -10,6 +11,10 @@ use std::io;
 // item tarae-ring/src/layout.rs MIN_RING_BYTES
 // item tarae-ring/src/layout.rs MAX_RING_BYTES
 // item tarae-ring/src/layout.rs MAX_CHECKPOINT_BYTES
+// item tarae-ring/src/ring.rs K
+// item tarae-ring/src/ring.rs CHILD_RUNNING
+// item tarae-ring/src/ring.rs CHILD_EXITED
+// item tarae-ring/src/ring.rs CHILD_SIGNALED
 
 #[derive(Clone, Copy)]
 // item tarae-ring/src/layout.rs Layout
@@ -19,6 +24,9 @@ use std::io;
 
 #[derive(Clone, Copy)]
 // item tarae-ring/src/ring.rs Lapped
+
+#[derive(Clone, Copy)]
+// item tarae-ring/src/ring.rs ChildState
 
 fn invalid(what: &'static str) -> io::Error
 // body tarae-ring/src/layout.rs
@@ -78,3 +86,24 @@ pub(crate) fn slot_to_write(first: u64, second: u64) -> (usize, u64)
     ensures newest { max first second < result.1 }
     ensures keeps { first ≢ second → specs.Keeps first second result.0 result.1 }
 // body tarae-ring/src/place.rs
+
+fn mix(h: u64, v: u64) -> u64
+    ensures { result ≡ specs.mix h v }
+// body tarae-ring/src/ring.rs
+
+fn checksum(seq: u64, pos: u64, payload: &[u8]) -> u64
+    ensures value { result ≡ specs.sum seq pos payload.now }
+    ensures word { (other : List ℕ) → specs.DifferInOneWord payload.now other → specs.sum seq pos other ≢ result }
+    ensures sequence { (other : ℕ) → other < 2 ^ 64 → other ≢ seq → specs.sum other pos payload.now ≢ result }
+    ensures position { (other : ℕ) → other < 2 ^ 64 → other ≢ pos → specs.sum seq other payload.now ≢ result }
+// body tarae-ring/src/ring.rs
+
+impl ChildState {
+    fn to_words(self) -> (u32, u64)
+        ensures { specs.child result.0 result.1 ≡ self }
+    // body tarae-ring/src/ring.rs
+
+    fn from_words(pid: u32, status: u64) -> ChildState
+        ensures { result ≡ specs.child pid status }
+    // body tarae-ring/src/ring.rs
+}

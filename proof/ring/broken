@@ -20,3 +20,21 @@ slot_to_write: newer_slot(second, first) @@ newer_slot(first, second)
 slot_to_write: (1, 0) => 0 @@ (1, 0) => 1
 slot_to_write: | 1).wrapping_add(2) @@ | 1).wrapping_add(1)
 slot_to_write: first.max(second) @@ first
+mix: (h ^ v) @@ (h | v)
+mix: .wrapping_mul(K) @@ .wrapping_mul(K + 1)
+mix: .rotate_left(29) @@ .rotate_right(29)
+checksum: mix(K, seq) @@ mix(K, pos)
+checksum: payload.len() as u64 @@ payload.len() as u64 / 8
+checksum: h = mix(h, u64::from_le_bytes(word)) @@ h = mix(K, u64::from_le_bytes(word))
+checksum: h = mix(h, u64::from_le_bytes(last)) @@ h = mix(K, u64::from_le_bytes(last))
+checksum: last[..rest.len()] @@ last[8 - rest.len()..]
+checksum: h ^= h >> 32; @@ h >>= 32;
+checksum: h ^ (h >> 29) @@ h ^ (h >> 28)
+to_words: (0, 0, 0) @@ (CHILD_RUNNING, 0, 0)
+to_words: (CHILD_EXITED, pid, code) @@ (CHILD_SIGNALED, pid, code)
+to_words: kind << 32 @@ kind << 31
+to_words: value.cast_unsigned() @@ value.cast_unsigned() >> 1
+from_words: 0xffff_ffff @@ 0x7fff_ffff
+from_words: status >> 32 @@ status >> 33
+from_words: ChildState::Signaled { pid, signal: value } @@ ChildState::Exited { pid, code: value }
+from_words: _ => ChildState::NotStarted @@ _ => ChildState::Running { pid }

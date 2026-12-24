@@ -1,9 +1,11 @@
 -- What the contracts in lib.rt.in mean. A position counts every byte ever written, and a place is an offset in the ring.
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.ring.types use Geometry, Layout
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from Rattle.core.specs.Numbers.Int use signed
+from Rattle.ring.types use ChildState, Exited, Geometry, K, Layout, NotStarted, Running, Signaled
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], cond, drop, eqb, length, ltb, not, take, false, true, ◌&&◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌
-from native.List use get_elem?
+    Bool, List, None, Option, Some, [], bit_xor, cond, drop, eqb, length, ltb, not, take, false, true, ◌&&◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ⊤, ℤ
+from native.List use get_elem?, replicate
 
 abbrev pub IsPower : ℕ → Type 0
 IsPower n = (exponent : ℕ) × (n ≡ 2 ^ exponent)
@@ -75,3 +77,64 @@ Keeps first second target writing =
     × (taken first second ≢ Some target)
     × (taken_with first second target writing ≡ taken first second)
     × (taken_with first second target (writing + 1) ≡ Some target)
+
+-- ---- Checkpoints: the sum over one
+
+abbrev pub Word : ℕ → Type 0
+Word n = n < 2 ^ 64
+
+-- Exclusive or, times `K`, turned left by 29 bits.
+abbrev pub turned : ℕ → ℕ
+turned n = n % 2 ^ 35 * 2 ^ 29 + n / 2 ^ 35
+
+abbrev pub mix : (h v : ℕ) → ℕ
+mix h v = turned (bit_xor h v * K % 2 ^ 64)
+
+-- The number that eight bytes are, the lowest first. If there are fewer, zeros follow.
+abbrev pub word : List ℕ → ℕ
+word bytes = of_little_endian (bytes ++ replicate (8 - length bytes) 0)
+
+-- `count` words of 8 bytes, and one more of what is left.
+abbrev pub words : (count : ℕ) → List ℕ → List ℕ
+words zero bytes = [ word bytes ]
+words (suc count) bytes = word (take 8 bytes) ∷ words count (drop 8 bytes)
+
+abbrev pub mixed : (h : ℕ) → List ℕ → ℕ
+mixed h [] = h
+mixed h (v ∷ rest) = mixed (mix h v) rest
+
+abbrev pub folded : (shift n : ℕ) → ℕ
+folded shift n = bit_xor n (n / 2 ^ shift)
+
+abbrev pub finished : ℕ → ℕ
+finished h = folded 29 (folded 32 h * K % 2 ^ 64)
+
+-- The sequence number, the position, the length and then the words, each mixed into what came before it.
+abbrev pub all_mixed : (seq pos : ℕ) (payload : List ℕ) → ℕ
+all_mixed seq pos payload = mixed (mix (mix (mix K seq) pos) (length payload)) (words (length payload / 8) payload)
+
+abbrev pub sum : (seq pos : ℕ) (payload : List ℕ) → ℕ
+sum seq pos payload = finished (all_mixed seq pos payload)
+
+abbrev pub AllBytes : List ℕ → Type 0
+AllBytes [] = ⊤
+AllBytes (byte ∷ rest) = (byte < 256) × AllBytes rest
+
+-- Two payloads of one length that aren't the same, but are before and after some word of 8 bytes.
+abbrev pub DifferInOneWord : (one other : List ℕ) → Type 0
+DifferInOneWord one other =
+    (length one ≡ length other) × (one ≢ other)
+    × AllBytes other
+    × ((index : ℕ) × (take (8 * index) one ≡ take (8 * index) other)
+      × (drop (8 * index + 8) one ≡ drop (8 * index + 8) other))
+
+-- ---- The program's state
+
+-- What the high half of the status word says, with the pid and the number of the low half.
+abbrev pub told : (kind pid : ℕ) (number : ℤ) → ChildState
+told kind pid number =
+    cond (eqb kind 1) (Running pid)
+      (cond (eqb kind 2) (Exited pid number) (cond (eqb kind 3) (Signaled pid number) NotStarted))
+
+abbrev pub child : (pid status : ℕ) → ChildState
+child pid status = told (status / 2 ^ 32) pid (signed 32 (status % 2 ^ 32))

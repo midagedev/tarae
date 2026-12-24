@@ -1,0 +1,268 @@
+-- A sum tells two checkpoints apart that differ in one word: every step of it can be undone.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from Rattle.ring.specs use AllBytes, DifferInOneWord, Word, finished, folded, mix, mixed, sum, turned, word, words
+from Rattle.ring.types use K
+from RattleGenerated.Prelude use List, [], bit_xor, drop, length, min, refl, take, ⊤, Some, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌
+from native.Bits use bit_xor-div-two-pow, bit_xor-lt-two-pow, bit_xor_cancel_left, bit_xor_cancel_right, two-pow-pos
+from native.List use
+    drop-drop, drop-take, get_elem?, length-append, length-drop, length-replicate, length-take, replicate, take-append-drop, take-take
+from native.Nat use div-le_self, div-lt_iff_lt-mul, mod-eq_of_lt, pow-add, mod-mul-mod, mul_assoc, mul-mod-mod, mul-one, pow-suc, pow-zero
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Each step
+
+small : (n : ℕ) → n % 2 ^ 64 < 2 ^ 64
+small n = omega
+
+turned_small : (n : ℕ) → Word n → Word (turned n)
+turned_small n fits = omega
+
+turned_same : (n m : ℕ) → Word n → Word m → turned n ≡ turned m → n ≡ m
+turned_same n m n_fits m_fits same = omega
+
+-- What `K` does, this undoes.
+inverse : ℕ
+inverse = 17428512612931826493
+
+undoes : K * inverse % 2 ^ 64 ≡ 1
+unfolding inverse
+undoes = refl
+
+divided : (n : ℕ) → Word n → n * K % 2 ^ 64 * inverse % 2 ^ 64 ≡ n
+divided n fits =
+    mod-mul-mod (n * K) inverse (2 ^ 64) ∙ ap (λ it. it % 2 ^ 64) (mul_assoc n K inverse)
+      ∙ sym (mul-mod-mod n (K * inverse) (2 ^ 64)) ∙ ap (λ it. n * it % 2 ^ 64) undoes
+      ∙ ap (λ it. it % 2 ^ 64) (mul-one n) ∙ mod-eq_of_lt fits
+
+times_same : (n m : ℕ) → Word n → Word m → n * K % 2 ^ 64 ≡ m * K % 2 ^ 64 → n ≡ m
+times_same n m n_fits m_fits same =
+    sym (divided n n_fits) ∙ ap (λ it. it * inverse % 2 ^ 64) same ∙ divided m m_fits
+
+pub mix_small : (h v : ℕ) → Word (mix h v)
+mix_small h v = turned_small _ (small (bit_xor h v * K))
+
+xor_same : (h g v w : ℕ) → Word h → Word g → Word v → Word w → mix h v ≡ mix g w → bit_xor h v ≡ bit_xor g w
+xor_same h g v w h_fits g_fits v_fits w_fits same =
+    times_same _ _ (bit_xor-lt-two-pow 64 h v h_fits v_fits) (bit_xor-lt-two-pow 64 g w g_fits w_fits)
+      (turned_same _ _ (small (bit_xor h v * K)) (small (bit_xor g w * K)) same)
+
+pub same_value : (h v w : ℕ) → Word h → Word v → Word w → mix h v ≡ mix h w → v ≡ w
+same_value h v w h_fits v_fits w_fits same =
+    sym (bit_xor_cancel_left h v) ∙ ap (bit_xor h) (xor_same h h v w h_fits h_fits v_fits w_fits same)
+      ∙ bit_xor_cancel_left h w
+
+pub same_state : (h g v : ℕ) → Word h → Word g → Word v → mix h v ≡ mix g v → h ≡ g
+same_state h g v h_fits g_fits v_fits same =
+    sym (bit_xor_cancel_right h v) ∙ ap (λ it. bit_xor it v) (xor_same h g v v h_fits g_fits v_fits v_fits same)
+      ∙ bit_xor_cancel_right g v
+
+-- The highest bits stay as they are, and each part gives the one below it.
+folded_same : (shift count n m : ℕ) → n < 2 ^ (shift * count) → m < 2 ^ (shift * count)
+    → folded shift n ≡ folded shift m → n ≡ m
+folded_same shift zero n m n_fits m_fits _ =
+    let one : 2 ^ (shift * 0) ≡ 1 = ap (λ it. 2 ^ it) (let is : shift * 0 ≡ 0 = omega in is) ∙ pow-zero 2 in
+    omega only (one, n_fits, m_fits)
+folded_same shift (suc count) n m n_fits m_fits same =
+    let above = folded_same shift count (n / 2 ^ shift) (m / 2 ^ shift) (less n n_fits) (less m m_fits)
+      (sym (bit_xor-div-two-pow shift n (n / 2 ^ shift)) ∙ ap (λ it. it / 2 ^ shift) same
+        ∙ bit_xor-div-two-pow shift m (m / 2 ^ shift)) in
+    sym (bit_xor_cancel_right n (n / 2 ^ shift)) ∙ ap (λ it. bit_xor it (n / 2 ^ shift)) same
+      ∙ ap (bit_xor (folded shift m)) above ∙ bit_xor_cancel_right m (m / 2 ^ shift)
+  where
+    less : (n : ℕ) → n < 2 ^ (shift * suc count) → n / 2 ^ shift < 2 ^ (shift * count)
+    less n fits = (div-lt_iff_lt-mul {k = 2 ^ shift} {x = n} {y = 2 ^ (shift * count)} (two-pow-pos shift)).1
+      (subst (λ it. n < it)
+        (ap (λ it. 2 ^ it) (let is : shift * suc count ≡ shift * count + shift = omega in is)
+          ∙ pow-add 2 (shift * count) shift) fits)
+
+folded_small : (shift n : ℕ) → Word n → Word (folded shift n)
+folded_small shift n fits = bit_xor-lt-two-pow 64 n (n / 2 ^ shift) fits (omega only (fits, div-le_self n (2 ^ shift)))
+
+pub finished_same : (h g : ℕ) → Word h → Word g → finished h ≡ finished g → h ≡ g
+finished_same h g h_fits g_fits same =
+    folded_same 32 2 h g h_fits g_fits
+      (times_same _ _ (folded_small 32 h h_fits) (folded_small 32 g g_fits)
+        (folded_same 29 3 _ _ (more _ (small (folded 32 h * K))) (more _ (small (folded 32 g * K))) same))
+  where
+    more : (n : ℕ) → n < 2 ^ 64 → n < 2 ^ 87
+    more n fits = omega
+
+-- ---- Bytes and words
+
+lowest_same : (a b r s : ℕ) → a < 256 → b < 256 → a + 256 * r ≡ b + 256 * s → (a ≡ b) × (r ≡ s)
+lowest_same a b r s a_fits b_fits same = (omega, omega)
+
+bytes_same : (one other after : List ℕ) → length one ≡ length other → AllBytes one → AllBytes other
+    → of_little_endian (one ++ after) ≡ of_little_endian (other ++ after) → one ≡ other
+bytes_same [] [] after _ _ _ _ = refl
+bytes_same [] (y ∷ other) after long _ _ _ = absurd omega
+bytes_same (x ∷ one) [] after long _ _ _ = absurd omega
+bytes_same (x ∷ one) (y ∷ other) after long (x_fits, one_fits) (y_fits, other_fits) same =
+    let (first, others) = lowest_same x y (of_little_endian (one ++ after)) (of_little_endian (other ++ after))
+      x_fits y_fits same in
+    ap (λ it. it ∷ one) first ∙ ap (λ it. y ∷ it) (bytes_same one other after omega one_fits other_fits others)
+
+word_same : (one other : List ℕ) → length one ≡ length other → AllBytes one → AllBytes other
+    → word one ≡ word other → one ≡ other
+word_same one other long one_fits other_fits same =
+    bytes_same one other (replicate (8 - length one) 0) long one_fits other_fits
+      (same ∙ ap (λ it. of_little_endian (other ++ replicate (8 - it) 0)) (sym long))
+
+front_fits : (n : ℕ) (bytes : List ℕ) → AllBytes bytes → AllBytes (take n bytes)
+front_fits zero bytes _ = tt
+front_fits (suc n) [] _ = tt
+front_fits (suc n) (x ∷ bytes) (x_fits, fits) = (x_fits, front_fits n bytes fits)
+
+back_fits : (n : ℕ) (bytes : List ℕ) → AllBytes bytes → AllBytes (drop n bytes)
+back_fits zero bytes fits = fits
+back_fits (suc n) [] _ = tt
+back_fits (suc n) (x ∷ bytes) (_, fits) = back_fits n bytes fits
+
+-- Bytes with zeros after them are less than 2 to the number of bits.
+bytes_below : (bytes : List ℕ) (zeros : ℕ) → AllBytes bytes
+    → of_little_endian (bytes ++ replicate zeros 0) < 256 ^ (length bytes + zeros)
+unfolding replicate
+bytes_below [] zero _ = omega (pow-zero 256)
+bytes_below [] (suc zeros) _ = omega (bytes_below [] zeros tt, pow-suc 256 zeros)
+bytes_below (x ∷ bytes) zeros (x_fits, fits) =
+    let long : 256 ^ (suc (length bytes) + zeros) ≡ 256 ^ (length bytes + zeros) * 256 =
+      ap (λ n. 256 ^ n) (let is : suc (length bytes) + zeros ≡ suc (length bytes + zeros) = omega in is)
+        ∙ pow-suc 256 (length bytes + zeros) in
+    omega only (bytes_below bytes zeros fits, long, x_fits)
+
+word_small : (bytes : List ℕ) → length bytes ≤ 8 → AllBytes bytes → Word (word bytes)
+word_small bytes short fits =
+    subst (λ n. word bytes < 256 ^ n) (let is : length bytes + (8 - length bytes) ≡ 8 = omega in is)
+      (bytes_below bytes (8 - length bytes) fits)
+
+pub each_fits : (bytes : List ℕ) → ((at byte : ℕ) → get_elem? bytes at ≡ Some byte → byte < 256) → AllBytes bytes
+each_fits [] _ = tt
+each_fits (x ∷ bytes) fits = (fits 0 x refl, each_fits bytes (λ at byte. fits (suc at) byte))
+
+-- ---- All of them
+
+mixed_small : (h : ℕ) (values : List ℕ) → Word h → Word (mixed h values)
+mixed_small h [] fits = fits
+mixed_small h (v ∷ values) _ = mixed_small (mix h v) values (mix_small h v)
+
+-- The words of a list of bytes, all of them less than 2 ^ 64.
+abbrev AllWords : List ℕ → Type 0
+AllWords [] = ⊤
+AllWords (v ∷ values) = Word v × AllWords values
+
+words_small : (count : ℕ) (bytes : List ℕ) → length bytes ≤ 8 * count + 7 → AllBytes bytes
+    → AllWords (words count bytes)
+words_small zero bytes short fits = (word_small bytes omega fits, tt)
+words_small (suc count) bytes short fits =
+    (word_small (take 8 bytes) (omega (length-take 8 bytes)) (front_fits 8 bytes fits),
+      words_small count (drop 8 bytes) (omega (length-drop 8 bytes)) (back_fits 8 bytes fits))
+
+mixed_same : (h g : ℕ) (values : List ℕ) → Word h → Word g → AllWords values → mixed h values ≡ mixed g values → h ≡ g
+mixed_same h g [] _ _ _ same = same
+mixed_same h g (v ∷ values) h_fits g_fits (v_fits, fits) same =
+    same_state h g v h_fits g_fits v_fits
+      (mixed_same (mix h v) (mix g v) values (mix_small h v) (mix_small g v) fits same)
+
+halves : (one other : List ℕ) → take 8 one ≡ take 8 other → drop 8 one ≡ drop 8 other → one ≡ other
+halves one other front back =
+    sym (take-append-drop 8 one) ∙ ap (λ it. it ++ drop 8 one) front ∙ ap (λ it. take 8 other ++ it) back
+      ∙ take-append-drop 8 other
+
+pub one_word : (count index h : ℕ) (one other : List ℕ) → Word h → length one ≡ length other → length one ≤ 8 * count + 7
+    → AllBytes one → AllBytes other
+    → take (8 * index) one ≡ take (8 * index) other → drop (8 * index + 8) one ≡ drop (8 * index + 8) other
+    → mixed h (words count one) ≡ mixed h (words count other) → one ≡ other
+one_word zero index h one other h_fits long short one_fits other_fits _ _ same =
+    word_same one other long one_fits other_fits
+      (same_value h (word one) (word other) h_fits (word_small one omega one_fits) (word_small other omega other_fits) same)
+one_word (suc count) zero h one other h_fits long short one_fits other_fits _ after same =
+    let after : drop 8 one ≡ drop 8 other = after in
+    let front = take 8 one in
+    let front_other = take 8 other in
+    let below = back_fits 8 other other_fits in
+    let states = mixed_same (mix h (word front)) (mix h (word front_other)) (words count (drop 8 other))
+      (mix_small h (word front)) (mix_small h (word front_other))
+      (words_small count (drop 8 other) (omega (length-drop 8 other)) below)
+      (ap (λ it. mixed (mix h (word front)) (words count it)) (sym after) ∙ same) in
+    let one_front = front_fits 8 one one_fits in
+    let other_front = front_fits 8 other other_fits in
+    let values = same_value h (word front) (word front_other) h_fits
+      (word_small front (omega (length-take 8 one)) one_front)
+      (word_small front_other (omega (length-take 8 other)) other_front) states in
+    halves one other
+      (word_same front front_other (omega (length-take 8 one, length-take 8 other)) one_front other_front values) after
+one_word (suc count) (suc index) h one other h_fits long short one_fits other_fits before after same =
+    halves one other front
+      (one_word count index (mix h (word (take 8 one))) (drop 8 one) (drop 8 other) (mix_small h (word (take 8 one)))
+        (omega (length-drop 8 one, length-drop 8 other)) (omega (length-drop 8 one))
+        (back_fits 8 one one_fits) (back_fits 8 other other_fits) (later one other before) (beyond one other after)
+        (same ∙ ap (λ it. mixed (mix h (word it)) (words count (drop 8 other))) (sym front)))
+  where
+    shorter : (it : List ℕ) → take 8 (take (8 * suc index) it) ≡ take 8 it
+    shorter it = take-take 8 (8 * suc index) it ∙ ap (λ n. take n it) (let is : min 8 (8 * suc index) ≡ 8 = omega in is)
+
+    front : take 8 one ≡ take 8 other
+    front = sym (shorter one) ∙ ap (take 8) before ∙ shorter other
+
+    moved : (it : List ℕ) → drop 8 (take (8 * suc index) it) ≡ take (8 * index) (drop 8 it)
+    moved it = drop-take 8 (8 * suc index) it
+      ∙ ap (λ n. take n (drop 8 it)) (let is : 8 * suc index - 8 ≡ 8 * index = omega in is)
+
+    later : (a b : List ℕ) → take (8 * suc index) a ≡ take (8 * suc index) b
+        → take (8 * index) (drop 8 a) ≡ take (8 * index) (drop 8 b)
+    later a b is = sym (moved a) ∙ ap (drop 8) is ∙ moved b
+
+    further : (it : List ℕ) → drop (8 * index + 8) (drop 8 it) ≡ drop (8 * suc index + 8) it
+    further it = drop-drop (8 * index + 8) 8 it
+      ∙ ap (λ n. drop n it) (let is : 8 + (8 * index + 8) ≡ 8 * suc index + 8 = omega in is)
+
+    beyond : (a b : List ℕ) → drop (8 * suc index + 8) a ≡ drop (8 * suc index + 8) b
+        → drop (8 * index + 8) (drop 8 a) ≡ drop (8 * index + 8) (drop 8 b)
+    beyond a b is = further a ∙ is ∙ sym (further b)
+
+-- ---- The sum
+
+enough : (len : ℕ) → len ≤ 8 * (len / 8) + 7
+enough len = omega
+
+pub finds_word : (seq pos : ℕ) (one other : List ℕ) → AllBytes one → DifferInOneWord one other
+    → sum seq pos other ≢ sum seq pos one
+finds_word seq pos one other one_fits (long, differ, other_fits, (index, before, after)) same =
+    let start = mix (mix (mix K seq) pos) (length one) in
+    let start_fits = mix_small (mix (mix K seq) pos) (length one) in
+    let count = length one / 8 in
+    let there : mixed (mix (mix (mix K seq) pos) (length other)) (words (length other / 8) other)
+        ≡ mixed start (words count other) =
+      ap (λ len. mixed (mix (mix (mix K seq) pos) len) (words (len / 8) other)) (sym long) in
+    differ (one_word count index start one other start_fits long (enough (length one)) one_fits other_fits before after
+      (finished_same _ _ (mixed_small start (words count one) start_fits)
+        (mixed_small start (words count other) start_fits) (sym same ∙ ap finished there)))
+
+-- The state before the words is the same if the sum is.
+same_start : (h g : ℕ) (payload : List ℕ) → Word h → Word g → Word (length payload) → AllBytes payload
+    → finished (mixed (mix h (length payload)) (words (length payload / 8) payload))
+      ≡ finished (mixed (mix g (length payload)) (words (length payload / 8) payload)) → h ≡ g
+same_start h g payload h_fits g_fits short fits same =
+    let len = length payload in
+    let values = words (len / 8) payload in
+    let one = mix_small h len in
+    let two = mix_small g len in
+    same_state h g len h_fits g_fits short
+      (mixed_same (mix h len) (mix g len) values one two (words_small (len / 8) payload (enough len) fits)
+        (finished_same _ _ (mixed_small (mix h len) values one) (mixed_small (mix g len) values two) same))
+
+pub finds_seq : (seq other pos : ℕ) (payload : List ℕ) → Word seq → Word other → Word pos → Word (length payload)
+    → AllBytes payload → other ≢ seq → sum other pos payload ≢ sum seq pos payload
+finds_seq seq other pos payload seq_fits other_fits pos_fits short fits differ same =
+    differ (same_value K other seq omega other_fits seq_fits
+      (same_state (mix K other) (mix K seq) pos (mix_small K other) (mix_small K seq) pos_fits
+        (same_start (mix (mix K other) pos) (mix (mix K seq) pos) payload (mix_small (mix K other) pos)
+          (mix_small (mix K seq) pos) short fits same)))
+
+pub finds_pos : (seq pos other : ℕ) (payload : List ℕ) → Word pos → Word other → Word (length payload)
+    → AllBytes payload → other ≢ pos → sum seq other payload ≢ sum seq pos payload
+finds_pos seq pos other payload pos_fits other_fits short fits differ same =
+    differ (same_value (mix K seq) other pos (mix_small K seq) other_fits pos_fits
+      (same_start (mix (mix K seq) other) (mix (mix K seq) pos) payload (mix_small (mix K seq) other)
+        (mix_small (mix K seq) pos) short fits same))

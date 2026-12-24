@@ -1,0 +1,11 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.ring.crate.given use checksum-given
+from Rattle.ring.crate.proofs.Loop use Going
+
+abbrev pub checksum {𝓁} : checksum-given {𝓁, _}
+checksum = record {
+  loop-chunk = λ now. Going now.args.seq now.args.pos now.args.payload.now now.h now.chunk-iterator.chunks.rest
+      now.chunk-iterator.chunks.size now.rest.now;
+}

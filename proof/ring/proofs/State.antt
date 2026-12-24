@@ -1,0 +1,30 @@
+-- The state of the program, in two words and back.
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Int use greatest, least, signed, unsigned
+from Rattle.ring.specs use child, told
+from Rattle.ring.types use ChildState, NotStarted
+from RattleGenerated.Prelude use bit_or, cond, ltb, pos, refl, true, false, ℤ, ◌≡◌, ◌≢◌, ◌≤ℤ◌
+from RattleIntegers.Integer use difference, negsuc
+from native.Bits use mul-two-pow-bit_or
+from native.Nat use mod-eq_of_lt
+from std.Path use ap, sym, ◌∙◌
+
+pub nothing_else : (kind pid : ℕ) (number : ℤ) → kind ≢ 1 → kind ≢ 2 → kind ≢ 3 → told kind pid number ≡ NotStarted
+nothing_else kind pid number one two three = grind
+
+-- Also for a number below 0.
+pub again : (number : ℤ) → least 32 ≤ℤ number → number ≤ℤ greatest 32 → signed 32 (unsigned 32 number) ≡ number
+again (pos n) low high = grind
+again (negsuc n) low high = grind
+
+pub both_halves : (kind low pid : ℕ) (number : ℤ) → kind < 4 → low < 2 ^ 32 → signed 32 low ≡ number
+    → child pid (bit_or (kind * 2 ^ 32 % 2 ^ 64) low) ≡ told kind pid number
+both_halves kind low pid number few small is =
+    let word : bit_or (kind * 2 ^ 32 % 2 ^ 64) low ≡ kind * 2 ^ 32 + low =
+      ap (λ it. bit_or it low) (let same : kind * 2 ^ 32 % 2 ^ 64 ≡ kind * 2 ^ 32 = omega in same)
+        ∙ mul-two-pow-bit_or 32 kind low small in
+    ap (child pid) word
+      ∙ ap (λ it. told it pid (signed 32 ((kind * 2 ^ 32 + low) % 2 ^ 32)))
+        (let high : (kind * 2 ^ 32 + low) / 2 ^ 32 ≡ kind = omega in high)
+      ∙ ap (λ it. told kind pid (signed 32 it)) (let same : (kind * 2 ^ 32 + low) % 2 ^ 32 ≡ low = omega in same)
+      ∙ ap (told kind pid) is
