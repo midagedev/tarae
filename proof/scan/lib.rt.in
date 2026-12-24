@@ -99,6 +99,10 @@ pub fn dark_report(dark: bool) -> &'static [u8]
 fn text(bytes: &[u8]) -> String
 // body tarae-vt/src/scan.rs
 
+// What it leaves out is proved in proof/snapshot.
+fn without_controls(text: &str) -> String
+// body tarae-vt/src/scan.rs
+
 fn split(text: &[u8]) -> (&[u8], Option<&[u8]>)
     ensures { specs.IsSplit text.now result.0.now (specs.seen result.1) }
 // body tarae-vt/src/scan.rs

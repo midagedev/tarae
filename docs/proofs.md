@@ -51,13 +51,16 @@ A proof of a function also means that it doesn't panic: no index out of range, n
 | `lists::keep`, in tarae-vt | it does what the library's `Vec::retain` promises: the closure is asked about each item once, in order, and exactly those stay for which it said yes, in the order they had. The crates that use it have a stand-in with the same contract |
 | `to_base64`, in tarae-vt | what is written is the base64 of the bytes as RFC 4648 has it. What was written is read back as it was, by what `proof/report` proves of reading: `comes_back` in `proof/base64/proofs/Back.antt`. That a checkpoint puts the message in and takes it out at the right places is tested, not proved |
 | `send_data`, in tarae-vt: how a snapshot sends the bytes of a picture | what the commands carry is together exactly the base64 of the bytes. Each has 4096 characters of it but the last, which has at most as many, and all say that more follows but the last. There is always at least one, also for no bytes, and each is ended. Nothing in a payload can end it: `plain` in `proof/base64/proofs/Sending.antt`. The keys before it, with the format, the size and the number, are tested, not proved |
+| `snapshot::build` and what it calls, in tarae-vt: what a client is sent to draw a screen again | it always ends and doesn't panic, whatever the sizes, the number of rows and the places of the cursors are. What it writes is, from the first byte to the last, characters that are no controls, NUL, LF, CR, SI, and whole sequences of the few kinds in `proof/snapshot/specs/Lib.antt` (`step`): so nothing in a cell or a title can start a sequence, end one or cut one short, and none of the kinds is a query to the terminal, but that a picture's command isn't one was only read. This holds for a dump whose cells and title have no control characters, see below; `build` doesn't look for them itself. That it draws the right screen is tested, not proved |
+| `snapshot::color`, `pen`, `goto`, `designate`, `kitty_keyboard`, `private_mode` | each writes exactly the sequence in `proof/snapshot/specs/Lib.antt`: nothing for a pen that the terminal already has or a mode that is as it should be, and for any other pen `0` first and then every attribute, so what came before makes no difference |
+| `scan::without_controls` | of a title all control characters are left out, also DEL and U+0080 to U+009F, and nothing else |
 | `within`, in tarae-vt: which part of a picture is shown | it is never empty and never reaches outside, whatever the calculation before it gives, and it is the part that was asked for if that is one. That calculation is with floats, and is tested, not proved |
 | `incomplete_utf8_tail`, in tarae-vt | it is not 0 exactly if the last one, two or three bytes begin a character that more bytes can finish, and then it says how many. So where it gives 0, text in UTF-8 is cut between two characters: `cut_between` in `proof/cuts/proofs/Characters.antt`. That `feed` keeps the last three bytes was read, not proved |
 | `dark_report`, `dark_in_report`, in tarae-vt | the two reports are `ESC [ ? 997 ; 1 n` for dark and `ESC [ ? 997 ; 2 n` for light, and exactly these two are read, each as what it says |
 | `mode_value`, `size`, in tarae-vt | a program that asks for a mode by its number gets what that mode is, by the table in `proof/cuts/specs/Lib.antt`, or that there is none. A terminal has at least two columns and one row, and otherwise the size that was asked for |
 | `json::parse` and what it calls | it gives a value exactly if the text is one value of JSON with space around it, with at most 127 arrays and objects within one another, and the value is what the text says: items in their order, and of entries with the same key the last one. Anything else is an error; what the error says is not stated. No text makes it panic. Its scanners also always end. That the parser itself ends is not proved, see below |
 | `Parser::string`, `escape`, `unicode`, `hex4` | a string that the parser accepts is JSON's, and what it gives is that string's text: each byte as itself, each escape as its character, two halves of a surrogate pair as one. All four refuse only what is none |
-| `json::write_string` | what it writes is a string of JSON that stands for exactly this text, whatever comes after it, and there is no control character in it: no line feed and no escape sequence of a terminal. It gives no error of its own. What is added is only said for a formatter without options, as `{}` gives it. That the rest of the writer puts commas, brackets and keys at the right places is tested, not proved |
+| `json::write_string` | what it writes is a string of JSON that stands for exactly this text, whatever comes after it, and no byte in it is below 0x20: there is no line feed in it and no ESC. DEL and U+0080 to U+009F stay as they are, and some terminals take U+009B for the start of a sequence. It gives no error of its own. What is added is only said for a formatter without options, as `{}` gives it. That the rest of the writer puts commas, brackets and keys at the right places is tested, not proved |
 | `Queue`, all of it: what waits for the keeper's socket | what is still to be sent is exactly what was pushed, in order, without what was sent: nothing is lost, doubled or moved, however little the socket takes at a time. Only a size of the terminal is taken back, whole and before any of it is sent, and the count of the bytes that wait is right. Input goes in as frames of `INPUT` that together hold exactly its bytes, in order, each of them no longer than a keeper accepts. That `Link` calls it as it should is tested, not proved |
 | `wire::order`, `sizes`, `count`: what is inside of the frames between the daemon and a keeper | a size, with or without pixels, a signal, also a negative one, and a count are read as they were written. A keeper ignores a kind that it doesn't know and a size or signal of another length, and nothing else. That `Link` and the keeper call these as they should is tested, not proved |
 | `pixels_to_set` in the keeper | after the two frames of a size in pixels the terminal has both the cells and the pixels, whatever it had before; a plain size other than the one remembered sets the pixels to 0; the cells are right after each: `proof/talk/proofs/Told.antt`, a model of the terminal in which setting a size doesn't fail |
@@ -65,7 +68,7 @@ A proof of a function also means that it doesn't panic: no index out of range, n
 | `Parser::number` and what it calls | what it accepts is a number of JSON, and what it gives is worth what the text says: an integer from -2^63 to 2^64 - 1 is exact, but for -0, and anything else is the finite `f64` that is nearest. It refuses only what is none, or is too large for a finite `f64` |
 | `resume::read` and what it calls | no report of OSC 7577 makes it panic, and it always ends. What it accepts ends in the SHA-256 of what stands before it and the token, is at most a minute old or ahead, and names one process, once. A command from it has at most `MAX_ARGUMENTS` words without control characters, and starts with an absolute path or a name that is no option; a report never both sets and clears one. `sha256` is the hash of FIPS 180-4, as `proof/shared/Sha256.antt` writes it down. That nothing is refused that the protocol allows, and that unknown needs are, is tested, not proved |
 
-Each of them was also broken on purpose, in 637 places altogether that `proof/*/broken` lists, and the proof of the
+Each of them was also broken on purpose, in 683 places altogether that `proof/*/broken` lists, and the proof of the
 broken code was refused each time: a contract that says nothing would have let it pass.
 
 ## Assumed
@@ -84,6 +87,12 @@ broken code was refused each time: a contract that says nothing would have let i
 - **That the newest complete checkpoint is also intact.** Which slot to write is decided by the sequence numbers alone,
   while a reader also checks a checksum. If a machine that lost power left the newest slot with a complete number and
   wrong contents, the next checkpoint goes over the older, good one.
+- **What the emulator's library gives to a snapshot.** Its colours, attributes and character sets are written out in
+  `proof/snapshot/lib.rt.in` as they are there. That a cell has no control character, a row's first cell isn't the second
+  half of a character, and a row whose last column a wide character left free has a column was read in the library, and is
+  tested with some input. `core.rs`, which makes the dump, was read: the runs of a row end between two characters, and a
+  region's first row is below 65535. That the title of a dump is what `without_controls` made was read in `scan.rs`. What
+  `picture.rs` writes was read too: for `build` there is a stand-in, whose text is of the kinds named above.
 - **What the ring's reader gives to `Behind`.** `proof/behind` has a stand-in for `Reader` with a contract: what it reads are
   the bytes written at that position, it reads nothing only at the head or without room, it refuses only what was
   overwritten, and the head never goes back. That the real one keeps to it was read in `ring.rs`, not proved.
@@ -95,7 +104,7 @@ broken code was refused each time: a contract that says nothing would have let i
 ## Tested, not proved
 
 What the writer makes of numbers, arrays and objects (against `serde_json`, with random and broken input), what the scanner's
-replies say and which titles, folders and notifications it gives, that a checkpoint brings back what a program and its shell had said (random reports), the snapshots, and the decisions of the keeper, the daemon and the link between them.
+replies say and which titles, folders and notifications it gives, that a checkpoint brings back what a program and its shell had said (random reports), that a snapshot draws the right screen, and the decisions of the keeper, the daemon and the link between them.
 
 ## What stands in the way
 
@@ -107,7 +116,7 @@ replies say and which titles, folders and notifications it gives, that a checkpo
 
 ```sh
 python3 tools/prove.py              # everything in proof/
-python3 tools/prove.py ring         # one of wire, ring, modes, json, token, resume, status, queue, held, filter, draft, paste, behind, talk, loan, attach, keys, base64, report, lists, table, scan, procs, cuts
+python3 tools/prove.py ring         # one of wire, ring, modes, json, token, resume, status, queue, held, filter, draft, paste, behind, talk, loan, attach, keys, base64, report, lists, table, scan, procs, cuts, snapshot
 python3 tools/prove.py --broken     # breaks the code and expects a refusal
 ```
 

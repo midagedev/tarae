@@ -53,28 +53,27 @@ fn is_cluster(cell: &Cell) -> bool {
 impl Writer {
     /// Makes `pen` the current rendition. Always from a full reset, so the output never depends on history.
     fn pen(&mut self, pen: Pen) {
-        const CODES: [(Attrs, &str); 13] = [
-            (Attrs::BOLD, ";1"),
-            (Attrs::DIM, ";2"),
-            (Attrs::ITALIC, ";3"),
-            (Attrs::UNDERLINE, ";4"),
-            (Attrs::BLINK, ";5"),
-            (Attrs::INVERSE, ";7"),
-            (Attrs::HIDDEN, ";8"),
-            (Attrs::STRIKETHROUGH, ";9"),
-            (Attrs::DOUBLE_UNDERLINE, ";4:2"),
-            (Attrs::CURLY_UNDERLINE, ";4:3"),
-            (Attrs::DOTTED_UNDERLINE, ";4:4"),
-            (Attrs::DASHED_UNDERLINE, ";4:5"),
-            (Attrs::OVERLINE, ";53"),
-        ];
         if pen == self.pen {
             return;
         }
         self.pen = pen;
         self.out.push_str("\x1b[0");
         if !pen.attrs.is_empty() {
-            for (attr, code) in &CODES {
+            for (attr, code) in &[
+                (Attrs::BOLD, ";1"),
+                (Attrs::DIM, ";2"),
+                (Attrs::ITALIC, ";3"),
+                (Attrs::UNDERLINE, ";4"),
+                (Attrs::BLINK, ";5"),
+                (Attrs::INVERSE, ";7"),
+                (Attrs::HIDDEN, ";8"),
+                (Attrs::STRIKETHROUGH, ";9"),
+                (Attrs::DOUBLE_UNDERLINE, ";4:2"),
+                (Attrs::CURLY_UNDERLINE, ";4:3"),
+                (Attrs::DOTTED_UNDERLINE, ";4:4"),
+                (Attrs::DASHED_UNDERLINE, ";4:5"),
+                (Attrs::OVERLINE, ";53"),
+            ] {
                 if pen.attrs.contains(*attr) {
                     self.out.push_str(code);
                 }
@@ -127,7 +126,9 @@ impl Writer {
         if end > row.used {
             self.grapheme_clusters(false);
             self.pen(Pen::default());
-            self.out.extend(std::iter::repeat_n(' ', end - row.used));
+            for _ in row.used..end {
+                self.out.push(' ');
+            }
         }
     }
 

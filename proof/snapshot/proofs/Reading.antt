@@ -1,0 +1,247 @@
+-- What a terminal makes of the pieces of a snapshot, one after the other.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Numbers.Decimal use digit, digits_within, of_natural
+from Rattle.core.specs.Text.Char use is_control
+from Rattle.core.specs.Text.Str use between
+from Rattle.core.specs.Text.Utf8 use AreScalars, Encodes, IsScalar, encode, encode_all
+from Rattle.snapshot.specs use
+    All, At, Command, Draws, Ending, Escape, Ground, IsClean, IsPenned, IsPlain, IsWithoutControls, Lead, Number,
+    Opened, Private, Semicolon, Sequence, Slot, Title, TitleLead, Wrong, adds, are_plain, codes, color, csi, designated, designated_in,
+    designation, goto, keyboards, private_mode, reads, renditions, sgr, step, without_controls
+from Rattle.snapshot.types use Ascii, British, Charset, Color, Default, Indexed, LineDrawing, Pen, Rgb, Writer
+from RattleGenerated.Prelude use
+    Bool, List, Some, [], bit_and, cond, drop, eqb, false, inl, inr, ltb, refl, take, true, ◌++◌, ◌∷◌, ◌≡◌
+from std.List use append-nil, append_assoc
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub reads_on : (at : At) (front back : List ℕ) → reads at (front ++ back) ≡ reads (reads at front) back
+reads_on at [] back = refl
+reads_on at (byte ∷ front) back = reads_on (step at byte) front back
+
+-- Two pieces of which the first leaves the terminal where the second begins.
+pub joined : (at : At) (front back : List ℕ) {middle end : At}
+    → reads at front ≡ middle → reads middle back ≡ end → reads at (front ++ back) ≡ end
+joined at front back first second = reads_on at front back ∙ ap (λ it. reads it back) first ∙ second
+
+-- ---- Numbers
+
+-- What a digit does to a terminal that is `before` a number, and to one that is `within` it.
+abbrev IsOpenTo : (before within : At) → Type 0
+IsOpenTo before within = (n : ℕ) → n < 10 → step before (digit n) ≡ within
+
+digits : (before within : At) → IsOpenTo before within → IsOpenTo within within → (fuel n : ℕ) → n ≤ fuel
+    → reads before (digits_within fuel n) ≡ within
+digits _ _ opens _ zero n small = opens n (omega only small)
+digits before within opens stays (suc fuel) n small =
+    by (ltb n 10) (digits before within opens stays fuel (n / 10) (omega only small))
+  where
+    by : (it : Bool) → reads before (digits_within fuel (n / 10)) ≡ within
+        → reads before (cond it [] (digits_within fuel (n / 10)) ++ [ digit (n % 10) ]) ≡ within
+    by true _ = opens (n % 10) omega
+    by false is = joined before (digits_within fuel (n / 10)) [ digit (n % 10) ] is (stays (n % 10) omega)
+
+stays_open : IsOpenTo Sequence Sequence
+stays_open n small = grind only small
+
+pub a_number : (n : ℕ) → reads Sequence (of_natural n) ≡ Sequence
+a_number n = digits Sequence Sequence stays_open stays_open n n omega
+
+-- The one that a sequence begins with.
+first_number : (n : ℕ) → reads Opened (of_natural n) ≡ Sequence
+first_number n = digits Opened Sequence (λ n small. grind only small) stays_open n n omega
+
+number_of_a_mode : (n : ℕ) → reads Private (of_natural n) ≡ Private
+number_of_a_mode n = digits Private Private (λ n small. grind only small) (λ n small. grind only small) n n omega
+
+-- ---- Characters
+
+pub a_character : (c : ℕ) → IsScalar c → is_control c ≡ false → reads Ground (encode c) ≡ Ground
+a_character c scalar plain = grind only (scalar, plain)
+
+pub a_character_of_a_title : (c : ℕ) → IsScalar c → is_control c ≡ false → reads Title (encode c) ≡ Title
+a_character_of_a_title c scalar plain = grind only (scalar, plain)
+
+mod _ (at : At) (one : (c : ℕ) → IsScalar c → is_control c ≡ false → reads at (encode c) ≡ at) where
+  all_of_them : (characters : List ℕ) → AreScalars characters → are_plain characters ≡ true
+      → reads at (encode_all characters) ≡ at
+  all_of_them [] _ _ = refl
+  all_of_them (c ∷ rest) (scalar, scalars) plain =
+      joined at (encode c) (encode_all rest) (one c scalar (grind only plain)) (all_of_them rest scalars (grind only plain))
+
+pub plain_text : (bytes : List ℕ) → IsPlain bytes → IsClean bytes
+plain_text bytes (characters, (scalars, is), plain) =
+    ap (reads Ground) is ∙ all_of_them Ground a_character characters scalars plain
+
+pub plain_title : (bytes : List ℕ) → IsPlain bytes → reads Title bytes ≡ Title
+plain_title bytes (characters, (scalars, is), plain) =
+    ap (reads Title) is ∙ all_of_them Title a_character_of_a_title characters scalars plain
+
+-- ---- Sequences
+
+pub a_goto : (row col : ℕ) → IsClean (goto row col)
+a_goto row col =
+    joined Opened (of_natural (row + 1)) (0x3b ∷ (of_natural (col + 1) ++ [ 0x48 ])) (first_number (row + 1))
+      (joined Sequence (of_natural (col + 1)) [ 0x48 ] (a_number (col + 1)) refl)
+
+pub a_region : (top end : ℕ) → IsClean (csi (of_natural top ++ 0x3b ∷ (of_natural end ++ [ 0x72 ])))
+a_region top end =
+    joined Opened (of_natural top) (0x3b ∷ (of_natural end ++ [ 0x72 ])) (first_number top)
+      (joined Sequence (of_natural end) [ 0x72 ] (a_number end) refl)
+
+pub a_mode : (mode : ℕ) (on initially : Bool) → IsClean (private_mode mode on initially)
+a_mode mode true false = joined Private (of_natural mode) [ 0x68 ] (number_of_a_mode mode) refl
+a_mode mode false true = joined Private (of_natural mode) [ 0x6c ] (number_of_a_mode mode) refl
+a_mode _ true true = refl
+a_mode _ false false = refl
+
+pub some_keyboards : (stack : List ℕ) → IsClean (keyboards stack)
+some_keyboards [] = refl
+some_keyboards (flags ∷ rest) =
+    joined Ground (csi (0x3e ∷ (of_natural flags ++ [ 0x75 ]))) (keyboards rest)
+      (joined Sequence (of_natural flags) [ 0x75 ] (a_number flags) refl) (some_keyboards rest)
+
+pub some_sets : (sets : List Charset) → IsClean (designated sets)
+some_sets sets = from [ 0x28, 0x29, 0x2a, 0x2b ] sets (refl, (refl, (refl, (refl, tt))))
+  where
+    one : (slot : ℕ) (set : Charset) → reads Escape (encode slot) ≡ Slot → IsClean (designation slot set)
+    one _ Ascii _ = refl
+    one slot LineDrawing is = joined Escape (encode slot) [ 0x30 ] is refl
+    one slot British is = joined Escape (encode slot) [ 0x41 ] is refl
+    from : (slots : List ℕ) (sets : List Charset) → All (λ slot. reads Escape (encode slot) ≡ Slot) slots
+        → IsClean (designated_in slots sets)
+    from [] _ _ = refl
+    from (_ ∷ _) [] _ = refl
+    from (slot ∷ slots) (set ∷ sets) (is, are) =
+        joined Ground (designation slot set) (designated_in slots sets) (one slot set is) (from slots sets are)
+
+a_color : (it : Color) (foreground : Bool) → reads Sequence (color it foreground) ≡ Sequence
+a_color Default _ = refl
+a_color (Indexed n) foreground = by (ltb n 8) (ltb n 16)
+  where
+    more : ℕ
+    more = cond foreground 0 10
+    by : (dark bright : Bool)
+        → reads Sequence (cond dark (of_natural (30 + more + n)) (cond bright (of_natural (82 + more + n))
+            (of_natural (38 + more) ++ 0x3b ∷ 0x35 ∷ 0x3b ∷ of_natural n))) ≡ Sequence
+    by true _ = a_number (30 + more + n)
+    by false true = a_number (82 + more + n)
+    by false false =
+        joined Sequence (of_natural (38 + more)) (0x3b ∷ 0x35 ∷ 0x3b ∷ of_natural n) (a_number (38 + more)) (a_number n)
+a_color (Rgb r g b) foreground =
+    let kind = cond foreground 38 48 in
+    joined Sequence (of_natural kind) (0x3b ∷ 0x32 ∷ 0x3b ∷ (of_natural r ++ 0x3b ∷ (of_natural g ++ 0x3b ∷ of_natural b)))
+      (a_number kind)
+      (joined Sequence (of_natural r) (0x3b ∷ (of_natural g ++ 0x3b ∷ of_natural b)) (a_number r)
+        (joined Sequence (of_natural g) (0x3b ∷ of_natural b) (a_number g) (a_number b)))
+
+some_renditions : (left : List (ℕ × List ℕ)) (bits : ℕ) → All (λ it. reads Sequence (0x3b ∷ it.1) ≡ Sequence) left
+    → reads Sequence (renditions left bits) ≡ Sequence
+some_renditions [] _ _ = refl
+some_renditions ((bit, code) ∷ rest) bits (is, are) =
+    joined Sequence (cond (eqb (bit_and bits bit) bit) (0x3b ∷ code) []) (renditions rest bits)
+      (either (eqb (bit_and bits bit) bit)) (some_renditions rest bits are)
+  where
+    either : (it : Bool) → reads Sequence (cond it (0x3b ∷ code) []) ≡ Sequence
+    either true = is
+    either false = refl
+
+pub a_pen : (pen : Pen) → IsClean (sgr pen)
+a_pen pen =
+    let colors = color pen.bg false ++ [ 0x6d ] in
+    joined Sequence (renditions codes pen.attrs.field-0) (color pen.fg true ++ colors)
+      (some_renditions codes pen.attrs.field-0
+        (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, (refl, tt))))))))))))))
+      (joined Sequence (color pen.fg true) colors (a_color pen.fg true)
+        (joined Sequence (color pen.bg false) [ 0x6d ] (a_color pen.bg false) refl))
+
+pub a_title : (title : List ℕ) → IsPlain title → IsClean (0x1b ∷ 0x5d ∷ 0x32 ∷ 0x3b ∷ (title ++ 0x1b ∷ 0x5c ∷ []))
+a_title title plain = joined Title title (0x1b ∷ 0x5c ∷ []) (plain_title title plain) refl
+
+-- ---- What was written so far
+
+pub nothing : {text : List ℕ} → Draws text text
+nothing {text} = ([], refl, sym (append-nil text))
+
+-- One more piece.
+pub with : {start before after : List ℕ} (more : List ℕ) → IsClean more → after ≡ before ++ more
+    → Draws start before → Draws start after
+with {start} more clean is (earlier, was_clean, was) =
+    (earlier ++ more, joined Ground earlier more was_clean clean,
+      is ∙ ap (λ it. it ++ more) was ∙ append_assoc start earlier more)
+
+pub then : {start before after : List ℕ} → Draws before after → Draws start before → Draws start after
+then (more, clean, is) earlier = with more clean is earlier
+
+-- Another name for the same text.
+pub so : {start before after : List ℕ} → after ≡ before → Draws start before → Draws start after
+so {before = before} is earlier = with [] refl (is ∙ sym (append-nil before)) earlier
+
+pub penned : {start : List ℕ} (pen : Pen) (before after : Writer) → IsPenned pen before after
+    → Draws start before.out → Draws start after.out
+penned pen before after (inl (_, is)) earlier = so (ap (λ it. it.out) is) earlier
+penned pen before after (inr (_, is)) earlier = with (sgr pen) (a_pen pen) (ap (λ it. it.out) is) earlier
+
+pub added : {start : List ℕ} {before after : Writer} (more : List ℕ) → IsClean more → after ≡ adds more before
+    → Draws start before.out → Draws start after.out
+added more clean is earlier = with more clean (ap (λ it. it.out) is) earlier
+
+pub moded : {start : List ℕ} {before after : Writer} (mode : ℕ) (on initially : Bool)
+    → after ≡ adds (private_mode mode on initially) before
+    → Draws start before.out → Draws start after.out
+moded mode on initially is earlier = added (private_mode mode on initially) (a_mode mode on initially) is earlier
+
+-- The same for a writer, whose other fields don't matter.
+pub was : {start : List ℕ} {before after : Writer} → after ≡ before → Draws start before.out → Draws start after.out
+was is earlier = so (ap (λ it. it.out) is) earlier
+
+-- ---- Lists
+
+pub All_first : {A : Type 0} {Holds : A → Type 0} (count : ℕ) (all : List A) → All Holds all → All Holds (take count all)
+All_first zero _ _ = tt
+All_first (suc _) [] _ = tt
+All_first (suc count) (_ ∷ rest) (is, are) = (is, All_first count rest are)
+
+pub All_after : {A : Type 0} {Holds : A → Type 0} (count : ℕ) (all : List A) → All Holds all → All Holds (drop count all)
+All_after zero _ are = are
+All_after (suc _) [] _ = tt
+All_after (suc count) (_ ∷ rest) (_, are) = All_after count rest are
+
+pub All_at : {A : Type 0} {Holds : A → Type 0} (all : List A) (index : ℕ) (it : A)
+    → get_elem? all index ≡ Some it → All Holds all → Holds it
+All_at [] _ _ is _ = absurd (grind only is)
+All_at {Holds} (first ∷ _) zero it is (holds, _) = subst Holds (grind only is) holds
+All_at (_ ∷ rest) (suc index) it is (_, are) = All_at rest index it is are
+
+-- ---- What is taken from the text of a row
+
+pub cut_out : (text : List ℕ) (start end : ℕ) → start ≤ end → IsClean (take start text) → IsClean (take end text)
+    → IsClean (between text start end)
+cut_out text start end order first whole =
+    let front : take start (take end text) ≡ take start text = take_take text start end order in
+    let parts : take start (take end text) ++ between text start end ≡ take end text = take_drop start (take end text) in
+    ap (λ it. reads it (between text start end)) (sym first ∙ ap (reads Ground) (sym front))
+      ∙ sym (reads_on Ground (take start (take end text)) (between text start end)) ∙ ap (reads Ground) parts ∙ whole
+  where
+    take_take : (text : List ℕ) (start end : ℕ) → start ≤ end → take start (take end text) ≡ take start text
+    take_take _ zero _ _ = refl
+    take_take [] (suc _) zero _ = refl
+    take_take [] (suc _) (suc _) _ = refl
+    take_take (_ ∷ _) (suc _) zero order = absurd (omega only order)
+    take_take (byte ∷ rest) (suc start) (suc end) order = ap (λ it. byte ∷ it) (take_take rest start end (omega only order))
+    take_drop : (count : ℕ) (all : List ℕ) → take count all ++ drop count all ≡ all
+    take_drop zero _ = refl
+    take_drop (suc _) [] = refl
+    take_drop (suc count) (byte ∷ rest) = ap (λ it. byte ∷ it) (take_drop count rest)
+
+-- ---- A text without its controls
+
+pub kept : (c : ℕ) (rest later : List ℕ) → IsScalar c → IsWithoutControls rest later
+    → IsWithoutControls (encode c ++ rest) (cond (is_control c) [] (encode c) ++ later)
+kept c rest later scalar (characters, (scalars, is), later_is) =
+    (c ∷ characters, ((scalar, scalars), ap (λ it. encode c ++ it) is), by (is_control c))
+  where
+    by : (it : Bool) → cond it [] (encode c) ++ later
+        ≡ encode_all (cond it (without_controls characters) (c ∷ without_controls characters))
+    by true = later_is
+    by false = ap (λ it. encode c ++ it) later_is

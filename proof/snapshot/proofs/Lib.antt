@@ -1,0 +1,427 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Reading
+pub mod Writing
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Text.Char use is_control
+from Rattle.core.specs.Text.Str use between
+from Rattle.core.specs.Text.Utf8 use IsScalar, encode
+from Rattle.snapshot.crate.needs use
+    build-returns-goal, impl-Writer-cell-returns-goal, impl-Writer-cells-loop-cell-preserved-goal,
+    impl-Writer-cursor-cell-requires-goal, impl-Writer-cursor-overflow_sub-start-goal, impl-Writer-cursor-returns-goal,
+    impl-Writer-end_saved_cursor-loop-slot-preserved-goal, impl-Writer-end_saved_cursor-returns-goal,
+    impl-Writer-pen-returns-goal, impl-Writer-row-cells-requires-goal, impl-Writer-row-loop-self-init-goal,
+    impl-Writer-row-loop-self-preserved-goal, impl-Writer-row-loop-to-preserved-goal,
+    impl-Writer-rows-loop-index-init-goal, impl-Writer-rows-loop-index-preserved-goal, impl-Writer-saved_cursor-returns-goal,
+    without_controls-loop-ch-preserved-goal, without_controls-returns-goal
+from Rattle.snapshot.crate.proofs.Reading use
+    All_after, All_at, All_first, a_character, a_goto, a_mode, a_region, a_title, added, cut_out, joined, kept, moded, nothing,
+    penned, plain_text, so, some_keyboards, some_sets, then, was, with
+from Rattle.snapshot.crate.proofs.Writing use switched, wrote
+from Rattle.snapshot.specs use
+    All, Draws, Escape, Ground, IsCell, IsClean, IsCleanIfAny, IsRow, IsRunOf, IsWithoutControls, Slot, StartsWhole,
+    codes, csi, designated, goto, keyboards, private_mode, reads, renditions
+from Rattle.snapshot.types use Cell, CellWidth, Continuation, RowDump, Writer
+from std.List use append-nil, append_assoc
+from RattleGenerated.Prelude use
+    List, None, Some, [], cond, drop, eqb, false, inl, inr, length, refl, take, true, ⊤, ℕ, ◌+◌, ◌++◌,
+    ◌-◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc)
+
+pub impl-Writer-pen-returns {𝓁} : impl-Writer-pen-returns-goal {𝓁}
+impl-Writer-pen-returns known =
+    let bits = known.args.pen.attrs.field-0 in
+    let start = known.args.self.old.out ++ csi (0x30 ∷ []) in
+    let begun : known.borrow-push_str.new ≡ start = known.push_str.ensures.value in
+    let out : known.if-not-is_empty.self-out ≡ start ++ renditions codes bits = elim known.if-not-is_empty.branch [
+      | inl way ↦
+          let left : way.loop-attr.attr-iterator ≡ [] = grind_qf (way.next.ensures.value, way.in-None.is) in
+          way.self-out-is ∙ sym (append-nil way.loop-attr.self-out)
+            ∙ ap (λ it. way.loop-attr.self-out ++ switched it bits) (sym left)
+            ∙ way.loop-attr.invariant
+            ∙ ap (λ it. start ++ switched it bits) way.into_iter.ensures.value
+      | inr way ↦
+          let none : bits ≡ 0 = grind_qf only (known.is_empty.ensures.value, way.if-not-is_empty.is) in
+          way.self-out-is ∙ begun ∙ sym (append-nil start) ∙ ap (λ it. start ++ renditions codes it) (sym none)
+    ] in
+    grind only (out, known.color.ensures.value, known.color-2.ensures.value, known.push.ensures.value,
+      known.eq.ensures.value, known.if-eq.is, known.end-self, append_assoc)
+
+pub impl-Writer-cell-returns {𝓁} : impl-Writer-cell-returns-goal {𝓁}
+impl-Writer-cell-returns known =
+    let before = known.args.self.old in
+    let start = before.out in
+    let clustered = known.borrow-grapheme_clusters.new in
+    let mode = private_mode 2027 known.is_cluster.result before.clusters in
+    let one : Draws start clustered.out = with mode (a_mode 2027 known.is_cluster.result before.clusters)
+      (ap (λ it. it.out) known.grapheme_clusters.ensures.value) nothing in
+    let two : Draws start known.if-clusters.self-out = elim known.if-clusters.branch [
+      | inl way ↦ with [ 0 ] refl (way.self-out-is ∙ way.push.ensures.value) one
+      | inr way ↦ so way.self-out-is one
+    ] in
+    let three : Draws start known.borrow-pen.new.out =
+      penned known.args.cell.now.pen (record clustered { out = known.if-clusters.self-out }) known.borrow-pen.new
+        known.pen.ensures.value two in
+    let four : Draws start known.borrow-push-2.new = with (encode known.args.cell.now.ch)
+      (a_character known.args.cell.now.ch (grind only known.ranges.cell-ch-is_char) known.requires.0) known.push-2.ensures.value three in
+    let five : Draws start known.borrow-push_str.new =
+      with known.args.cell.now.combining (plain_text known.args.cell.now.combining known.requires.1)
+        (grind only (known.push_str.ensures.value, known.deref.ensures.value)) four in
+    was known.end-self five
+
+pub impl-Writer-cells-loop-cell-preserved {𝓁} : impl-Writer-cells-loop-cell-preserved-goal {𝓁}
+impl-Writer-cells-loop-cell-preserved known =
+    let (drawn, are) = known.loop-cell.invariant in
+    let next : known.loop-cell.cell-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new =
+      grind only (known.next.ensures.value, known.in-Some.is) in
+    ((elim known.if-not-eq.branch [
+      | inl way ↦ was way.self-is (then way.cell.ensures.value drawn)
+      | inr way ↦ was way.self-is drawn
+    ]), (subst (All IsCell) next are).1)
+
+pub impl-Writer-row-cells-requires {𝓁} : impl-Writer-row-cells-requires-goal {𝓁}
+impl-Writer-row-cells-requires known =
+    let is : known.index.result.now ≡ take known.args.end known.args.row.now.cells =
+      grind only (known.index.ensures.value, known.deref.ensures.value) in
+    subst (All IsCell) (sym is) (All_first known.args.end known.args.row.now.cells known.requires.unnamed-1.0)
+
+pub impl-Writer-row-loop-to-preserved {𝓁} : impl-Writer-row-loop-to-preserved-goal {𝓁}
+impl-Writer-row-loop-to-preserved known =
+    let (drawn, runs, edge, clean) = known.loop-to.invariant in
+    let run = known.in-Some-next.field-0.now in
+    let text = known.in-Some.field-0.text in
+    let next : known.loop-to.to-iterator ≡ run ∷ known.borrow-next.new =
+      grind only (known.next.ensures.value, known.in-Some-next.is) in
+    let (this, later) = subst (All (IsRunOf text)) next runs in
+    let whole : IsClean (take run.0 text) = plain_text (take run.0 text) this.1 in
+    elim known.if-to-at.branch [
+      | inl way ↦
+          let clustered = way.borrow-grapheme_clusters.new in
+          let one : Draws known.args.self.old.out clustered.out =
+            with (private_mode 2027 false known.loop-to.self.clusters) (a_mode 2027 false known.loop-to.self.clusters)
+              (ap (λ it. it.out) way.grapheme_clusters.ensures.value) drawn in
+          let two = penned run.1 clustered way.borrow-pen.new way.pen.ensures.value one in
+          let piece : way.index-then-to-at.result.now ≡ between text known.loop-to.at run.0 =
+            grind only (way.index-then-to-at.ensures.value, way.deref-then-to-at.ensures.value) in
+          let three : Draws known.args.self.old.out way.borrow-push_str.new =
+            with (between text known.loop-to.at run.0)
+              (cut_out text known.loop-to.at run.0 (omega only way.if-to-at.is) clean whole)
+              (way.push_str.ensures.value ∙ ap (λ it. way.borrow-pen.new.out ++ it) piece) two in
+          (was way.self-is three, later, grind only (way.at-is, this.0), ap (λ it. reads Ground (take it text)) way.at-is ∙ whole)
+      | inr way ↦
+          (was way.self-is drawn, later, grind only (way.at-is, edge), ap (λ it. reads Ground (take it text)) way.at-is ∙ clean)
+    ]
+
+pub impl-Writer-row-loop-self-init {𝓁} : impl-Writer-row-loop-self-init-goal {𝓁}
+impl-Writer-row-loop-self-init known =
+    let clustered = known.borrow-grapheme_clusters-then-end-used.new in
+    let one : Draws known.args.self.old.out clustered.out =
+      with (private_mode 2027 false known.loop-to.self.clusters) (a_mode 2027 false known.loop-to.self.clusters)
+        (ap (λ it. it.out) known.grapheme_clusters-then-end-used.ensures.value) known.loop-to.invariant.0 in
+    penned known.default.result clustered known.borrow-pen-then-end-used.new known.pen-then-end-used.ensures.value one
+
+pub impl-Writer-row-loop-self-preserved {𝓁} : impl-Writer-row-loop-self-preserved-goal {𝓁}
+impl-Writer-row-loop-self-preserved known = with [ 0x20 ] refl known.push.ensures.value known.loop-self.invariant
+
+pub impl-Writer-saved_cursor-returns {𝓁} : impl-Writer-saved_cursor-returns-goal {𝓁}
+impl-Writer-saved_cursor-returns known =
+    let start = known.args.self.old.out in
+    let sets = known.args.grid.now.saved_cursor.charsets in
+    let one : Draws start known.if-saved_origin.self-out = elim known.if-saved_origin.branch [
+      | inl way ↦ with (csi [ 0x3f, 0x36, 0x68 ]) refl (way.self-out-is ∙ way.push_str.ensures.value) nothing
+      | inr way ↦ so way.self-out-is nothing
+    ] in
+    added (designated sets) (some_sets sets) known.designate.ensures.value (then known.cursor.ensures.value one)
+
+pub impl-Writer-end_saved_cursor-loop-slot-preserved {𝓁} : impl-Writer-end_saved_cursor-loop-slot-preserved-goal {𝓁}
+impl-Writer-end_saved_cursor-loop-slot-preserved known =
+    let (drawn, slots) = known.loop-slot.invariant in
+    let slot = known.in-Some.field-0.0 in
+    let next : known.loop-slot.slot-iterator.left ≡ slot ∷ known.borrow-next.new.left =
+      grind only (known.next.ensures.value, known.in-Some.is) in
+    let (is, are) = subst (All (λ slot. reads Escape (encode slot) ≡ Slot)) next slots in
+    ((elim known.if-not-eq.branch [
+      | inl way ↦ with (0x1b ∷ (encode slot ++ [ 0x42 ])) (joined Escape (encode slot) [ 0x42 ] is refl)
+          (grind only (way.self-out-is, way.push.ensures.value, way.push-then-not-eq.ensures.value,
+            way.push-then-not-eq-2.ensures.value, append_assoc)) drawn
+      | inr way ↦ so way.self-out-is drawn
+    ]), are)
+
+pub impl-Writer-end_saved_cursor-returns {𝓁} : impl-Writer-end_saved_cursor-returns-goal {𝓁}
+impl-Writer-end_saved_cursor-returns known =
+    let drawn = known.loop-slot.invariant.0 in
+    let one : Draws known.args.self.old.out known.if-saved_origin.self-out = elim known.if-saved_origin.branch [
+      | inl way ↦ with (csi [ 0x3f, 0x36, 0x6c ]) refl (way.self-out-is ∙ way.push_str.ensures.value) drawn
+      | inr way ↦ so way.self-out-is drawn
+    ] in
+    was known.end-self one
+
+pub without_controls-loop-ch-preserved {𝓁} : without_controls-loop-ch-preserved-goal {𝓁}
+without_controls-loop-ch-preserved known = λ later rest.
+    let c = known.in-Some.field-0 in
+    let next : known.loop-ch.ch-iterator ≡ encode c ++ known.borrow-next.new =
+      grind only (known.next.ensures.value, known.in-Some.is) in
+    let scalar : IsScalar c = grind only (known.next.ensures.value, known.in-Some.is) in
+    let whole = known.loop-ch.invariant (cond (is_control c) [] (encode c) ++ later)
+      (subst (λ it. IsWithoutControls it (cond (is_control c) [] (encode c) ++ later)) (sym next)
+        (kept c known.borrow-next.new later scalar rest)) in
+    let out : known.if-not-is_control.out ≡ known.loop-ch.out ++ cond (is_control c) [] (encode c) =
+      elim known.if-not-is_control.branch [
+        | inl way ↦ grind only (way.out-is, way.push.ensures.value, way.if-not-is_control.is, known.is_control.ensures.value)
+        | inr way ↦ grind only (way.out-is, way.if-not-is_control.is, known.is_control.ensures.value, append-nil)
+      ] in
+    subst (IsWithoutControls known.args.text.now)
+      (sym (append_assoc known.loop-ch.out (cond (is_control c) [] (encode c)) later) ∙ ap (λ it. it ++ later) (sym out)) whole
+
+pub without_controls-returns {𝓁} : without_controls-returns-goal {𝓁}
+without_controls-returns known =
+    let ended : known.loop-ch.ch-iterator ≡ [] = grind only (known.next.ensures.value, known.in-None.is) in
+    subst (IsWithoutControls known.args.text.now) (append-nil known.loop-ch.out)
+      (known.loop-ch.invariant [] (subst (λ it. IsWithoutControls it []) (sym ended) ([], (tt, refl), refl)))
+
+-- ---- The cursor
+
+-- The row that the cursor is in is one of the dump's.
+row_of : (rows visible : List RowDump) (from index : ℕ) (row : RowDump) → visible ≡ drop from rows
+    → get_elem? visible index ≡ Some row → All IsRow rows → IsRow row
+row_of rows visible from index row is found are =
+    All_at (drop from rows) index row (ap (λ it. get_elem? it index) (sym is) ∙ found) (All_after from rows are)
+
+-- What is in the first column is not the second one of a character.
+first_is_whole : (cells : List Cell) (cell : Cell) → get_elem? cells 0 ≡ Some cell → StartsWhole cells
+    → cell.width ≢ Continuation
+first_is_whole [] _ is _ = absurd (grind only is)
+first_is_whole (_ ∷ _) _ is whole = grind only (is, whole)
+
+no_less : (col : ℕ) (width : CellWidth) (less : ℕ) → (col ≡ 0 → width ≢ Continuation)
+    → ((width ≡ Continuation) × (less ≡ 1)) ⊎ (less ≡ 0) → less ≤ col
+no_less zero _ _ whole (inl (is, _)) = absurd (whole refl is)
+no_less (suc _) _ _ _ (inl (_, one)) = omega only one
+no_less _ _ _ _ (inr none) = omega only none
+
+pub impl-Writer-cursor-overflow_sub-start {𝓁} : impl-Writer-cursor-overflow_sub-start-goal {𝓁}
+impl-Writer-cursor-overflow_sub-start known =
+    let row = known.in-Some.field-0.now in
+    let hidden = known.len.result - known.args.self.old.screen_rows in
+    let good : IsRow row = row_of known.args.rows.now known.index-visible.result.now hidden known.from.result row
+      (grind only (known.index-visible.ensures.value, known.saturating_sub.ensures.value))
+      (grind only (known.get.ensures.value, known.in-Some.is)) known.requires in
+    let col = known.from-2.result in
+    let cell = known.element-value.value in
+    let here : get_elem? row.cells col ≡ Some cell = grind only (known.element-value.is, known.deref.ensures.value) in
+    let at_first : col ≡ 0 → cell.width ≢ Continuation =
+      λ is. first_is_whole row.cells cell (subst (λ it. get_elem? row.cells it ≡ Some cell) is here) good.1 in
+    no_less col cell.width known.from-else-wrapped.result at_first
+      (grind only (known.from-else-wrapped.ensures.value, known.eq.ensures.value))
+
+pub impl-Writer-cursor-cell-requires {𝓁} : impl-Writer-cursor-cell-requires-goal {𝓁}
+impl-Writer-cursor-cell-requires known =
+    let row = known.in-Some.field-0.now in
+    let hidden = known.len.result - known.args.self.old.screen_rows in
+    let good : IsRow row = row_of known.args.rows.now known.index-visible.result.now hidden known.from.result row
+      (grind only (known.index-visible.ensures.value, known.saturating_sub.ensures.value))
+      (grind only (known.get.ensures.value, known.in-Some.is)) known.requires in
+    All_at row.cells known.start.result known.element-value-2.value
+      (grind only (known.element-value-2.is, known.deref-else-wrapped.ensures.value)) good.0
+
+pub impl-Writer-cursor-returns {𝓁} : impl-Writer-cursor-returns-goal {𝓁}
+impl-Writer-cursor-returns known =
+    let start = known.args.self.old.out in
+    let line = known.line.result in
+    let col = known.from-2.result in
+    let placed : Draws start known.after-match-get.self.out = elim known.after-match-get.branch [
+      | inl it ↦ was it.self-is (elim it.after-if-wrapped.branch [
+        | inl way ↦
+            let one : Draws start way.borrow-push_str.new =
+              with (csi [ 0x3f, 0x37, 0x6c ]) refl way.push_str.ensures.value nothing in
+            let two : Draws start way.borrow-goto.new.out =
+              with (goto line col) (a_goto line col) (ap (λ it. it.out) way.goto.ensures.value) one in
+            let three : Draws start way.borrow-push.new = with (encode 0x3000) refl way.push.ensures.value two in
+            let four : Draws start way.if-autowrap.self-out = elim way.if-autowrap.branch [
+              | inl on ↦ with (csi [ 0x3f, 0x37, 0x68 ]) refl (on.self-out-is ∙ on.push_str-then-autowrap.ensures.value) three
+              | inr off ↦ so off.self-out-is three
+            ] in
+            was way.self-is four
+        | inr way ↦
+            was way.self-is (then way.cell.ensures.value
+              (added (goto line way.start.result) (a_goto line way.start.result) way.goto-else-wrapped.ensures.value nothing))
+      ])
+      | inr way ↦ was way.self-is (added (goto line col) (a_goto line col) way.goto-else-get.ensures.value nothing)
+    ] in
+    penned known.args.cursor.now.pen known.after-match-get.self known.args.self.new known.pen.ensures.value placed
+
+-- ---- The rows
+
+pub impl-Writer-rows-loop-index-init {𝓁} : impl-Writer-rows-loop-index-init-goal {𝓁}
+impl-Writer-rows-loop-index-init known =
+    let start = known.args.self.old.out in
+    let one : Draws start known.borrow-pen.new.out =
+      penned known.default.result known.args.self.old known.borrow-pen.new known.pen.ensures.value nothing in
+    let two : Draws start known.borrow-push_str.new =
+      with (csi (0x48 ∷ csi [ 0x4a ])) refl known.push_str.ensures.value one in
+    let three : Draws start known.borrow-push_str-2.new =
+      with known.send.result.now known.send.ensures.value known.push_str-2.ensures.value two in
+    (three, grind only (known.enumerate.ensures.value, known.iter.ensures.value, known.requires),
+      grind only (known.enumerate.ensures.value, known.iter.ensures.value))
+
+pub impl-Writer-rows-loop-index-preserved {𝓁} : impl-Writer-rows-loop-index-preserved-goal {𝓁}
+impl-Writer-rows-loop-index-preserved known =
+    let start = known.args.self.old.out in
+    let (drawn, rows, counted) = known.loop-index.invariant in
+    let begun : Draws start known.after-match-filter.self.out = elim known.after-match-filter.branch [
+      | inl it ↦ was it.self-is (elim it.if-pushed_wide.branch [
+        | inl way ↦
+            let one : Draws start way.borrow-pen-then-pushed_wide.new.out =
+              penned way.map_or-pen.result known.loop-index.self way.borrow-pen-then-pushed_wide.new
+                way.pen-then-pushed_wide.ensures.value drawn in
+            let two : Draws start way.borrow-push_str-then-pushed_wide.new =
+              with (encode 0x3000 ++ [ 0x0d ]) refl way.push_str-then-pushed_wide.ensures.value one in
+            let three : Draws start way.borrow-pen-then-pushed_wide-2.new.out =
+              penned way.default-then-pushed_wide.result
+                (record way.borrow-pen-then-pushed_wide.new { out = way.borrow-push_str-then-pushed_wide.new })
+                way.borrow-pen-then-pushed_wide-2.new way.pen-then-pushed_wide-2.ensures.value two in
+            let four : Draws start way.borrow-push_str-then-pushed_wide-2.new =
+              with (csi [ 0x32, 0x58 ]) refl way.push_str-then-pushed_wide-2.ensures.value three in
+            was way.self-is four
+        | inr way ↦ was way.self-is drawn
+      ])
+      | inr way ↦ was way.self-is drawn
+    ] in
+    let painted : Draws start known.borrow-row.new.out = then known.row.ensures.value begun in
+    let put : Draws start known.after-match-after_row.self-out = elim known.after-match-after_row.branch [
+      | inl way ↦ with way.in-Some-after_row.field-0.now
+          (subst IsCleanIfAny way.in-Some-after_row.is
+            known.after_row.ensures.value)
+          (way.self-out-is ∙ way.push_str-in-Some.ensures.value) painted
+      | inr way ↦ so way.self-out-is painted
+    ] in
+    let ended : Draws start known.after-if-is_none.self.out = elim known.after-if-is_none.branch [
+      | inl way ↦
+          let plain : Draws start way.if-not-eq-then-not-last.self.out = elim way.if-not-eq-then-not-last.branch [
+            | inl it ↦ was it.self-is (penned it.default-then-not-eq.result
+                (record known.borrow-row.new { out = known.after-match-after_row.self-out }) it.borrow-pen-then-not-eq.new
+                it.pen-then-not-eq.ensures.value put)
+            | inr it ↦ was it.self-is put
+          ] in
+          was way.self-is (with [ 0x0d, 0x0a ] refl way.push_str-then-not-last.ensures.value plain)
+      | inr way ↦ was way.self-is put
+    ] in
+    let next : (known.loop-index.index-iterator.source ≡ known.in-Some.field-0.1.now ∷ known.borrow-next.new.source)
+        × ((known.borrow-next.new.count ≡ known.loop-index.index-iterator.count + 1)
+          ⊎ (known.loop-index.index-iterator.count + 1 ≡ 2 ^ 64)) =
+      grind (known.next.ensures.value, known.in-Some.is, known.wide_words) in
+    (ended, (subst (All IsRow) next.0 rows).1, grind (next, counted, known.ranges, known.wide_words))
+
+-- ---- All of it
+
+-- `CSI ?1049l`, `0m`, `r`, `?6l`, `?7h`, `4l`, `20l`, SI and `ESC ( B`.
+abbrev opening : List ℕ
+opening =
+    csi ([ 0x3f, 0x31, 0x30, 0x34, 0x39, 0x6c ] ++ csi (0x30 ∷ 0x6d ∷ csi (0x72 ∷ csi (0x3f ∷ 0x36 ∷ 0x6c
+      ∷ csi (0x3f ∷ 0x37 ∷ 0x68 ∷ csi (0x34 ∷ 0x6c ∷ csi (0x32 ∷ 0x30 ∷ 0x6c ∷ [ 0x0f, 0x1b, 0x28, 0x42 ])))))))
+
+pub build-returns {𝓁} : build-returns-goal {𝓁}
+build-returns known =
+    let modes = known.args.modes.now in
+    let start = known.new.result in
+    let one : Draws start known.borrow-push_str.new =
+      with opening refl known.push_str.ensures.value nothing in
+    let two : Draws start known.after-match-main_under_alt.writer.out = elim known.after-match-main_under_alt.branch [
+      | inl way ↦
+          let stack = way.deref-in-Some.result.now in
+          let painted : Draws start way.borrow-kitty_keyboard.new.out =
+            added (keyboards stack) (some_keyboards stack) way.kitty_keyboard.ensures.value (then way.rows.ensures.value one) in
+          let entered : Draws start way.borrow-push_str-in-Some.new = with (csi [ 0x3f, 0x31, 0x30, 0x34, 0x39, 0x68 ]) refl
+            way.push_str-in-Some.ensures.value (then way.saved_cursor.ensures.value painted) in
+          was way.writer-is (then way.end_saved_cursor.ensures.value entered)
+      | inr (inl way) ↦
+          let stack = way.deref-then-not-is_empty.result.now in
+          let entered : Draws start way.borrow-push_str-then-not-is_empty.new = with (csi [ 0x3f, 0x31, 0x30, 0x34, 0x39, 0x68 ])
+            refl way.push_str-then-not-is_empty.ensures.value one in
+          let pushed : Draws start way.borrow-kitty_keyboard-then-not-is_empty.new.out = with (keyboards stack)
+            (some_keyboards stack) (ap (λ it. it.out) way.kitty_keyboard-then-not-is_empty.ensures.value) entered in
+          let left : Draws start way.borrow-push_str-then-not-is_empty-2.new = with (csi [ 0x3f, 0x31, 0x30, 0x34, 0x39, 0x6c ])
+            refl way.push_str-then-not-is_empty-2.ensures.value pushed in
+          was way.writer-is left
+      | inr (inr way) ↦ was way.writer-is one
+    ] in
+    let three : Draws start known.borrow-push_str-2.new = with [ 0x1b, 0x37 ] refl known.push_str-2.ensures.value
+      (then known.saved_cursor-2.ensures.value (then known.rows-2.ensures.value two)) in
+    let saved : Draws start known.borrow-end_saved_cursor-2.new.out = then known.end_saved_cursor-2.ensures.value three in
+    let four : Draws start known.after-match-scroll_region.writer-out = elim known.after-match-scroll_region.branch [
+      | inl way ↦
+          let (bytes, fits, is) = wrote way.write!write_fmt.ensures.shows way.write!write_fmt.ensures.passes in
+          let text = csi (of_natural (way.in-Some-scroll_region.field-0.0 + 1)
+            ++ 0x3b ∷ (of_natural way.in-Some-scroll_region.field-0.1 ++ [ 0x72 ])) in
+          let spelled : bytes ≡ text = grind only (append_assoc, fits, way.write!new.ensures.value,
+            way.write!display.ensures.value, way.write!display-in-Some.ensures.value) in
+          with text (a_region (way.in-Some-scroll_region.field-0.0 + 1) way.in-Some-scroll_region.field-0.1)
+            (way.writer-out-is ∙ is ∙ ap (λ it. known.borrow-end_saved_cursor-2.new.out ++ it) spelled) saved
+      | inr way ↦ so way.writer-out-is saved
+    ] in
+    let origin : Draws start known.borrow-private_mode.new.out =
+      with (private_mode 6 modes.origin false) (a_mode 6 modes.origin false)
+        (ap (λ it. it.out) known.private_mode.ensures.value) four in
+    let wraps : Draws start known.borrow-private_mode-2.new.out = moded 7 modes.autowrap true known.private_mode-2.ensures.value origin in
+    let five : Draws start known.if-insert.writer-out = elim known.if-insert.branch [
+      | inl way ↦ with (csi [ 0x34, 0x68 ]) refl (way.writer-out-is ∙ way.push_str-then-insert.ensures.value)
+          (then known.cursor.ensures.value wraps)
+      | inr way ↦ so way.writer-out-is (then known.cursor.ensures.value wraps)
+    ] in
+    let six : Draws start known.if-linefeed_newline.writer-out = elim known.if-linefeed_newline.branch [
+      | inl way ↦ with (csi [ 0x32, 0x30, 0x68 ]) refl (way.writer-out-is ∙ way.push_str-then-linefeed_newline.ensures.value) five
+      | inr way ↦ so way.writer-out-is five
+    ] in
+    let sets = known.args.dump.now.active.cursor.charsets in
+    let seven : Draws start known.borrow-designate.new.out =
+      with (designated sets) (some_sets sets) (ap (λ it. it.out) known.designate.ensures.value) six in
+    let clustered : Draws start known.borrow-grapheme_clusters.new.out =
+      with (private_mode 2027 known.args.dump.now.grapheme_clusters known.borrow-designate.new.clusters)
+        (a_mode 2027 known.args.dump.now.grapheme_clusters known.borrow-designate.new.clusters)
+        (ap (λ it. it.out) known.grapheme_clusters.ensures.value) seven in
+    let keys : Draws start known.borrow-private_mode-3.new.out =
+      moded 1 modes.application_cursor false known.private_mode-3.ensures.value clustered in
+    let eight : Draws start known.if-application_keypad.writer-out = elim known.if-application_keypad.branch [
+      | inl way ↦ with [ 0x1b, 0x3d ] refl (way.writer-out-is ∙ way.push_str-then-application_keypad.ensures.value) keys
+      | inr way ↦ so way.writer-out-is keys
+    ] in
+    let shown : Draws start known.borrow-private_mode-4.new.out =
+      with (private_mode 25 modes.cursor_visible true) (a_mode 25 modes.cursor_visible true)
+        (ap (λ it. it.out) known.private_mode-4.ensures.value) eight in
+    let mouse : Draws start known.borrow-private_mode-9.new.out =
+      moded 1005 modes.mouse_utf8 false known.private_mode-9.ensures.value
+        (moded 1006 modes.mouse_sgr false known.private_mode-8.ensures.value
+          (moded 1003 known.eq-3.result false known.private_mode-7.ensures.value
+            (moded 1002 known.eq-2.result false known.private_mode-6.ensures.value
+              (moded 1000 known.eq.result false known.private_mode-5.ensures.value shown)))) in
+    let reports : Draws start known.borrow-private_mode-13.new.out =
+      moded 2031 modes.color_scheme_reports false known.private_mode-13.ensures.value
+        (moded 2004 modes.bracketed_paste false known.private_mode-12.ensures.value
+          (moded 1004 modes.focus_reporting false known.private_mode-11.ensures.value
+            (moded 1007 modes.alternate_scroll true known.private_mode-10.ensures.value mouse))) in
+    let stack = known.deref-4.result.now in
+    let nine : Draws start known.borrow-kitty_keyboard-2.new.out =
+      added (keyboards stack) (some_keyboards stack) known.kitty_keyboard-2.ensures.value reports in
+    let title = known.args.title.now in
+    let ten : Draws start known.if-not-is_empty-2.writer-out = elim known.if-not-is_empty-2.branch [
+      | inl way ↦
+          let (bytes, fits, is) =
+            wrote way.write!write_fmt-then-not-is_empty.ensures.shows way.write!write_fmt-then-not-is_empty.ensures.passes in
+          let text = 0x1b ∷ 0x5d ∷ 0x32 ∷ 0x3b ∷ (title ++ 0x1b ∷ 0x5c ∷ []) in
+          let spelled : bytes ≡ text = grind only (append_assoc, fits, way.write!new-then-not-is_empty.ensures.value,
+            way.write!display-then-not-is_empty.ensures.value) in
+          with text (a_title title known.requires.unnamed-2)
+            (way.writer-out-is ∙ is ∙ ap (λ it. known.borrow-kitty_keyboard-2.new.out ++ it) spelled) nine
+      | inr way ↦ so way.writer-out-is nine
+    ] in
+    let last : Draws start known.borrow-private_mode-14.new.out =
+      with (private_mode 2026 modes.synchronized_output false) (a_mode 2026 modes.synchronized_output false)
+        (ap (λ it. it.out) known.private_mode-14.ensures.value) ten in
+    ap (reads Ground) (known.into_bytes.ensures.value ∙ last.2 ∙ ap (λ it. it ++ last.0) known.new.ensures.value) ∙ last.1

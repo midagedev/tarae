@@ -279,3 +279,14 @@ fn states_that_were_once_lost() {
             .expect("the same after the tail");
     }
 }
+
+/// Some terminals take U+009C for the end of the title and U+009B for the start of a sequence, also in UTF-8.
+#[test]
+fn a_title_brings_no_control_characters() {
+    let mut term = Terminal::new(10, 2, 0);
+    term.feed("\x1b]2;a\u{9c}b\u{9b}31m\x7f c\x07".as_bytes(), true, 0);
+    assert_eq!(term.title(), "ab31m c");
+    let snapshot = term.snapshot(SnapshotOpts::default());
+    let snapshot = String::from_utf8(snapshot).unwrap();
+    assert!(snapshot.contains("\x1b]2;ab31m c\x1b\\"), "{snapshot:?}");
+}

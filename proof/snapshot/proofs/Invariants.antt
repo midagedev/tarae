@@ -1,0 +1,63 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.snapshot.crate.given use
+    impl-Writer-cells-given, impl-Writer-designate-given, impl-Writer-end_saved_cursor-given,
+    impl-Writer-kitty_keyboard-given, impl-Writer-pen-given, impl-Writer-row-given, impl-Writer-rows-given,
+    without_controls-given
+from Rattle.snapshot.crate.proofs.Writing use switched
+from Rattle.snapshot.specs use
+    All, Draws, Escape, IsCell, IsClean, IsRow, IsRunOf, IsWithoutControls, Slot, adds, csi, designated, designated_in,
+    keyboards, reads
+from Rattle.core.specs.Text.Str use IsBoundary
+from Rattle.core.specs.Text.Utf8 use encode
+from RattleGenerated.Prelude use List, [], length, take, ℕ, ◌+◌, ◌++◌, ◌∷◌, ◌≡◌
+
+-- With what the rest of the list gives, it is what the whole list gives.
+abbrev pub impl-Writer-pen {𝓁} : impl-Writer-pen-given {𝓁, _}
+impl-Writer-pen = record {
+  loop-attr = λ now. now.self.old.out ++ switched now.attr-iterator now.pen.attrs.field-0
+      ≡ (now.args.self.old.out ++ csi (0x30 ∷ [])) ++ switched now.attr-iterator-initial now.pen.attrs.field-0;
+}
+
+abbrev pub impl-Writer-designate {𝓁} : impl-Writer-designate-given {𝓁, _}
+impl-Writer-designate = record {
+  loop-slot = λ now. adds (designated_in now.slot-iterator.left now.slot-iterator.right) now.self.old
+      ≡ adds (designated now.args.cursor.now.charsets) now.args.self.old;
+}
+
+abbrev pub impl-Writer-kitty_keyboard {𝓁} : impl-Writer-kitty_keyboard-given {𝓁, _}
+impl-Writer-kitty_keyboard = record {
+  loop-flags = λ now. adds (keyboards now.flags-iterator) now.self.old
+      ≡ adds (keyboards now.args.stack.now) now.args.self.old;
+}
+
+abbrev pub impl-Writer-cells {𝓁} : impl-Writer-cells-given {𝓁, _}
+impl-Writer-cells = record {
+  loop-cell = λ now. Draws now.args.self.old.out now.self.old.out × All IsCell now.cell-iterator;
+}
+
+-- The text is written up to `at`.
+abbrev pub impl-Writer-row {𝓁} : impl-Writer-row-given {𝓁, _}
+impl-Writer-row = record {
+  loop-to = λ now. Draws now.args.self.old.out now.self.old.out × All (IsRunOf now.row.now.text) now.to-iterator
+      × IsBoundary now.row.now.text now.at × IsClean (take now.at now.row.now.text);
+  loop-self = λ now. Draws now.args.self.old.out now.self.old.out;
+}
+
+abbrev pub impl-Writer-rows {𝓁} : impl-Writer-rows-given {𝓁, _}
+impl-Writer-rows = record {
+  loop-index = λ now. Draws now.args.self.old.out now.self.old.out × All IsRow now.index-iterator.source
+      × (now.index-iterator.count + length now.index-iterator.source ≡ length now.rows.now);
+}
+
+abbrev pub impl-Writer-end_saved_cursor {𝓁} : impl-Writer-end_saved_cursor-given {𝓁, _}
+impl-Writer-end_saved_cursor = record {
+  loop-slot = λ now. Draws now.args.self.old.out now.self.old.out
+      × All (λ slot. reads Escape (encode slot) ≡ Slot) now.slot-iterator.left;
+}
+
+abbrev pub without_controls {𝓁} : without_controls-given {𝓁, _}
+without_controls = record {
+  loop-ch = λ now. (later : List ℕ) → IsWithoutControls now.ch-iterator later → IsWithoutControls now.text.now (now.out ++ later);
+}

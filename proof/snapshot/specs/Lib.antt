@@ -1,0 +1,216 @@
+-- The sequences that a snapshot is made of.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.core.specs.Text.Char use is_control
+from Rattle.core.specs.Text.Str use IsBoundary
+from Rattle.core.specs.Text.Utf8 use Encodes, encode, encode_all
+from Rattle.snapshot.types use
+    Ascii, Attrs, British, Cell, Charset, Color, Continuation, Default, Indexed, LineDrawing, Pen, Rgb, RowDump,
+    ScreenDump, TextRow, Writer
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], bit_and, cond, eqb, false, leb, length, ltb, not, take, true, ⊤, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌,
+    ◌≡◌, ◌≢◌, ◌⊎◌
+from RattleOwnership.References use RefValue
+
+abbrev pub adds : List ℕ → Writer → Writer
+adds more writer = record writer { out = writer.out ++ more }
+
+abbrev pub csi : List ℕ → List ℕ
+csi rest = 0x1b ∷ 0x5b ∷ rest
+
+-- `CSI row ; column H`, which count from 1.
+abbrev pub goto : ℕ → ℕ → List ℕ
+goto row col = csi (of_natural (row + 1) ++ 0x3b ∷ (of_natural (col + 1) ++ [ 0x48 ]))
+
+-- `CSI ? mode h` or `l`, and nothing if it already is as it should be.
+abbrev pub private_mode : ℕ → (on initially : Bool) → List ℕ
+private_mode mode true false = csi (0x3f ∷ (of_natural mode ++ [ 0x68 ]))
+private_mode mode false true = csi (0x3f ∷ (of_natural mode ++ [ 0x6c ]))
+private_mode _ _ _ = []
+
+-- `CSI > flags u` for each.
+abbrev pub keyboards : List ℕ → List ℕ
+keyboards [] = []
+keyboards (flags ∷ rest) = csi (0x3e ∷ (of_natural flags ++ [ 0x75 ])) ++ keyboards rest
+
+-- `ESC slot 0` or `A`. ASCII is what a terminal starts with.
+abbrev pub designation : ℕ → Charset → List ℕ
+designation _ Ascii = []
+designation slot LineDrawing = 0x1b ∷ (encode slot ++ [ 0x30 ])
+designation slot British = 0x1b ∷ (encode slot ++ [ 0x41 ])
+
+-- For each set the slot it is in: `(`, `)`, `*` and `+`.
+abbrev pub designated_in : List ℕ → List Charset → List ℕ
+designated_in (slot ∷ slots) (set ∷ sets) = designation slot set ++ designated_in slots sets
+designated_in _ _ = []
+
+abbrev pub designated : List Charset → List ℕ
+designated = designated_in [ 0x28, 0x29, 0x2a, 0x2b ]
+
+-- 30 to 37 and 90 to 97 for the foreground, and 10 more for the background. Any other is `38;5;n` or `38;2;r;g;b`.
+abbrev pub color : Color → (foreground : Bool) → List ℕ
+color Default _ = []
+color (Indexed n) foreground =
+    let more = cond foreground 0 10 in
+    0x3b ∷ cond (ltb n 8) (of_natural (30 + more + n))
+      (cond (ltb n 16) (of_natural (82 + more + n)) (of_natural (38 + more) ++ 0x3b ∷ 0x35 ∷ 0x3b ∷ of_natural n))
+color (Rgb r g b) foreground =
+    0x3b ∷ (of_natural (cond foreground 38 48)
+      ++ 0x3b ∷ 0x32 ∷ 0x3b ∷ (of_natural r ++ 0x3b ∷ (of_natural g ++ 0x3b ∷ of_natural b)))
+
+abbrev pub has : Attrs → Attrs → Bool
+has these those = eqb (bit_and these.field-0 those.field-0) those.field-0
+
+abbrev pub is_empty : Attrs → Bool
+is_empty these = eqb these.field-0 0
+
+-- The number that switches each of them on, in the order in which they are written.
+abbrev pub codes : List (ℕ × List ℕ)
+codes =
+    (1, [ 0x31 ]) ∷ (2, [ 0x32 ]) ∷ (4, [ 0x33 ]) ∷ (8, [ 0x34 ]) ∷ (2048, [ 0x35 ]) ∷ (16, [ 0x37 ]) ∷ (64, [ 0x38 ])
+      ∷ (32, [ 0x39 ]) ∷ (128, [ 0x34, 0x3a, 0x32 ]) ∷ (256, [ 0x34, 0x3a, 0x33 ]) ∷ (512, [ 0x34, 0x3a, 0x34 ])
+      ∷ (1024, [ 0x34, 0x3a, 0x35 ]) ∷ (4096, [ 0x35, 0x33 ]) ∷ []
+
+abbrev pub renditions : List (ℕ × List ℕ) → (bits : ℕ) → List ℕ
+renditions [] _ = []
+renditions ((bit, code) ∷ rest) bits = cond (eqb (bit_and bits bit) bit) (0x3b ∷ code) [] ++ renditions rest bits
+
+-- `CSI 0`, which puts all of it back, and then what the pen has.
+abbrev pub sgr : Pen → List ℕ
+sgr pen = csi (0x30 ∷ (renditions codes pen.attrs.field-0 ++ (color pen.fg true ++ (color pen.bg false ++ [ 0x6d ]))))
+
+-- Nothing is written for the pen that the terminal has.
+abbrev pub IsPenned : Pen → (before after : Writer) → Type 0
+IsPenned pen before after =
+    ((pen ≡ before.pen) × (after ≡ before))
+    ⊎ ((pen ≢ before.pen) × (after ≡ record before { out = before.out ++ sgr pen; pen = pen }))
+
+-- ---- What the client's terminal makes of it
+
+-- Where a terminal is in what it reads. It is `Wrong` for good after a control character or a sequence that isn't one of
+-- those that a snapshot is made of.
+pub data At : Type 0 where
+  Ground : At
+  -- After 0xc2, with which U+0080 to U+00BF begin. Those up to U+009F are controls.
+  Lead : At
+  Escape : At
+  -- After `CSI`, and after `CSI ?`.
+  Opened : At
+  Private : At
+  Sequence : At
+  Slot : At
+  Number : At
+  Semicolon : At
+  Title : At
+  TitleLead : At
+  Command : At
+  Ending : At
+  Wrong : At
+
+abbrev pub is_among : List ℕ → ℕ → Bool
+is_among [] _ = false
+is_among (first ∷ rest) byte = eqb first byte || is_among rest byte
+
+abbrev pub is_low_control : ℕ → Bool
+is_low_control byte = ltb byte 0x20 || eqb byte 0x7f
+
+abbrev pub in_sequence : ℕ → At
+in_sequence byte =
+    cond (leb 0x30 byte && leb byte 0x3b) Sequence
+      (cond (is_among [ 0x41, 0x47, 0x48, 0x4a, 0x58, 0x68, 0x6c, 0x6d, 0x72, 0x75 ] byte) Ground Wrong)
+
+abbrev pub step : At → ℕ → At
+-- Between sequences there are NUL, LF, CR and SI, and characters.
+step Ground byte =
+    cond (eqb byte 0x1b) Escape
+      (cond (is_among [ 0, 0x0a, 0x0d, 0x0f ] byte) Ground
+        (cond (is_low_control byte) Wrong (cond (eqb byte 0xc2) Lead Ground)))
+step Lead byte = cond (ltb byte 0xa0) Wrong Ground
+-- `ESC 7`, `ESC 8` and `ESC =`, and what begins a longer one.
+step Escape byte =
+    cond (is_among [ 0x37, 0x38, 0x3d ] byte) Ground
+      (cond (eqb byte 0x5b) Opened (cond (is_among [ 0x28, 0x29, 0x2a, 0x2b ] byte) Slot
+        (cond (eqb byte 0x5d) Number (cond (eqb byte 0x5f) Command Wrong))))
+-- `CSI ?`, any of `0123456789:;`, and `h` or `l`: a mode. What else begins so can be a query, as `CSI ? u` is.
+step Opened byte = cond (eqb byte 0x3f) Private (cond (eqb byte 0x3e) Sequence (in_sequence byte))
+step Private byte =
+    cond (leb 0x30 byte && leb byte 0x3b) Private (cond (is_among [ 0x68, 0x6c ] byte) Ground Wrong)
+-- `CSI`, `>` or not, any of `0123456789:;`, and one of `AGHJXhlmru`. None of these is a query.
+step Sequence byte = in_sequence byte
+step Slot byte = cond (is_among [ 0x30, 0x41, 0x42 ] byte) Ground Wrong
+-- `OSC 2 ;`, characters and `ESC \`.
+step Number byte = cond (eqb byte 0x32) Semicolon Wrong
+step Semicolon byte = cond (eqb byte 0x3b) Title Wrong
+step Title byte =
+    cond (eqb byte 0x1b) Ending (cond (is_low_control byte) Wrong (cond (eqb byte 0xc2) TitleLead Title))
+step TitleLead byte = cond (ltb byte 0xa0) Wrong Title
+-- `ESC _`, no controls, and `ESC \`: a picture.
+step Command byte = cond (eqb byte 0x1b) Ending (cond (is_low_control byte) Wrong Command)
+step Ending byte = cond (eqb byte 0x5c) Ground Wrong
+step Wrong _ = Wrong
+
+abbrev pub reads : At → List ℕ → At
+reads at [] = at
+reads at (byte ∷ rest) = reads (step at byte) rest
+
+-- Characters and sequences of these kinds, each of them whole.
+abbrev pub IsClean : List ℕ → Type 0
+IsClean bytes = reads Ground bytes ≡ Ground
+
+abbrev pub IsCleanIfAny : Option (RefValue (List ℕ)) → Type 0
+IsCleanIfAny (Some text) = IsClean text.now
+IsCleanIfAny None = ⊤
+
+abbrev pub Draws : (before after : List ℕ) → Type 0
+Draws before after = (more : List ℕ) × IsClean more × (after ≡ before ++ more)
+
+-- ---- What a dump may hold
+
+abbrev pub All : {A : Type 0} → (A → Type 0) → List A → Type 0
+All _ [] = ⊤
+All Holds (it ∷ rest) = Holds it × All Holds rest
+
+abbrev pub are_plain : List ℕ → Bool
+are_plain [] = true
+are_plain (c ∷ rest) = not (is_control c) && are_plain rest
+
+-- Text in UTF-8, without a control character.
+abbrev pub IsPlain : List ℕ → Type 0
+IsPlain bytes = (characters : List ℕ) × Encodes characters bytes × (are_plain characters ≡ true)
+
+abbrev pub without_controls : List ℕ → List ℕ
+without_controls [] = []
+without_controls (c ∷ rest) = cond (is_control c) (without_controls rest) (c ∷ without_controls rest)
+
+abbrev pub IsWithoutControls : (text result : List ℕ) → Type 0
+IsWithoutControls text result =
+    (characters : List ℕ) × Encodes characters text × (result ≡ encode_all (without_controls characters))
+
+abbrev pub IsCell : Cell → Type 0
+IsCell cell = (is_control cell.ch ≡ false) × IsPlain cell.combining
+
+-- The second column of a character has the first before it.
+abbrev pub StartsWhole : List Cell → Type 0
+StartsWhole [] = ⊤
+StartsWhole (cell ∷ _) = cell.width ≢ Continuation
+
+-- A run ends between two characters, and up to there the text is plain.
+abbrev pub IsRunOf : (text : List ℕ) → (ℕ × Pen) → Type 0
+IsRunOf text (end, _) = IsBoundary text end × IsPlain (take end text)
+
+abbrev pub IsText : TextRow → Type 0
+IsText row = All (IsRunOf row.text) row.runs
+
+abbrev pub width_of : RowDump → ℕ
+width_of row = elim row.text [ Some text ↦ text.cols | None ↦ length row.cells ]
+
+abbrev pub IsRow : RowDump → Type 0
+IsRow row =
+    All IsCell row.cells × StartsWhole row.cells × (elim row.text [ Some text ↦ IsText text | None ↦ ⊤ ])
+      × (row.pushed_wide ≡ true → 1 ≤ width_of row)
+
+abbrev pub IsDump : ScreenDump → Type 0
+IsDump dump =
+    All IsRow dump.active.rows
+      × (elim dump.main_under_alt [ Some main ↦ All IsRow main.rows | None ↦ ⊤ ])
+      × (elim dump.scroll_region [ Some (top, _) ↦ top + 1 < 2 ^ 16 | None ↦ ⊤ ])

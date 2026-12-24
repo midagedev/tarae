@@ -81,6 +81,18 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
+/// What is left of a title goes out again in a snapshot, where some terminals take U+009C for its end and U+009B for the
+/// start of a sequence.
+fn without_controls(text: &str) -> String {
+    let mut out = String::new();
+    for ch in text.chars() {
+        if !ch.is_control() {
+            out.push(ch);
+        }
+    }
+    out
+}
+
 /// `text` up to the first semicolon, and what comes after it if there is one.
 fn split(text: &[u8]) -> (&[u8], Option<&[u8]>) {
     let mut at = 0;
@@ -230,7 +242,7 @@ impl ScanState {
             return;
         };
         match number {
-            b"0" | b"2" => self.set_title(text(rest), sink.out),
+            b"0" | b"2" => self.set_title(without_controls(&text(rest)), sink.out),
             b"7" => {
                 if let Some(cwd) = cwd_from_url(&text(rest))
                     && self.cwd.as_deref() != Some(cwd.as_str())

@@ -1,0 +1,27 @@
+-- What `write!` leaves in a string, and what the list of a loop still gives.
+from Prim.Native.Nat use ℕ
+from Rattle.snapshot.specs use has
+from Rattle.snapshot.types use Attrs
+from Rattle.std.specs.Fmt use AppendsSome, Reports, Text, is_ok
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Result, Some, [], bit_and, cond, eqb, false, refl, true, ◌++◌, ◌∷◌, ◌≡◌, ⊤
+from RattleOwnership.References use RefValue
+from std.Path use sym, ◌∙◌
+
+abbrev pub switched : List (Attrs × RefValue (List ℕ)) → (bits : ℕ) → List ℕ
+switched [] _ = []
+switched ((attr, code) ∷ rest) bits =
+    cond (eqb (bit_and bits attr.field-0) attr.field-0) code.now [] ++ switched rest bits
+
+abbrev pub Wrote : Text → (before after : List ℕ) → Type 0
+Wrote text before after = (bytes : List ℕ) × text bytes × (after ≡ before ++ bytes)
+
+-- Writing to a string can't fail, so all of it was written.
+pub wrote : {Error : Type 0} {result : Result ⊤ Error} {text : Text} {before after : List ℕ}
+    → (true ≡ true → is_ok result ≡ true → true ≡ true → AppendsSome (λ it. Some it) text before after)
+    → (true ≡ true → true ≡ true → Reports (Some false) result)
+    → Wrote text before after
+wrote {result = result} {before = before} shows passes =
+    let fine : is_ok result ≡ true = grind (passes refl refl) in
+    let (bytes, fits, appends) = shows refl fine refl in
+    (bytes, fits, grind (appends before refl))

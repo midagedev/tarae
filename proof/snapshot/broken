@@ -1,0 +1,47 @@
+# FUNCTION: FROM @@ TO, one place of the code and what comes instead. tools/prove.py --broken expects a refusal.
+color: (30, 90, 38) @@ (30, 90, 48)
+color: (40, 100, 48) @@ (30, 100, 48)
+color: + u16::from(index) - 8 @@ + u16::from(index)
+color: index @ 8..=15 @@ index @ 8..=14
+color: {extended};2;{r};{g};{b} @@ {extended};2;{r};{b};{g}
+color: {extended};5;{index} @@ {extended};2;{index}
+pen: pen == self.pen @@ pen.fg == self.pen.fg
+pen: self.pen = pen; @@ self.pen.fg = pen.fg;
+pen: (Attrs::DIM, ";2") @@ (Attrs::DIM, ";3")
+pen: (Attrs::BLINK, ";5") @@ (Attrs::INVERSE, ";5")
+pen: color(&mut self.out, pen.bg, false) @@ color(&mut self.out, pen.bg, true)
+pen: self.out.push('m') @@ self.out.push('n')
+grapheme_clusters: self.private_mode(2027, on, self.clusters) @@ self.private_mode(2027, on, on)
+grapheme_clusters: self.clusters = on; @@ self.clusters = true;
+goto: row + 1, col + 1 @@ col + 1, row + 1
+goto: row + 1, col + 1 @@ row + 1, col
+designate: Charset::LineDrawing => '0' @@ Charset::LineDrawing => 'A'
+designate: ['(', ')', '*', '+'] @@ ['(', ')', '+', '*']
+kitty_keyboard: \x1b[>{flags}u @@ \x1b[<{flags}u
+private_mode: 'h' } else { 'l' @@ 'l' } else { 'h'
+private_mode: \x1b[?{mode} @@ \x1b[>{mode}
+private_mode: on != initially @@ on
+cell: self.out.push('\0') @@ self.out.push('\x07')
+cell: self.out.push(cell.ch) @@ self.out.push('\x1b')
+cells: self.cell(cell) @@ self.out.push('\x1b')
+row: self.out.push(' ') @@ self.out.push('\t')
+row: at = to; @@ at = to + 1;
+row: to > at @@ to != at
+rows: \x1b[H\x1b[J @@ \x1b[H\x1b[
+rows: cols - usize::from(row.pushed_wide) @@ cols - 1 - usize::from(row.pushed_wide)
+rows: filter(|_| cols > 0) @@ filter(|_| cols != 1)
+rows: at + 1) @@ at + 2)
+rows: self.out.push_str("\r\n") @@ self.out.push_str("\r\x0b")
+cursor: \x1b[?7l @@ \x1b?7l
+cursor: here.cells[col].width == @@ here.cells[col].width !=
+cursor: col + 1 == here.cells.len() @@ col <= here.cells.len()
+cursor: top.min(cursor.row) @@ top.max(cursor.row)
+saved_cursor: \x1b[?6h @@ \x1b[?6n
+end_saved_cursor: self.out.push('B') @@ self.out.push('C')
+build: \x1b(B @@ \x1b(
+build: \x1b]2;{title}\x1b\\ @@ \x1b]2;{title}\x07
+build: {end}r @@ {end}n
+build: \x1b[4h @@ \x1b[?4u
+build: \x1b= @@ \x1b>
+without_controls: out.push(ch) @@ out.push(' ')
+without_controls: text.chars() @@ text.trim().chars()
