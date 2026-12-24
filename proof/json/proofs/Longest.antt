@@ -1,0 +1,300 @@
+-- A number is stepped over whole, and a text is one number at most.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use is_nil
+from Rattle.core.specs.Numbers.Decimal use AreDigits, ParsesInteger, ParsesNatural, value_after
+from Rattle.json.crate.proofs.Numbers use IsSignOf
+from Rattle.json.crate.proofs.Reading use ahead, nothing
+from Rattle.json.specs use
+    IsExponent, IsFraction, IsNumber, IsWhole, Reads, SomeDigits, Stands, Takes, digit_next, ends_number, is_digit, is_next,
+    left, starts_with
+from Rattle.json.types use Float, Negative, Number-Type, Parser, Unsigned
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, length, refl, take, true, ◌++◌, ◌∷◌, ◌≡◌,
+    ◌≢◌, ◌⊎◌, ⊤
+from RattleIntegers.Integer use pos, ℤ, ◌+ℤ◌
+from native.List use drop-take, get_elem?, length-append, length-drop, take_left
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+digit_byte : (byte : ℕ) → 48 ≤ byte → byte ≤ 57 → is_digit byte ≡ true
+digit_byte byte low high = grind only (low, high)
+
+pub heads : (one other : ℕ) (more rest : List ℕ) → one ∷ more ≡ other ∷ rest → one ≡ other
+heads one other more rest is = cc only is
+
+pub tails : (one other : ℕ) (more rest : List ℕ) → one ∷ more ≡ other ∷ rest → more ≡ rest
+tails one other more rest is = cc only is
+
+pub yes_no : {it : Bool} → it ≡ true → it ≡ false → ⊥
+yes_no is not = absurd (cc only (is, not))
+
+pub ok_err : {A E : Type 0} {result : Result A E} {value : A} {error : E} → result ≡ Ok value → result ≡ Err error → ⊥
+ok_err ok err = absurd (cc only (ok, err))
+
+-- What a list begins with, if it is digits and then no digit.
+pub same_digits : (one other after rest : List ℕ) → AreDigits one → AreDigits other → digit_next after ≡ false
+    → digit_next rest ≡ false → one ++ after ≡ other ++ rest → (one ≡ other) × (after ≡ rest)
+same_digits [] [] after rest _ _ _ _ is = (refl, is)
+same_digits [] (byte ∷ other) after rest _ ((low, high), _) stop _ is =
+    absurd (yes_no (ap digit_next is ∙ digit_byte byte low high) stop)
+same_digits (byte ∷ one) [] after rest ((low, high), _) _ _ stop is =
+    absurd (yes_no (ap digit_next (sym is) ∙ digit_byte byte low high) stop)
+same_digits (byte ∷ one) (byte_2 ∷ other) after rest (_, digits) (_, digits_2) stop stop_2 is =
+    let there = same_digits one other after rest digits digits_2 stop stop_2 (tails byte byte_2 _ _ is) in
+    (ap (λ list. byte ∷ list) there.0 ∙ ap (λ byte. byte ∷ other) (heads byte byte_2 _ _ is), there.1)
+
+pub no_digit : (list : List ℕ) (at : ℕ) (got : Option ℕ) → got ≡ get_elem? list at
+    → ((byte : ℕ) → got ≡ Some byte → (byte < 48) ⊎ (57 < byte)) → digit_next (drop at list) ≡ false
+no_digit list at None is _ = ap digit_next (nothing list at (sym is))
+no_digit list at (Some byte) is out = ap digit_next (ahead list at byte (sym is)) ∙ outside byte (out byte refl)
+  where
+    outside : (byte : ℕ) → (byte < 48) ⊎ (57 < byte) → is_digit byte ≡ false
+    outside byte (inl small) = grind only small
+    outside byte (inr large) = grind only large
+
+-- The byte that a loop over digits stops at.
+abbrev pub Stopped : Option ℕ → Type 0
+Stopped got = (got ≡ None) ⊎ ((byte : ℕ) × (got ≡ Some byte) × ((byte < 48) ⊎ (57 < byte)))
+
+pub stopped_there : (list : List ℕ) (at : ℕ) (got : Option ℕ) → got ≡ get_elem? list at → Stopped got
+    → digit_next (drop at list) ≡ false
+stopped_there list at got is (inl none) = ap digit_next (nothing list at (sym is ∙ none))
+stopped_there list at got is (inr (byte, some, out)) =
+    no_digit list at got is (λ other here.
+      let same : byte ≡ other = cc only (some, here) in
+      subst (λ it. (it < 48) ⊎ (57 < it)) same out)
+
+pub digits_found : {E : Type 0} (before now : Parser) → Reads AreDigits before now → digit_next (left now) ≡ false
+    → now.at ≢ before.at → Takes {E = E} SomeDigits (λ rest. digit_next rest ≡ false) before (Ok tt) tt now
+digits_found before now (one, at, is, digits) stop moved run rest (some, digits_2) stands stop_2 =
+    (refl, (same_digits one run (left now) rest digits digits_2 stop stop_2 (sym is ∙ stands)).1)
+
+pub digits_missed : (before now : Parser) → Reads AreDigits before now → digit_next (left now) ≡ false
+    → now.at ≡ before.at → (run rest : List ℕ) → SomeDigits run → left before ≡ run ++ rest → digit_next rest ≡ false → ⊥
+digits_missed before now (one, at, is, digits) stop stays run rest (some, digits_2) stands stop_2 =
+    let same = same_digits one run (left now) rest digits digits_2 stop stop_2 (sym is ∙ stands) in
+    some (sym same.0 ∙ is_nil one (omega only (at, stays)))
+
+-- After a 0 comes no other digit.
+pub whole_missed : (list : List ℕ) (byte : ℕ) (more run rest : List ℕ) → list ≡ 48 ∷ byte ∷ more → 48 ≤ byte → byte ≤ 57
+    → IsWhole run → list ≡ run ++ rest → digit_next rest ≡ false → ⊥
+whole_missed list byte more run rest is low high (_, inl zero_only) stands stop =
+    let there = tails 48 48 (byte ∷ more) rest (sym is ∙ stands ∙ ap (λ run. run ++ rest) zero_only) in
+    yes_no (ap digit_next (sym there) ∙ digit_byte byte low high) stop
+whole_missed list byte more [] rest is low high ((some, _), inr _) stands stop = absurd (some refl)
+whole_missed list byte more (first ∷ run) rest is low high (_, inr other) stands stop =
+    let same : 48 ≡ first = heads 48 first (byte ∷ more) (run ++ rest) (sym is ∙ stands) in
+    absurd (grind only (same, other))
+
+-- ---- What may follow a number and its parts
+
+pub after_number : (rest : List ℕ) → ends_number rest ≡ true → (digit_next rest ≡ false) × (is_next 0x2e rest ≡ false)
+after_number [] _ = (refl, refl)
+after_number (byte ∷ rest) ends = (grind only ends, grind only ends)
+
+pub after_fraction : (exponent rest : List ℕ) → IsExponent exponent → ends_number rest ≡ true
+    → (digit_next (exponent ++ rest) ≡ false) × (is_next 0x2e (exponent ++ rest) ≡ false)
+after_fraction exponent rest (inl none) ends =
+    subst (λ it. (digit_next (it ++ rest) ≡ false) × (is_next 0x2e (it ++ rest) ≡ false)) (sym none) (after_number rest ends)
+after_fraction exponent rest (inr (letter, sign, digits, is, which, _, _)) ends =
+    subst (λ it. (digit_next (it ++ rest) ≡ false) × (is_next 0x2e (it ++ rest) ≡ false)) (sym is) (by letter which)
+  where
+    by : (letter : ℕ) → (letter ≡ 101) ⊎ (letter ≡ 69) → (is_digit letter ≡ false) × (eqb letter 0x2e ≡ false)
+    by letter (inl small) = (grind only small, grind only small)
+    by letter (inr large) = (grind only large, grind only large)
+
+pub after_whole : (fraction more : List ℕ) → IsFraction fraction → digit_next more ≡ false
+    → digit_next (fraction ++ more) ≡ false
+after_whole fraction more (inl none) ends = ap (λ it. digit_next (it ++ more)) none ∙ ends
+after_whole fraction more (inr (digits, is, _)) ends = ap (λ it. digit_next (it ++ more)) is
+
+nest : (minus whole fraction exponent rest : List ℕ)
+    → ((((minus ++ whole) ++ fraction) ++ exponent) ++ rest) ≡ minus ++ (whole ++ (fraction ++ (exponent ++ rest)))
+nest minus whole fraction exponent rest =
+    append_assoc ((minus ++ whole) ++ fraction) exponent rest ∙ append_assoc (minus ++ whole) fraction (exponent ++ rest)
+      ∙ append_assoc minus whole (fraction ++ (exponent ++ rest))
+
+-- ---- The parser on a number
+
+abbrev IsMinus : List ℕ → Type 0
+IsMinus minus = (minus ≡ []) ⊎ (minus ≡ 45 ∷ [])
+
+no_minus : (whole more list : List ℕ) → SomeDigits whole → list ≡ whole ++ more → is_next 45 list ≡ false
+no_minus [] more list (some, _) _ = absurd (some refl)
+no_minus (byte ∷ whole) more list (_, ((low, _), _)) is = ap (is_next 45) is ∙ apart low
+  where
+    apart : 48 ≤ byte → eqb byte 45 ≡ false
+    apart low = grind only low
+
+sign_taken : (negative : Bool) (list after minus whole more : List ℕ) → is_next 45 list ≡ negative
+    → (negative ≡ true → list ≡ 45 ∷ after) → (negative ≡ false → after ≡ list) → IsMinus minus → SomeDigits whole
+    → list ≡ minus ++ (whole ++ more) → IsSignOf negative minus × (after ≡ whole ++ more)
+sign_taken true list after minus whole more says takes _ (inl none) digits stands =
+    absurd (yes_no says (no_minus whole more list digits (stands ∙ ap (λ it. it ++ (whole ++ more)) none)))
+sign_taken true list after minus whole more says takes _ (inr some) digits stands =
+    (some, tails 45 45 after (whole ++ more) (sym (takes refl) ∙ stands ∙ ap (λ it. it ++ (whole ++ more)) some))
+sign_taken false list after minus whole more says _ stays (inl none) digits stands =
+    (none, stays refl ∙ stands ∙ ap (λ it. it ++ (whole ++ more)) none)
+sign_taken false list after minus whole more says _ _ (inr some) digits stands =
+    absurd (yes_no (ap (is_next 45) (stands ∙ ap (λ it. it ++ (whole ++ more)) some)) says)
+
+-- The number that stands there in its parts, and where the parser is after the first two.
+abbrev pub Begun : {E : Type 0} (number : Number-Type) (run rest : List ℕ) (negative : Bool) → Result ⊤ E → Parser → Type 0
+Begun number run rest negative result now =
+    (minus whole fraction exponent : List ℕ) × (run ≡ minus ++ whole ++ fraction ++ exponent) × IsSignOf negative minus
+      × IsWhole whole × IsFraction fraction × IsExponent exponent
+      × Stands number run minus whole (fraction ++ exponent) × (result ≡ Ok tt)
+      × (left now ≡ fraction ++ (exponent ++ rest))
+
+pub begun : {E : Type 0} (number : Number-Type) (run rest : List ℕ) (negative : Bool) (start signed now : Parser)
+    (result : Result ⊤ E) → is_next 45 (left start) ≡ negative → (negative ≡ true → left start ≡ 45 ∷ left signed)
+    → (negative ≡ false → signed ≡ start) → Takes IsWhole (λ rest. digit_next rest ≡ false) signed result tt now
+    → IsNumber number run → left start ≡ run ++ rest → ends_number rest ≡ true → Begun number run rest negative result now
+begun number run rest negative start signed now result says takes stays found
+    (minus, whole, fraction, exponent, is, sign, first, second, third, stands) here ends =
+    let more = fraction ++ (exponent ++ rest) in
+    let (sign_is, after) = sign_taken negative (left start) (left signed) minus whole more says takes
+      (λ no. ap left (stays no)) sign first.0
+      (here ∙ ap (λ run. run ++ rest) is ∙ nest minus whole fraction exponent rest) in
+    let there = found whole more first after
+      (after_whole fraction (exponent ++ rest) second (after_fraction exponent rest third ends).0) in
+    (minus, whole, fraction, exponent, is, sign_is, first, second, third, stands, there.0, there.1)
+
+-- What `run` and `other` are, if the same follows them.
+pub same_front : (run other rest after : List ℕ) → run ++ rest ≡ other ++ after → rest ≡ after → run ≡ other
+same_front run other rest after is same =
+    let long : length run ≡ length other =
+      omega only (ap length is, ap length same, length-append run rest, length-append other after) in
+    sym (take_left run rest) ∙ ap (take (length run)) is ∙ ap (λ n. take n (other ++ after)) long ∙ take_left other after
+
+-- ---- One number at most
+
+fits_none : ends_number [] ≡ true
+fits_none = refl
+
+parts_same : (minus whole fraction exponent minus_2 whole_2 fraction_2 exponent_2 : List ℕ)
+    → IsMinus minus → IsWhole whole → IsFraction fraction → IsExponent exponent
+    → IsMinus minus_2 → IsWhole whole_2 → IsFraction fraction_2 → IsExponent exponent_2
+    → minus ++ whole ++ fraction ++ exponent ≡ minus_2 ++ whole_2 ++ fraction_2 ++ exponent_2
+    → (minus ≡ minus_2) × (whole ≡ whole_2) × (fraction ++ exponent ≡ fraction_2 ++ exponent_2)
+parts_same minus whole fraction exponent minus_2 whole_2 fraction_2 exponent_2 sign first second third sign_2 first_2 second_2
+    third_2 is =
+    let more = fraction ++ (exponent ++ []) in
+    let more_2 = fraction_2 ++ (exponent_2 ++ []) in
+    let all : minus ++ (whole ++ more) ≡ minus_2 ++ (whole_2 ++ more_2) =
+      sym (nest minus whole fraction exponent []) ∙ ap (λ run. run ++ []) is
+        ∙ nest minus_2 whole_2 fraction_2 exponent_2 [] in
+    let (sign_same, rest_same) = by sign sign_2 all in
+    let there = same_digits whole whole_2 more more_2 first.0.1 first_2.0.1
+      (after_whole fraction (exponent ++ []) second (after_fraction exponent [] third fits_none).0)
+      (after_whole fraction_2 (exponent_2 ++ []) second_2 (after_fraction exponent_2 [] third_2 fits_none).0) rest_same in
+    (sign_same, there.0,
+      ap (λ it. fraction ++ it) (sym (append-nil exponent)) ∙ there.1 ∙ ap (λ it. fraction_2 ++ it) (append-nil exponent_2))
+  where
+    by : {more more_2 : List ℕ} → IsMinus minus → IsMinus minus_2 → minus ++ (whole ++ more) ≡ minus_2 ++ (whole_2 ++ more_2)
+        → (minus ≡ minus_2) × (whole ++ more ≡ whole_2 ++ more_2)
+    by {more} {more_2} (inl none) (inl none_2) all =
+        (none ∙ sym none_2,
+          ap (λ it. it ++ (whole ++ more)) (sym none) ∙ all ∙ ap (λ it. it ++ (whole_2 ++ more_2)) none_2)
+    by {more} {more_2} (inr some) (inr some_2) all =
+        (some ∙ sym some_2, tails 45 45 (whole ++ more) (whole_2 ++ more_2)
+          (ap (λ it. it ++ (whole ++ more)) (sym some) ∙ all ∙ ap (λ it. it ++ (whole_2 ++ more_2)) some_2))
+    by {more} {more_2} (inl none) (inr some) all =
+        let list = whole ++ more in
+        absurd (yes_no
+          (ap (is_next 45) (ap (λ it. it ++ list) (sym none) ∙ all ∙ ap (λ it. it ++ (whole_2 ++ more_2)) some))
+          (no_minus whole more list first.0 refl))
+    by {more} {more_2} (inr some) (inl none) all =
+        let list = whole_2 ++ more_2 in
+        absurd (yes_no
+          (ap (is_next 45) (ap (λ it. it ++ list) (sym none) ∙ sym all ∙ ap (λ it. it ++ (whole ++ more)) some))
+          (no_minus whole_2 more_2 list first_2.0 refl))
+
+pub no_sign : (minus : List ℕ) → minus ≡ [] → minus ≡ 45 ∷ [] → ⊥
+no_sign minus none some = absurd (cc only (none, some))
+
+negative_same : (one other : ℤ) (n : ℕ) → one +ℤ pos n ≡ pos 0 → other +ℤ pos n ≡ pos 0 → one ≡ other
+negative_same one other n first second = grind only (first, second)
+
+not_zero : (z : ℤ) (n : ℕ) → z +ℤ pos n ≡ pos 0 → n ≡ 0 → z ≡ pos 0
+not_zero z n sum none = grind only (sum, none)
+
+same_stands : (one other : Number-Type) (run minus whole others : List ℕ) → Stands one run minus whole others
+    → Stands other run minus whole others → one ≡ other
+same_stands (Unsigned n) (Unsigned m) run minus whole others (_, _, is, _) (_, _, is_2, _) = ap Unsigned (sym is ∙ is_2)
+same_stands (Unsigned n) (Negative z) run minus whole others (none, _, _, _) (some, _, _, _, _) = absurd (no_sign minus none some)
+same_stands (Unsigned n) (Float x) run minus whole others (none, alone, is, small) (_, _, large) =
+    absurd (omega only ((large alone).0 none, is, small))
+same_stands (Negative z) (Unsigned n) run minus whole others (some, _, _, _, _) (none, _, _, _) = absurd (no_sign minus none some)
+same_stands (Negative z) (Negative y) run minus whole others (_, _, is, _, _) (_, _, is_2, _, _) =
+    ap Negative (negative_same z y (value_after 0 whole) is is_2)
+same_stands (Negative z) (Float x) run minus whole others (some, alone, is, nonzero, small) (_, _, large) =
+    elim ((large alone).1 some) [
+      | inl none ↦ absurd (nonzero (not_zero z (value_after 0 whole) is none))
+      | inr more ↦ absurd (omega only (more, small))
+    ]
+same_stands (Float x) (Unsigned n) run minus whole others (_, _, large) (none, alone, is, small) =
+    absurd (omega only ((large alone).0 none, is, small))
+same_stands (Float x) (Negative z) run minus whole others (_, _, large) (some, alone, is, nonzero, small) =
+    elim ((large alone).1 some) [
+      | inl none ↦ absurd (nonzero (not_zero z (value_after 0 whole) is none))
+      | inr more ↦ absurd (omega only (more, small))
+    ]
+same_stands (Float x) (Float y) run minus whole others (is, _, _) (is_2, _, _) =
+    let same : x ≡ y = cc only (is, is_2) in
+    ap Float same
+
+pub one_number : (one other : Number-Type) (run : List ℕ) → IsNumber one run → IsNumber other run → one ≡ other
+one_number one other run (minus, whole, fraction, exponent, is, sign, first, second, third, stands)
+    (minus_2, whole_2, fraction_2, exponent_2, is_2, sign_2, first_2, second_2, third_2, stands_2) =
+    let (a, b, c) = parts_same minus whole fraction exponent minus_2 whole_2 fraction_2 exponent_2 sign first second third
+      sign_2 first_2 second_2 third_2 (sym is ∙ is_2) in
+    same_stands one other run minus whole (fraction ++ exponent) stands
+      (subst (λ it. Stands other run it whole (fraction ++ exponent)) (sym a)
+        (subst (λ it. Stands other run minus_2 it (fraction ++ exponent)) (sym b)
+          (subst (λ it. Stands other run minus_2 whole_2 it) (sym c) stands_2)))
+
+-- The parser gave a number and stands where the number that is there ends: it is that one.
+pub is_that : {E : Type 0} (number found : Number-Type) (run rest : List ℕ) (before after : Parser)
+    → Reads (IsNumber found) before after → IsNumber number run → left before ≡ run ++ rest → left after ≡ rest
+    → (◌≡◌ {A = Result Number-Type E} (Ok found) (Ok number)) × (left after ≡ rest)
+is_that number found run rest before after (run_2, _, is, fits) reads here ends =
+    let same = same_front run_2 run (left after) rest (sym is ∙ here) ends in
+    (ap Ok (one_number found number run (subst (IsNumber found) same fits) reads), ends)
+
+-- ---- Why the parser refuses none
+
+pub text_is : (text run rest : List ℕ) (from to : ℕ) → from ≤ to → to ≤ length text → drop from text ≡ run ++ rest
+    → drop to text ≡ rest → drop from (take to text) ≡ run
+text_is text run rest from to order fits here ends =
+    let long : to - from ≡ length run =
+      omega only (order, fits, ap length here, ap length ends, length-append run rest, length-drop from text,
+        length-drop to text) in
+    drop-take from to text ∙ ap (λ n. take n (drop from text)) long ∙ ap (take (length run)) here ∙ take_left run rest
+
+pub same_place : (text : List ℕ) (one other : ℕ) → one ≤ length text → other ≤ length text → drop one text ≡ drop other text
+    → one ≡ other
+same_place text one other fits fits_2 is =
+    omega only (fits, fits_2, ap length is, length-drop one text, length-drop other text)
+
+pub both_none : (fraction exponent rest : List ℕ) → fraction ++ exponent ≡ [] → fraction ++ (exponent ++ rest) ≡ rest
+both_none fraction exponent rest none = sym (append_assoc fraction exponent rest) ∙ ap (λ it. it ++ rest) none
+
+only_whole : (minus whole fraction exponent : List ℕ) → fraction ++ exponent ≡ [] → minus ++ whole ++ fraction ++ exponent ≡ minus ++ whole
+only_whole minus whole fraction exponent none =
+    append_assoc (minus ++ whole) fraction exponent ∙ ap (λ it. (minus ++ whole) ++ it) none ∙ append-nil (minus ++ whole)
+
+pub parses_natural : {E : Type 0} (run minus whole fraction exponent : List ℕ) (n : ℕ) (result : Result ℕ E)
+    → run ≡ minus ++ whole ++ fraction ++ exponent → IsWhole whole → Stands (Unsigned n) run minus whole (fraction ++ exponent)
+    → ParsesNatural (2 ^ 64 - 1) run result → result ≡ Ok n
+parses_natural run minus whole fraction exponent n result is ((some, digits), _) (none, alone, worth, small) parses =
+    let same : run ≡ whole = is ∙ only_whole minus whole fraction exponent alone ∙ ap (λ it. it ++ whole) none in
+    (subst (λ it. ParsesNatural (2 ^ 64 - 1) it result) same parses n).1 (inl (some, digits, worth), omega only small)
+
+pub parses_negative : {E : Type 0} (run minus whole fraction exponent : List ℕ) (z : ℤ) (result : Result ℤ E)
+    → run ≡ minus ++ whole ++ fraction ++ exponent → IsWhole whole → Stands (Negative z) run minus whole (fraction ++ exponent)
+    → ParsesInteger (2 ^ 63 - 1) run result → result ≡ Ok z
+parses_negative run minus whole fraction exponent z result is ((some, digits), _) (sign, alone, sum, _, small) parses =
+    let same : run ≡ 45 ∷ whole = is ∙ only_whole minus whole fraction exponent alone ∙ ap (λ it. it ++ whole) sign in
+    (subst (λ it. ParsesInteger (2 ^ 63 - 1) it result) same parses z).1
+      (value_after 0 whole, inr ((whole, refl, (some, digits, refl)), omega only small, sum))

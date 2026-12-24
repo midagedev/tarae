@@ -51,3 +51,22 @@ write_string: text[from..at] @@ text[0..at]
 write_string: usize::from(byte) * 6 @@ usize::from(byte ^ 1) * 6
 write_string: start + 6] @@ start + 5]
 write_string: b'\r' => "\\r" @@ b'\r' => "\\n"
+parse: parser.at == text.len() @@ parser.at <= text.len()
+parse: parser.value(0) @@ parser.value(1)
+parse: Ok(value) @@ Ok(Value::Null)
+word: Ok(value) @@ Ok(Value::Null)
+word: Err("no value") @@ Ok(value)
+value: Value::Bool(true) @@ Value::Bool(false)
+value: self.object(depth + 1) @@ self.object(depth)
+value: Ok(Value::String(self.string()?)) @@ { self.string()?; Ok(Value::Null) }
+array: items.put(self.value(depth)?); @@ self.value(depth)?; items.put(Value::Null);
+array: items.put(self.value(depth)?); @@ items.put(self.value(depth)?); items.reverse();
+array: items.put(self.value(depth)?); @@ if self.eat(b']') { return Ok(Value::Array(items)); } items.put(self.value(depth)?);
+array: if !self.eat(b',') { @@ if self.peek() == Some(b'"') { continue; } if !self.eat(b',') {
+array: self.eat(b',') @@ self.eat(b';')
+object: self.eat(b':') @@ self.eat(b'=')
+object: self.eat(b',') @@ self.eat(b';')
+object: if self.peek() != Some(b'"') { @@ if self.eat(b'}') { return Ok(Value::Object(object)); } if self.peek() != Some(b'"') {
+object: if !self.eat(b',') { @@ if self.peek() == Some(b'"') { continue; } if !self.eat(b',') {
+object: object.insert(key, value); @@ object.insert(key, Value::Null);
+object: object.insert(key, value); @@ let old = object.insert(key.clone(), value); if let Some(old) = old { object.insert(key, old); }

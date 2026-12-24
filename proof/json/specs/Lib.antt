@@ -5,8 +5,10 @@ from Rattle.core.specs.Text.Utf8 use encode
 from Rattle.core.specs.Numbers.Decimal use AreDigits, value_after
 from Rattle.core.specs.Numbers.FloatText use binary64, float_of
 from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.core.specs.Traits.Cmp use text_cmp
+from Rattle.std.specs.Collections.BTree use altered
 from Rattle.std.specs.Fmt use Formatter
-from Rattle.json.types use Float, Negative, Number-Type, Parser, Unsigned
+from Rattle.json.types use Float, MAX_DEPTH, Negative, Number-Type, Parser, Unsigned
 from RattleIntegers.Integer use pos, ◌+ℤ◌
 from RattleGenerated.Prelude use Bool, Err, List, Ok, Option, Result, Some, [], cond, drop, eqb, false, leb, length, ltb, not, true, ◌&&◌, ◌||◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
 from native.List use get_elem?
@@ -65,9 +67,10 @@ IsExponent run =
 -- The text of a number in its parts, and what it stands for: an integer from -2^63 to 2^64 - 1 itself, unless it is -0,
 -- and else the `f64` that is nearest.
 abbrev pub Stands : Number-Type → (run minus whole others : List ℕ) → Type 0
-Stands (Unsigned n) run minus whole others = (minus ≡ []) × (others ≡ []) × (value_after 0 whole ≡ n)
+Stands (Unsigned n) run minus whole others = (minus ≡ []) × (others ≡ []) × (value_after 0 whole ≡ n) × (n < 2 ^ 64)
 Stands (Negative n) run minus whole others =
     (minus ≡ 45 ∷ []) × (others ≡ []) × (n +ℤ pos (value_after 0 whole) ≡ pos 0) × (n ≢ pos 0)
+      × (value_after 0 whole ≤ 2 ^ 63)
 Stands (Float x) run minus whole others =
     (float_of binary64 run ≡ some x) × (is_finite x ≡ true)
       × (others ≡ [] → (minus ≡ [] → 2 ^ 64 ≤ value_after 0 whole)
@@ -160,6 +163,130 @@ Accepts before result after =
     (text rest : List ℕ) → IsString (drop (before.at + 1) before.text.now) text rest
       → (result ≡ Ok text) × (left after ≡ rest)
 
+-- ---- Values
+
+-- What a text of JSON stands for. An object is seen as its entries in the order of their keys, each key once.
+mutual
+  pub data Json : Type 0 where
+    null : Json
+    bool : Bool → Json
+    number : Number-Type → Json
+    string : List ℕ → Json
+    array : Items → Json
+    object : Fields → Json
+
+  pub data Items : Type 0 where
+    no_item : Items
+    item : Json → Items → Items
+
+  pub data Fields : Type 0 where
+    no_field : Fields
+    field : (key : List ℕ) → Json → Fields → Fields
+
+abbrev pub items : List Json → Items
+items [] = no_item
+items (it ∷ rest) = item it (items rest)
+
+abbrev pub fields : List (List ℕ × Json) → Fields
+fields [] = no_field
+fields ((key, it) ∷ rest) = field key it (fields rest)
+
+-- An entry in a map: at its place in the order of the keys, or instead of the one that had this key.
+abbrev pub with_entry : List ℕ × Json → List (List ℕ × Json) → List (List ℕ × Json)
+with_entry (key, it) map = altered (text_cmp key) (Some (key, it)) (Some it) map
+
+-- One entry after the other, so that of those with the same key the last one counts.
+abbrev pub all_onto : (map entries : List (List ℕ × Json)) → List (List ℕ × Json)
+all_onto map [] = map
+all_onto map (first ∷ rest) = all_onto (with_entry first map) rest
+
+abbrev pub is_space : ℕ → Bool
+is_space byte = eqb byte 0x20 || eqb byte 0x09 || eqb byte 0x0a || eqb byte 0x0d
+
+-- What is left after the space that may stand around each of `[ ] { } , :` and around the whole.
+abbrev pub skip : List ℕ → List ℕ
+skip [] = []
+skip (byte ∷ rest) = cond (is_space byte) (skip rest) (byte ∷ rest)
+
+-- The grammar of RFC 8259. `list` begins with this value, and `rest` is what follows it. Arrays and objects in one another
+-- are at most `room`: `[]` needs 1, `[[]]` and `[{}]` need 2.
+mutual
+  pub data IsValue : (room : ℕ) (list : List ℕ) (value : Json) (rest : List ℕ) → Type 0 where
+    is_null : (room : ℕ) (rest : List ℕ) → IsValue room (0x6e ∷ 0x75 ∷ 0x6c ∷ 0x6c ∷ rest) null rest
+    is_true : (room : ℕ) (rest : List ℕ) → IsValue room (0x74 ∷ 0x72 ∷ 0x75 ∷ 0x65 ∷ rest) (bool true) rest
+    is_false : (room : ℕ) (rest : List ℕ) → IsValue room (0x66 ∷ 0x61 ∷ 0x6c ∷ 0x73 ∷ 0x65 ∷ rest) (bool false) rest
+    is_number : (room : ℕ) (it : Number-Type) (run rest : List ℕ) → IsNumber it run → IsValue room (run ++ rest) (number it) rest
+    is_text : (room : ℕ) (list it rest : List ℕ) → IsString list it rest → IsValue room (0x22 ∷ list) (string it) rest
+    empty_array : (room : ℕ) (list rest : List ℕ) → skip list ≡ 0x5d ∷ rest → IsValue (suc room) (0x5b ∷ list) (array no_item) rest
+    full_array : (room : ℕ) (list : List ℕ) (all : List Json) (rest : List ℕ) → IsItems room list all rest
+        → IsValue (suc room) (0x5b ∷ list) (array (items all)) rest
+    empty_object : (room : ℕ) (list rest : List ℕ) → skip list ≡ 0x7d ∷ rest → IsValue (suc room) (0x7b ∷ list) (object no_field) rest
+    full_object : (room : ℕ) (list : List ℕ) (all : List (List ℕ × Json)) (rest : List ℕ) → IsFields room list all rest
+        → IsValue (suc room) (0x7b ∷ list) (object (fields (all_onto [] all))) rest
+
+  -- Values with commas between them, and the end of the array.
+  pub data IsItems : (room : ℕ) (list : List ℕ) (all : List Json) (rest : List ℕ) → Type 0 where
+    last_item : (room : ℕ) (list : List ℕ) (it : Json) (after rest : List ℕ) → IsValue room (skip list) it after
+        → skip after ≡ 0x5d ∷ rest → IsItems room list (it ∷ []) rest
+    more_items : (room : ℕ) (list : List ℕ) (it : Json) (after next : List ℕ) (all : List Json) (rest : List ℕ)
+        → IsValue room (skip list) it after → skip after ≡ 0x2c ∷ next → IsItems room next all rest
+        → IsItems room list (it ∷ all) rest
+
+  -- A key, a colon and a value, with commas between them, and the end of the object.
+  pub data IsFields : (room : ℕ) (list : List ℕ) (all : List (List ℕ × Json)) (rest : List ℕ) → Type 0 where
+    last_field : (room : ℕ) (list quoted key colon value : List ℕ) (it : Json) (after rest : List ℕ)
+        → skip list ≡ 0x22 ∷ quoted → IsString quoted key colon → skip colon ≡ 0x3a ∷ value
+        → IsValue room (skip value) it after → skip after ≡ 0x7d ∷ rest → IsFields room list ((key, it) ∷ []) rest
+    more_fields : (room : ℕ) (list quoted key colon value : List ℕ) (it : Json) (after next : List ℕ)
+        (all : List (List ℕ × Json)) (rest : List ℕ)
+        → skip list ≡ 0x22 ∷ quoted → IsString quoted key colon → skip colon ≡ 0x3a ∷ value
+        → IsValue room (skip value) it after → skip after ≡ 0x2c ∷ next → IsFields room next all rest
+        → IsFields room list ((key, it) ∷ all) rest
+
+-- One value with space around it, and nothing else.
+abbrev pub IsText : (list : List ℕ) (value : Json) → Type 0
+IsText list value = (rest : List ℕ) × IsValue MAX_DEPTH (skip list) value rest × (skip rest ≡ [])
+
+-- ---- What the parser promises about values
+
+abbrev pub is_digit : ℕ → Bool
+is_digit byte = leb 48 byte && leb byte 57
+
+abbrev pub digit_next : List ℕ → Bool
+digit_next [] = false
+digit_next (byte ∷ _) = is_digit byte
+
+-- No byte that would make a number longer: `12` is one number, not 1 and then something else.
+abbrev pub ends_number : List ℕ → Bool
+ends_number [] = true
+ends_number (byte ∷ _) = not (is_digit byte || eqb byte 0x2e || eqb byte 0x65 || eqb byte 0x45)
+
+-- If what is left begins with a run that `Fits`, and `Follows` holds of what comes after it, the run is stepped over.
+abbrev pub Takes : {A E : Type 0} → (Fits Follows : List ℕ → Type 0) → (before : Parser) → Result A E → (value : A) → (after : Parser) → Type 0
+Takes Fits Follows before result value after =
+    (run rest : List ℕ) → Fits run → left before ≡ run ++ rest → Follows rest → (result ≡ Ok value) × (left after ≡ rest)
+
+-- What `[` begins, from the byte after it on.
+abbrev pub IsArray : (room : ℕ) (list : List ℕ) (value : Json) (rest : List ℕ) → Type 0
+IsArray room list value rest =
+    ((skip list ≡ 0x5d ∷ rest) × (value ≡ array no_item))
+      ⊎ ((all : List Json) × IsItems room list all rest × (value ≡ array (items all)))
+
+-- What `{` begins, from the byte after it on.
+abbrev pub IsObject : (room : ℕ) (list : List ℕ) (value : Json) (rest : List ℕ) → Type 0
+IsObject room list value rest =
+    ((skip list ≡ 0x7d ∷ rest) × (value ≡ object no_field))
+      ⊎ ((all : List (List ℕ × Json)) × IsFields room list all rest × (value ≡ object (fields (all_onto [] all))))
+
+-- A value that is given is what stands there.
+abbrev pub Gives : {E : Type 0} (Is : List ℕ → Json → List ℕ → Type 0) (list : List ℕ) → Result Json E → (after : Parser) → Type 0
+Gives Is list result after = (value : Json) → result ≡ Ok value → Is list value (left after)
+
+-- A value that stands there is given, unless what follows makes a longer number of it.
+abbrev pub Finds : {E : Type 0} (Is : List ℕ → Json → List ℕ → Type 0) (list : List ℕ) → Result Json E → (after : Parser) → Type 0
+Finds Is list result after =
+    (value : Json) (rest : List ℕ) → Is list value rest → ends_number rest ≡ true → (result ≡ Ok value) × (left after ≡ rest)
+
 -- ---- What is written
 
 -- Nothing below a space: no line feed, no escape sequence of a terminal.
@@ -209,3 +336,24 @@ HasWritten text before after =
 -- If `list` is a string, what is left of it is the end of one.
 abbrev pub Remains : (list left : List ℕ) → Type 0
 Remains list left = (text rest : List ℕ) → IsString list text rest → (tail : List ℕ) × IsString left tail rest
+
+-- What the items or entries from here on make, with those that the loop has, and that each array or object that begins
+-- at `start` goes on here.
+abbrev pub ItemsFrom : (room : ℕ) (start here : List ℕ) (done : List Json) → Type 0
+ItemsFrom room start here done =
+    (tail : List Json) (rest : List ℕ) → IsItems room here tail rest → IsItems room start (done ++ tail) rest
+
+abbrev pub ItemsLeft : (room : ℕ) (start here : List ℕ) (done : List Json) → Type 0
+ItemsLeft room start here done =
+    (all : List Json) (rest : List ℕ) → IsItems room start all rest
+      → (tail : List Json) × (all ≡ done ++ tail) × IsItems room here tail rest
+
+abbrev pub FieldsFrom : (room : ℕ) (start here : List ℕ) (map : List (List ℕ × Json)) → Type 0
+FieldsFrom room start here map =
+    (tail : List (List ℕ × Json)) (rest : List ℕ) → IsFields room here tail rest
+      → (all : List (List ℕ × Json)) × IsFields room start all rest × (all_onto [] all ≡ all_onto map tail)
+
+abbrev pub FieldsLeft : (room : ℕ) (start here : List ℕ) (map : List (List ℕ × Json)) → Type 0
+FieldsLeft room start here map =
+    (all : List (List ℕ × Json)) (rest : List ℕ) → IsFields room start all rest
+      → (tail : List (List ℕ × Json)) × IsFields room here tail rest × (all_onto [] all ≡ all_onto map tail)

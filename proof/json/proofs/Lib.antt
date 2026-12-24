@@ -4,6 +4,8 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Between
 pub mod Reading
 pub mod Numbers
+pub mod Longest
+pub mod Values
 pub mod Writing
 pub mod Strings
 pub mod Controls
@@ -34,13 +36,15 @@ from Rattle.json.crate.needs use
     impl-Parser-string-returns-in_err-escape-clause-accepts-goal,
     impl-Parser-string-loop-self-preserved-goal, impl-Parser-hex4-loop-self-preserved-goal, impl-Parser-hex4-returns-else-digit-clause-reads-goal,
     impl-Parser-peek-returns-clause-between-goal, impl-Parser-peek-returns-clause-ends-goal,
-    impl-Parser-peek-returns-clause-inside-goal, impl-Parser-peek-returns-goal, impl-Parser-word-returns-goal
+    impl-Parser-peek-returns-clause-inside-goal, impl-Parser-peek-returns-goal
 from Rattle.core.contracts use cmp-scalars-impl-PartialEq-for-u8-members, option-Option-impl-PartialEq-members
 from Rattle.core.specs.Text.Str use IsBoundary
-from Rattle.json.specs use Remains, Added, HasWritten, all_itself, IsExponent, IsNumber, IsFraction, IsSign, IsWhole, Reads, SomeDigits, IsString, ends, escaped, escape, from_unit, hex, hex_digit, is_itself, is_next, left, unicode
+from Rattle.json.specs use
+    Remains, Added, HasWritten, all_itself, IsNumber, IsFraction, IsSign, IsWhole, Reads, SomeDigits, IsString, ends,
+    escaped, escape, from_unit, hex, hex_digit, is_itself, is_next, left, unicode
 use Rattle.json.types as types
 from Rattle.json.types use Negative, Number-Type, Parser, Unsigned
-from Rattle.json.crate.closures use impl-Parser-hex4-closure-1-FnOnce-call_once-post, impl-Parser-string-closure-1-FnOnce-call_once-post
+from Rattle.json.crate.closures use parse-closure-1-FnOnce-call_once-post, impl-Parser-hex4-closure-1-FnOnce-call_once-post, impl-Parser-string-closure-1-FnOnce-call_once-post
 from Rattle.json.crate.proofs.Reading use alone, asked, itself_next, one_byte, shorter, answered, finish, letter, plain, pair, scalar, simple, digits_agree, is_some_of, looked_up, on_digit, next_says, next_taken, one_digit, and_true, ahead, nothing, through, same_byte
 from Rattle.json.crate.proofs.Numbers use
     digit_read, exponent_read, fraction_read, maybe_read, nothing_read, number_read, one_read, one_sign,
@@ -52,8 +56,10 @@ from Rattle.json.crate.proofs.Writing use
     Escapes, added, backslash, backspace, finishes, first_left, form_feed, goes_on, line_feed, no_error, none_left,
     nothing_between, one_itself, quote, return, tab
 from Rattle.json.crate.proofs.Between use after_word, ascii_between, at_end, inside, peeked
-from RattleGenerated.Prelude use Bool, List, Ok, Result, [], ◌++◌, None, Option, Some, drop, eqb, length, inl, inr, refl, take, true, ◌&&◌, ◌∷◌, ◌≡◌, ◌⊎◌
-from native.List use get_elem?, length-drop, take_of_length-le
+from RattleGenerated.Prelude use
+    Bool, List, Ok, Result, [], false, ◌++◌, None, Option, Some, drop, eqb, length, inl, inr, refl, take, true, ◌&&◌,
+    ◌∷◌, ◌≡◌, ◌⊎◌
+from native.List use drop-drop, length-drop, take_of_length-le
 from Rattle.core.specs.Text.Utf8 use encode
 from std.List use append-nil, append_assoc
 from std.Path use ap, subst, sym, ◌∙◌
@@ -63,6 +69,52 @@ pub from Rattle.json.crate.proofs.TableInsert use
     impl-Table-K-V-3-insert-invariant_of-self,
     impl-Table-K-V-3-insert-returns-clause-old,
     impl-Table-K-V-3-insert-returns-clause-puts
+from Rattle.json.crate.needs use
+    impl-Parser-word-returns-clause-steps-goal, impl-Parser-word-returns-clause-reads-goal, impl-Parser-word-returns-clause-accepts-goal,
+    impl-Parser-space-returns-clause-skips-goal, impl-Parser-space-loop-self-preserved-goal
+from Rattle.json.crate.needs use
+    impl-Parser-digits-returns-then-at-from-clause-accepts-goal,
+    impl-Parser-digits-returns-clause-accepts-goal,
+    impl-Parser-whole-returns-then-peek-le57-clause-accepts-goal,
+    impl-Parser-number-returns-in_err-whole-clause-accepts-goal,
+    impl-Parser-number-returns-in_err-fraction-clause-accepts-goal,
+    impl-Parser-number-returns-in_err-exponent-clause-accepts-goal,
+    impl-Parser-number-returns-then-parse-ne0-clause-accepts-goal,
+    impl-Parser-number-returns-in-Ok-clause-accepts-goal,
+    impl-Parser-number-returns-clause-accepts-goal,
+    impl-Parser-array-loop-self-init-goal,
+    impl-Parser-array-returns-in_err-value-clause-accepts-goal,
+    impl-Parser-array-returns-then-eat-2-clause-reads-goal,
+    impl-Parser-array-returns-then-eat-2-clause-accepts-goal,
+    impl-Parser-array-returns-then-not-eat-clause-accepts-goal,
+    impl-Parser-array-loop-self-preserved-goal,
+    impl-Parser-object-loop-self-init-goal,
+    impl-Parser-object-returns-then-not-eq-clause-accepts-goal,
+    impl-Parser-object-returns-in_err-key-clause-accepts-goal,
+    impl-Parser-object-returns-then-not-eat-clause-accepts-goal,
+    impl-Parser-object-returns-in_err-value-clause-accepts-goal,
+    impl-Parser-object-returns-then-eat-2-clause-reads-goal,
+    impl-Parser-object-returns-then-eat-2-clause-accepts-goal,
+    impl-Parser-object-returns-then-not-eat-2-clause-accepts-goal,
+    impl-Parser-object-loop-self-preserved-goal,
+    impl-Parser-value-returns-clause-reads-goal,
+    impl-Parser-value-returns-in_err-string-clause-accepts-goal,
+    impl-Parser-value-returns-in_err-number-clause-accepts-goal,
+    impl-Parser-value-returns-clause-accepts-goal,
+    parse-returns-goal
+from Rattle.json.crate.proofs.Longest use *
+from Rattle.json.crate.proofs.Values use *
+from Rattle.json.specs use
+    IsArray, IsObject, IsValue, Json, Stands, Takes, array, bool, digit_next, ends_number, fields, is_false, is_null, is_space, is_text, is_true,
+    items, null, object, skip
+use Rattle.json.specs as json
+from Rattle.json.types use MAX_DEPTH
+from Rattle.core.specs.Numbers.Decimal use ParsesInteger, ParsesNatural
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.core.specs.Numbers.FloatText use ParsesFloat, binary64
+from Prim.Native.Nat use suc, ◌^◌
+from RattleGenerated.Prelude use ◌≢◌
+from Rattle.core.contracts use str-RefStr-Value
 
 pub ruleset default_tactic = (auto)
 
@@ -86,8 +138,8 @@ impl-Parser-peek-returns known =
     peeked it.text.now it.at known.as_bytes.result.now known.get.result known.copied.result known.as_bytes.ensures.same
       known.get.ensures.value known.copied.ensures.value
 
-pub impl-Parser-word-returns {𝓁} : impl-Parser-word-returns-goal {𝓁}
-impl-Parser-word-returns known = elim known.if-starts_with.branch [
+pub impl-Parser-word-returns-clause-steps {𝓁} : impl-Parser-word-returns-clause-steps-goal {𝓁}
+impl-Parser-word-returns-clause-steps known = elim known.if-starts_with.branch [
   | inl way ↦
       let it = known.args.self.old in
       let word = known.args.word.now in
@@ -104,6 +156,61 @@ impl-Parser-word-returns known = elim known.if-starts_with.branch [
       grind (at, good, known.end-self)
   | inr way ↦ grind (known.end-self, way.self-at-is, known.requires.unnamed-1)
 ]
+
+pub impl-Parser-word-returns-clause-reads {𝓁} : impl-Parser-word-returns-clause-reads-goal {𝓁}
+impl-Parser-word-returns-clause-reads known is = elim known.if-starts_with.branch [
+  | inl way ↦
+      let it = known.args.self.old in
+      let word = known.args.word.now in
+      let same = known.index.ensures.value ∙ ap (drop it.at) known.as_bytes.ensures.same in
+      let starts : list_eq eqb word (take (length word) (left it)) ≡ true =
+        grind only (known.starts_with.ensures.value, way.if-starts_with.is, same, known.as_bytes-2.ensures.same) in
+      let at : known.args.self.new.at ≡ it.at + length word =
+        ap (λ it. it.at) known.end-self ∙ way.self-at-is ∙ ap (λ n. it.at + n) way.len.ensures.value in
+      starts_so word (left it) starts
+        ∙ ap (λ list. word ++ list) (drop-drop (length word) it.at it.text.now ∙ ap (λ n. drop n it.text.now) (sym at)
+          ∙ ap (λ text. drop known.args.self.new.at text.now) (sym (ap (λ it. it.text) known.end-self)))
+  | inr way ↦ absurd (ok_err is way.value-is)
+]
+
+pub impl-Parser-word-returns-clause-accepts {𝓁} : impl-Parser-word-returns-clause-accepts-goal {𝓁}
+impl-Parser-word-returns-clause-accepts known rest is = elim known.if-starts_with.branch [
+  | inl way ↦ (way.value-is, same_back known.args.word.now (left known.args.self.new) rest
+      (sym (impl-Parser-word-returns-clause-reads known way.value-is) ∙ is))
+  | inr way ↦
+      let it = known.args.self.old in
+      let word = known.args.word.now in
+      let same = known.index.ensures.value ∙ ap (drop it.at) known.as_bytes.ensures.same in
+      let starts : list_eq eqb word (take (length word) (left it)) ≡ false =
+        grind only (known.starts_with.ensures.value, way.if-starts_with.is, same, known.as_bytes-2.ensures.same) in
+      absurd (yes_no (ap (λ list. list_eq eqb word (take (length word) list)) is ∙ starts_there word rest) starts)
+]
+
+pub impl-Parser-space-loop-self-preserved {𝓁} : impl-Parser-space-loop-self-preserved-goal {𝓁}
+impl-Parser-space-loop-self-preserved known =
+    let text = known.args.self.old.text.now in
+    let at = known.loop-self.self-at in
+    let byte = known.in-Some.field-0 in
+    let space : is_space byte ≡ true = grind only (known.after-if-peek-eq32) in
+    (grind auto,
+      skip_one (drop at text) byte (drop (at + 1) text) (ahead text at byte (sym known.peek.ensures.value ∙ known.in-Some.is)) space
+        ∙ known.loop-self.invariant.1)
+
+pub impl-Parser-space-returns-clause-skips {𝓁} : impl-Parser-space-returns-clause-skips-goal {𝓁}
+impl-Parser-space-returns-clause-skips known =
+    let text = known.args.self.old.text.now in
+    let at = known.loop-self.self-at in
+    let still : drop at text ≡ skip (drop at text) = elim known.not-in-Some.branch [
+      | inl way ↦
+          let none = nothing text at (sym known.peek.ensures.value ∙ way.in-None.is) in
+          none ∙ sym (ap skip none)
+      | inr way ↦
+          let byte = way.in-Some.field-0 in
+          let other : is_space byte ≡ false =
+            grind only (way.if-peek-eq32.is, way.if-peek-eq9.is, way.if-peek-eq10.is, way.if-peek-eq13.is) in
+          skip_none (drop at text) byte (drop (at + 1) text) (ahead text at byte (sym known.peek.ensures.value ∙ way.in-Some.is)) other
+    ] in
+    ap left known.end-self ∙ still ∙ known.loop-self.invariant.1
 
 -- ---- What is read
 
@@ -505,6 +612,689 @@ impl-Parser-number-returns-clause-reads known number is =
                 same))
       | inr way ↦ absurd (grind only (is, way.value-is))
     ]
+
+-- ---- Numbers, refused only if there is none
+
+pub impl-Parser-digits-returns-then-at-from-clause-accepts {𝓁} : impl-Parser-digits-returns-then-at-from-clause-accepts-goal {𝓁}
+impl-Parser-digits-returns-then-at-from-clause-accepts known run rest fits stands ends_2 =
+    let old = known.args.self.old in
+    let now : Parser = record { text = old.text; at = known.loop-self.self-at } in
+    let out : Stopped known.peek.result = elim known.not-in-Some.branch [
+      | inl way ↦ inl way.in-None.is
+      | inr (inl way) ↦ inr (way.in-Some.field-0, way.in-Some.is, inl way.if-peek-ge48.is)
+      | inr (inr way) ↦ inr (way.in-Some.field-0, way.in-Some.is, inr way.if-peek-le57.is)
+    ] in
+    let stop = stopped_there old.text.now known.loop-self.self-at known.peek.result known.peek.ensures.value out in
+    absurd (digits_missed old now known.loop-self.invariant.1 stop known.if-at-from.is run rest fits stands ends_2)
+
+pub impl-Parser-digits-returns-clause-accepts {𝓁} : impl-Parser-digits-returns-clause-accepts-goal {𝓁}
+impl-Parser-digits-returns-clause-accepts known =
+    let old = known.args.self.old in
+    let now : Parser = record { text = old.text; at = known.loop-self.self-at } in
+    let out : Stopped known.peek.result = elim known.not-in-Some.branch [
+      | inl way ↦ inl way.in-None.is
+      | inr (inl way) ↦ inr (way.in-Some.field-0, way.in-Some.is, inl way.if-peek-ge48.is)
+      | inr (inr way) ↦ inr (way.in-Some.field-0, way.in-Some.is, inr way.if-peek-le57.is)
+    ] in
+    let stop = stopped_there old.text.now known.loop-self.self-at known.peek.result known.peek.ensures.value out in
+    subst (λ now. Takes SomeDigits (λ rest. digit_next rest ≡ false) old (Ok tt) tt now) (sym known.end-self)
+      (digits_found old now known.loop-self.invariant.1 stop known.if-at-from.is)
+
+pub impl-Parser-whole-returns-then-peek-le57-clause-accepts {𝓁} : impl-Parser-whole-returns-then-peek-le57-clause-accepts-goal {𝓁}
+impl-Parser-whole-returns-then-peek-le57-clause-accepts known run rest fits stands ends_2 =
+    let now = known.borrow-eat.new in
+    let byte = known.in-Some.field-0 in
+    let next = ahead now.text.now now.at byte (sym known.peek.ensures.value ∙ known.in-Some.is) in
+    absurd (whole_missed (left known.args.self.old) byte (drop (now.at + 1) now.text.now) run rest
+      (known.eat.ensures.takes known.if-not-eat.is ∙ ap (λ list. 48 ∷ list) next) known.if-peek-ge48.is known.if-peek-le57.is
+      fits stands ends_2)
+
+pub impl-Parser-number-returns-in_err-whole-clause-accepts {𝓁} : impl-Parser-number-returns-in_err-whole-clause-accepts-goal {𝓁}
+impl-Parser-number-returns-in_err-whole-clause-accepts known number run rest fits stands ends_2 =
+    let start = known.args.self.old in
+    let (minus, whole, fraction, exponent, is, sign, first, second, third, worth, ok_whole, after_1) =
+      begun number run rest known.eat-negative.result start known.borrow-eat.new known.borrow-whole.new known.whole.result
+        known.eat-negative.ensures.says known.eat-negative.ensures.takes known.eat-negative.ensures.stays
+        known.whole.ensures.accepts fits stands ends_2 in
+    absurd (ok_err ok_whole known.in_err-whole.is)
+
+pub impl-Parser-number-returns-in_err-fraction-clause-accepts {𝓁} : impl-Parser-number-returns-in_err-fraction-clause-accepts-goal {𝓁}
+impl-Parser-number-returns-in_err-fraction-clause-accepts known number run rest fits stands ends_2 =
+    let start = known.args.self.old in
+    let (minus, whole, fraction, exponent, is, sign, first, second, third, worth, ok_whole, after_1) =
+      begun number run rest known.eat-negative.result start known.borrow-eat.new known.borrow-whole.new known.whole.result
+        known.eat-negative.ensures.says known.eat-negative.ensures.takes known.eat-negative.ensures.stays
+        known.whole.ensures.accepts fits stands ends_2 in
+    let (ok_fraction, after_2) = known.fraction.ensures.accepts fraction (exponent ++ rest) second after_1
+      (after_fraction exponent rest third ends_2) in
+    absurd (ok_err ok_fraction known.in_err-fraction.is)
+
+pub impl-Parser-number-returns-in_err-exponent-clause-accepts {𝓁} : impl-Parser-number-returns-in_err-exponent-clause-accepts-goal {𝓁}
+impl-Parser-number-returns-in_err-exponent-clause-accepts known number run rest fits stands ends_2 =
+    let start = known.args.self.old in
+    let (minus, whole, fraction, exponent, is, sign, first, second, third, worth, ok_whole, after_1) =
+      begun number run rest known.eat-negative.result start known.borrow-eat.new known.borrow-whole.new known.whole.result
+        known.eat-negative.ensures.says known.eat-negative.ensures.takes known.eat-negative.ensures.stays
+        known.whole.ensures.accepts fits stands ends_2 in
+    let (ok_fraction, after_2) = known.fraction.ensures.accepts fraction (exponent ++ rest) second after_1
+      (after_fraction exponent rest third ends_2) in
+    let (ok_exponent, after_3) = known.exponent.ensures.accepts exponent rest third after_2 ends_2 in
+    absurd (ok_err ok_exponent known.in_err-exponent.is)
+
+pub impl-Parser-number-returns-then-parse-ne0-clause-accepts {𝓁} : impl-Parser-number-returns-then-parse-ne0-clause-accepts-goal {𝓁}
+impl-Parser-number-returns-then-parse-ne0-clause-accepts known number run rest fits stands ends_2 =
+    let start = known.args.self.old in
+    let (minus, whole, fraction, exponent, is, sign, first, second, third, worth, ok_whole, after_1) =
+      begun number run rest known.eat-negative.result start known.borrow-eat.new known.borrow-whole.new known.whole.result
+        known.eat-negative.ensures.says known.eat-negative.ensures.takes known.eat-negative.ensures.stays
+        known.whole.ensures.accepts fits stands ends_2 in
+    let (ok_fraction, after_2) = known.fraction.ensures.accepts fraction (exponent ++ rest) second after_1
+      (after_fraction exponent rest third ends_2) in
+    let (ok_exponent, after_3) = known.exponent.ensures.accepts exponent rest third after_2 ends_2 in
+    is_that number (Negative known.in-Ok.field-0) run rest start known.args.self.new
+      (impl-Parser-number-returns-then-parse-ne0-clause-reads known (Negative known.in-Ok.field-0) refl) fits stands (ap left known.end-self ∙ after_3)
+
+pub impl-Parser-number-returns-in-Ok-clause-accepts {𝓁} : impl-Parser-number-returns-in-Ok-clause-accepts-goal {𝓁}
+impl-Parser-number-returns-in-Ok-clause-accepts known number run rest fits stands ends_2 =
+    let start = known.args.self.old in
+    let (minus, whole, fraction, exponent, is, sign, first, second, third, worth, ok_whole, after_1) =
+      begun number run rest known.eat-negative.result start known.borrow-eat.new known.borrow-whole.new known.whole.result
+        known.eat-negative.ensures.says known.eat-negative.ensures.takes known.eat-negative.ensures.stays
+        known.whole.ensures.accepts fits stands ends_2 in
+    let (ok_fraction, after_2) = known.fraction.ensures.accepts fraction (exponent ++ rest) second after_1
+      (after_fraction exponent rest third ends_2) in
+    let (ok_exponent, after_3) = known.exponent.ensures.accepts exponent rest third after_2 ends_2 in
+    is_that number (Unsigned known.in-Ok-parse.field-0) run rest start known.args.self.new
+      (impl-Parser-number-returns-in-Ok-clause-reads known (Unsigned known.in-Ok-parse.field-0) refl) fits stands (ap left known.end-self ∙ after_3)
+
+pub impl-Parser-number-returns-clause-accepts {𝓁} : impl-Parser-number-returns-clause-accepts-goal {𝓁}
+impl-Parser-number-returns-clause-accepts known number run rest fits stands ends_2 =
+    let start = known.args.self.old in
+    let (minus, whole, fraction, exponent, is, sign, first, second, third, worth, ok_whole, after_1) =
+      begun number run rest known.eat-negative.result start known.borrow-eat.new known.borrow-whole.new known.whole.result
+        known.eat-negative.ensures.says known.eat-negative.ensures.takes known.eat-negative.ensures.stays
+        known.whole.ensures.accepts fits stands ends_2 in
+    let (ok_fraction, after_2) = known.fraction.ensures.accepts fraction (exponent ++ rest) second after_1
+      (after_fraction exponent rest third ends_2) in
+    let (ok_exponent, after_3) = known.exponent.ensures.accepts exponent rest third after_2 ends_2 in
+    let end = known.borrow-exponent.new in
+    let middle = known.borrow-whole.new in
+    let same : start.text.now ≡ end.text.now =
+      ap (λ it. it.now) (sym (known.exponent.ensures.steps.0 ∙ known.fraction.ensures.steps.0 ∙ known.whole.ensures.steps.0
+        ∙ (known.eat-negative.ensures.good omega).0)) in
+    let same_2 : middle.text.now ≡ end.text.now =
+      ap (λ it. it.now) (sym (known.exponent.ensures.steps.0 ∙ known.fraction.ensures.steps.0)) in
+    let text = known.index-text.result.now in
+    let good : start.at ≤ end.at =
+      omega only ((known.eat-negative.ensures.good omega).1, known.whole.ensures.steps.1, known.fraction.ensures.steps.1,
+        known.exponent.ensures.steps.1) in
+    let shown : text ≡ run =
+      known.index-text.ensures.value
+        ∙ text_is end.text.now run rest start.at end.at good known.exponent.ensures.steps.2.0
+            (ap (drop start.at) (sym same) ∙ stands) after_3 in
+    let at_whole : fraction ++ exponent ≡ [] → end.at ≡ middle.at = λ none.
+      let gone : left middle ≡ rest = after_1 ∙ both_none fraction exponent rest none in
+      same_place end.text.now end.at middle.at known.exponent.ensures.steps.2.0
+        (subst (λ text. middle.at ≤ length text) same_2 known.whole.ensures.steps.2.0)
+        (after_3 ∙ sym gone ∙ ap (drop middle.at) same_2) in
+    let refused : (number : Number-Type) → Stands number run minus whole (fraction ++ exponent)
+        → (x : _) × (number ≡ types.Float x) = λ number.
+        elim number as (λ it. Stands it run minus whole (fraction ++ exponent) → (x : _) × (it ≡ types.Float x)) [
+      | types.Float x ↦ λ _. (x, refl)
+      | Unsigned n ↦ λ worth. elim known.if-at-whole.branch [
+          | inr way ↦ absurd (way.if-at-whole.is (at_whole worth.1))
+          | inl at ↦ elim at.if-negative.branch [
+              | inl way ↦ absurd (no_sign minus worth.0 (subst (λ it. IsSignOf it minus) way.if-negative.is sign))
+              | inr way ↦ absurd (ok_err
+                  (parses_natural run minus whole fraction exponent n way.parse-else-negative.result is first worth
+                    (subst (λ it. ParsesNatural (2 ^ 64 - 1) it way.parse-else-negative.result) shown
+                      way.parse-else-negative.ensures.value))
+                  way.in-Err-parse.is)
+            ]
+        ]
+      | Negative z ↦ λ worth. elim known.if-at-whole.branch [
+          | inr way ↦ absurd (way.if-at-whole.is (at_whole worth.1))
+          | inl at ↦ elim at.if-negative.branch [
+              | inr way ↦ absurd (no_sign minus (subst (λ it. IsSignOf it minus) way.if-negative.is sign) worth.0)
+              | inl way ↦
+                  let ok = parses_negative run minus whole fraction exponent z way.parse.result is first worth
+                    (subst (λ it. ParsesInteger (2 ^ 63 - 1) it way.parse.result) shown way.parse.ensures.value) in
+                  elim way.not-in-Ok.branch [
+                    | inl other ↦ absurd (ok_err ok other.in-Err.is)
+                    | inr other ↦
+                        let same : z ≡ other.in-Ok.field-0 = cc only (ok, other.in-Ok.is) in
+                        absurd (worth.3 (same ∙ other.if-parse-ne0.is))
+                  ]
+            ]
+        ]
+    ] in
+    elim known.after-match-parse-2.branch [
+      | inl way ↦
+          let found = types.Float way.in-Ok-parse-2.field-0 in
+          let (that, there) = is_that number found run rest start known.args.self.new
+            (impl-Parser-number-returns-clause-reads known found way.value-is) fits stands (ap left known.end-self ∙ after_3) in
+          (way.value-is ∙ that, there)
+      | inr way ↦
+          let (x, float) = refused number worth in
+          let (worth_x, finite, _) = subst (λ it. Stands it run minus whole (fraction ++ exponent)) float worth in
+          let ok = (subst (λ it. ParsesFloat binary64 it known.parse-2.result) shown known.parse-2.ensures.value x).1 worth_x in
+          elim way.not-in-Ok-2.branch [
+            | inl other ↦ absurd (ok_err ok other.in-Err-parse-2.is)
+            | inr other ↦
+                let same : x ≡ other.in-Ok-parse-2.field-0 = cc only (ok, other.in-Ok-parse-2.is) in
+                absurd (yes_no (ap is_finite (sym same) ∙ finite)
+                  (sym other.is_finite.ensures.value ∙ other.if-is_finite.is))
+          ]
+    ]
+
+-- ---- Arrays and objects
+
+some_quote : (got : Option ℕ) → is_some_of got 0x22 ≡ true → got ≡ Some 0x22
+some_quote None is = absurd (cc only is)
+some_quote (Some byte) is = ap Some (grind only is)
+
+number_kind : (byte : ℕ) → (byte ≡ 45) ⊎ ((48 ≤ byte) × (byte ≤ 57)) → kind byte ≡ k_number
+number_kind byte (inl minus) = ap kind minus
+number_kind byte (inr (low, high)) = grind only (low, high)
+
+no_kind : (byte : ℕ)
+    → (byte ≢ 110) × (byte ≢ 116) × (byte ≢ 102) × (byte ≢ 34) × (byte ≢ 45) × (byte ≢ 91) × (byte ≢ 123)
+    → (byte < 48) ⊎ (57 < byte) → kind byte ≡ k_none
+no_kind byte (a, b, c, d, e, f, g) (inl low) = grind only (a, b, c, d, e, f, g, low)
+no_kind byte (a, b, c, d, e, f, g) (inr high) = grind only (a, b, c, d, e, f, g, high)
+
+pub impl-Parser-array-loop-self-init {𝓁} : impl-Parser-array-loop-self-init-goal {𝓁}
+impl-Parser-array-loop-self-init known =
+    let room = MAX_DEPTH - known.args.depth in
+    let start = drop (known.args.self.old.at + 1) known.args.self.old.text.now in
+    let there = items_begin room start (left known.borrow-eat.new) known.new-items.result
+      (ap left (known.eat.ensures.stays known.if-eat.is) ∙ known.space.ensures.skips) known.new-items.ensures.value in
+    (grind auto, there.0, there.1)
+
+pub impl-Parser-array-returns-in_err-value-clause-accepts {𝓁} : impl-Parser-array-returns-in_err-value-clause-accepts-goal {𝓁}
+impl-Parser-array-returns-in_err-value-clause-accepts known value rest fits _ =
+    let room = MAX_DEPTH - known.args.depth in
+    let start = drop (known.args.self.old.at + 1) known.args.self.old.text.now in
+    let here = left known.loop-self.self in
+    let (_, makes, remains) = known.loop-self.invariant in
+    let more = ap (is_next 0x5d) (sym known.space.ensures.skips) ∙ known.eat.ensures.says ∙ known.if-eat.is in
+    absurd (array_lost room start here known.loop-self.items known.value.result known.in_err-value.field-0 known.borrow-value.new
+      value rest known.in_err-value.is known.value.ensures.accepts more remains fits)
+
+pub impl-Parser-array-returns-then-eat-2-clause-reads {𝓁} : impl-Parser-array-returns-then-eat-2-clause-reads-goal {𝓁}
+impl-Parser-array-returns-then-eat-2-clause-reads known value is =
+    let room = MAX_DEPTH - known.args.depth in
+    let start = drop (known.args.self.old.at + 1) known.args.self.old.text.now in
+    let here = left known.loop-self.self in
+    let (_, makes, remains) = known.loop-self.invariant in
+    let more = ap (is_next 0x5d) (sym known.space.ensures.skips) ∙ known.eat.ensures.says ∙ known.if-eat.is in
+    let done = known.loop-self.items in
+    let it = known.in_ok-value.field-0 in
+    let after = known.borrow-value.new in
+    let ends = sym known.space-2.ensures.skips ∙ known.eat-2.ensures.takes known.if-eat-2.is in
+    let same : array (items known.borrow-put.new) ≡ value = cc only is in
+    subst (λ value. IsArray room start value (left known.args.self.new)) same
+      (subst (λ now. IsArray room start (array (items known.borrow-put.new)) (left now)) (sym known.end-self)
+        (array_ends room start here done known.borrow-put.new known.value.result it after (left known.borrow-eat-2.new)
+          known.in_ok-value.is known.value.ensures.reads ends known.put.ensures.value makes))
+
+pub impl-Parser-array-returns-then-eat-2-clause-accepts {𝓁} : impl-Parser-array-returns-then-eat-2-clause-accepts-goal {𝓁}
+impl-Parser-array-returns-then-eat-2-clause-accepts known value rest fits _ =
+    let room = MAX_DEPTH - known.args.depth in
+    let start = drop (known.args.self.old.at + 1) known.args.self.old.text.now in
+    let here = left known.loop-self.self in
+    let (_, makes, remains) = known.loop-self.invariant in
+    let more = ap (is_next 0x5d) (sym known.space.ensures.skips) ∙ known.eat.ensures.says ∙ known.if-eat.is in
+    let done = known.loop-self.items in
+    let it = known.in_ok-value.field-0 in
+    let after = known.borrow-value.new in
+    let ends = sym known.space-2.ensures.skips ∙ known.eat-2.ensures.takes known.if-eat-2.is in
+    let (is, there) = array_whole room start here done known.borrow-put.new known.value.result it after (left known.borrow-eat-2.new)
+      value rest known.in_ok-value.is known.value.ensures.accepts ends known.put.ensures.value more remains fits in
+    (ap Ok is, ap left known.end-self ∙ there)
+
+pub impl-Parser-array-returns-then-not-eat-clause-accepts {𝓁} : impl-Parser-array-returns-then-not-eat-clause-accepts-goal {𝓁}
+impl-Parser-array-returns-then-not-eat-clause-accepts known value rest fits _ =
+    let room = MAX_DEPTH - known.args.depth in
+    let start = drop (known.args.self.old.at + 1) known.args.self.old.text.now in
+    let here = left known.loop-self.self in
+    let (_, makes, remains) = known.loop-self.invariant in
+    let more = ap (is_next 0x5d) (sym known.space.ensures.skips) ∙ known.eat.ensures.says ∙ known.if-eat.is in
+    let no_end = ap (is_next 0x5d) (sym known.space-2.ensures.skips) ∙ known.eat-2.ensures.says ∙ known.if-eat-2.is in
+    let no_comma = ap (is_next 0x2c) (sym known.space-2.ensures.skips ∙ ap left (sym (known.eat-2.ensures.stays known.if-eat-2.is)))
+      ∙ known.eat-3.ensures.says ∙ known.if-not-eat.is in
+    absurd (array_open room start here known.loop-self.items known.value.result known.borrow-value.new value rest
+      known.value.ensures.accepts no_end no_comma more remains fits)
+
+pub impl-Parser-array-loop-self-preserved {𝓁} : impl-Parser-array-loop-self-preserved-goal {𝓁}
+impl-Parser-array-loop-self-preserved known =
+    let room = MAX_DEPTH - known.args.depth in
+    let start = drop (known.args.self.old.at + 1) known.args.self.old.text.now in
+    let here = left known.loop-self.self in
+    let (_, makes, remains) = known.loop-self.invariant in
+    let done = known.loop-self.items in
+    let it = known.in_ok-value.field-0 in
+    let after = known.borrow-value.new in
+    let comma = sym known.space-2.ensures.skips ∙ ap left (sym (known.eat-2.ensures.stays known.if-eat-2.is))
+      ∙ known.eat-3.ensures.takes known.if-not-eat.is in
+    let there = items_go room start here (left known.borrow-eat-3.new) done known.borrow-put.new known.value.result it after
+      known.in_ok-value.is known.value.ensures.reads known.value.ensures.accepts comma known.put.ensures.value makes remains in
+    (grind auto, there.0, there.1)
+
+pub impl-Parser-object-loop-self-init {𝓁} : impl-Parser-object-loop-self-init-goal {𝓁}
+impl-Parser-object-loop-self-init known =
+    let room = MAX_DEPTH - known.args.depth in
+    let start = drop (known.args.self.old.at + 1) known.args.self.old.text.now in
+    let there = fields_begin room start (left known.borrow-eat.new) known.new-object.result
+      (ap left (known.eat.ensures.stays known.if-eat.is) ∙ known.space.ensures.skips) known.new-object.ensures.value in
+    (grind auto, there.0, there.1)
+
+pub impl-Parser-object-returns-then-not-eq-clause-accepts {𝓁} : impl-Parser-object-returns-then-not-eq-clause-accepts-goal {𝓁}
+impl-Parser-object-returns-then-not-eq-clause-accepts known value rest fits _ =
+    let room = MAX_DEPTH - known.args.depth in
+    let start = drop (known.args.self.old.at + 1) known.args.self.old.text.now in
+    let here = left known.loop-self.self in
+    let (_, makes, remains) = known.loop-self.invariant in
+    let more = ap (is_next 0x7d) (sym known.space.ensures.skips) ∙ known.eat.ensures.says ∙ known.if-eat.is in
+    let map = known.loop-self.object in
+    let at_key = known.borrow-space-2.new in
+    let (tail, there, _) = object_goes room start here map value rest more remains fits in
+    let other = ap (is_next 0x22) (sym known.space-2.ensures.skips) ∙ next_says at_key.text.now at_key.at 0x22 known.eq.result
+      known.peek.result known.peek.ensures.value (known.eq.ensures.value ∙ same_option {𝓁} known.peek.result 0x22)
+      ∙ known.if-not-eq.is in
+    absurd (no_key room here tail rest other there)
+
+pub impl-Parser-object-returns-in_err-key-clause-accepts {𝓁} : impl-Parser-object-returns-in_err-key-clause-accepts-goal {𝓁}
+impl-Parser-object-returns-in_err-key-clause-accepts known value rest fits _ =
+    let room = MAX_DEPTH - known.args.depth in
+    let start = drop (known.args.self.old.at + 1) known.args.self.old.text.now in
+    let here = left known.loop-self.self in
+    let (_, makes, remains) = known.loop-self.invariant in
+    let more = ap (is_next 0x7d) (sym known.space.ensures.skips) ∙ known.eat.ensures.says ∙ known.if-eat.is in
+    let map = known.loop-self.object in
+    let at_key = known.borrow-space-2.new in
+    let (tail, there, _) = object_goes room start here map value rest more remains fits in
+    let peeks = known.peek.ensures.value in
+    let quote : skip here ≡ 0x22 ∷ drop (at_key.at + 1) at_key.text.now =
+      sym known.space-2.ensures.skips ∙ ahead at_key.text.now at_key.at 0x22
+        (sym peeks ∙ some_quote known.peek.result (sym (known.eq.ensures.value ∙ same_option {𝓁} known.peek.result 0x22) ∙ known.if-not-eq.is)) in
+    let (key, it, others, _, key_ok, then) = key_found room here (drop (at_key.at + 1) at_key.text.now) known.string-key.result
+      known.borrow-string.new quote known.string-key.ensures.accepts tail rest there in
+    absurd (ok_err key_ok known.in_err-key.is)
+
+pub impl-Parser-object-returns-then-not-eat-clause-accepts {𝓁} : impl-Parser-object-returns-then-not-eat-clause-accepts-goal {𝓁}
+impl-Parser-object-returns-then-not-eat-clause-accepts known value rest fits _ =
+    let room = MAX_DEPTH - known.args.depth in
+    let start = drop (known.args.self.old.at + 1) known.args.self.old.text.now in
+    let here = left known.loop-self.self in
+    let (_, makes, remains) = known.loop-self.invariant in
+    let more = ap (is_next 0x7d) (sym known.space.ensures.skips) ∙ known.eat.ensures.says ∙ known.if-eat.is in
+    let map = known.loop-self.object in
+    let at_key = known.borrow-space-2.new in
+    let (tail, there, _) = object_goes room start here map value rest more remains fits in
+    let peeks = known.peek.ensures.value in
+    let quote : skip here ≡ 0x22 ∷ drop (at_key.at + 1) at_key.text.now =
+      sym known.space-2.ensures.skips ∙ ahead at_key.text.now at_key.at 0x22
+        (sym peeks ∙ some_quote known.peek.result (sym (known.eq.ensures.value ∙ same_option {𝓁} known.peek.result 0x22) ∙ known.if-not-eq.is)) in
+    let (key, it, others, _, key_ok, then) = key_found room here (drop (at_key.at + 1) at_key.text.now) known.string-key.result
+      known.borrow-string.new quote known.string-key.ensures.accepts tail rest there in
+    let other = ap (is_next 0x3a) (sym known.space-3.ensures.skips) ∙ known.eat-2.ensures.says ∙ known.if-not-eat.is in
+    absurd (no_colon room (left known.borrow-string.new) it others rest other then)
+
+pub impl-Parser-object-returns-in_err-value-clause-accepts {𝓁} : impl-Parser-object-returns-in_err-value-clause-accepts-goal {𝓁}
+impl-Parser-object-returns-in_err-value-clause-accepts known value rest fits _ =
+    let room = MAX_DEPTH - known.args.depth in
+    let start = drop (known.args.self.old.at + 1) known.args.self.old.text.now in
+    let here = left known.loop-self.self in
+    let (_, makes, remains) = known.loop-self.invariant in
+    let more = ap (is_next 0x7d) (sym known.space.ensures.skips) ∙ known.eat.ensures.says ∙ known.if-eat.is in
+    let map = known.loop-self.object in
+    let at_key = known.borrow-space-2.new in
+    let (tail, there, _) = object_goes room start here map value rest more remains fits in
+    let peeks = known.peek.ensures.value in
+    let quote : skip here ≡ 0x22 ∷ drop (at_key.at + 1) at_key.text.now =
+      sym known.space-2.ensures.skips ∙ ahead at_key.text.now at_key.at 0x22
+        (sym peeks ∙ some_quote known.peek.result (sym (known.eq.ensures.value ∙ same_option {𝓁} known.peek.result 0x22) ∙ known.if-not-eq.is)) in
+    let (key, it, others, _, key_ok, then) = key_found room here (drop (at_key.at + 1) at_key.text.now) known.string-key.result
+      known.borrow-string.new quote known.string-key.ensures.accepts tail rest there in
+    let dots = sym known.space-3.ensures.skips ∙ known.eat-2.ensures.takes known.if-not-eat.is in
+    let (ok, _) = field_found room (left known.borrow-string.new) (left known.borrow-eat-2.new) known.value-value.result
+      known.borrow-value.new dots known.value-value.ensures.accepts it others rest then in
+    absurd (ok_err ok known.in_err-value.is)
+
+pub impl-Parser-object-returns-then-eat-2-clause-reads {𝓁} : impl-Parser-object-returns-then-eat-2-clause-reads-goal {𝓁}
+impl-Parser-object-returns-then-eat-2-clause-reads known value is =
+    let room = MAX_DEPTH - known.args.depth in
+    let start = drop (known.args.self.old.at + 1) known.args.self.old.text.now in
+    let here = left known.loop-self.self in
+    let (_, makes, remains) = known.loop-self.invariant in
+    let more = ap (is_next 0x7d) (sym known.space.ensures.skips) ∙ known.eat.ensures.says ∙ known.if-eat.is in
+    let map = known.loop-self.object in
+    let at_key = known.borrow-space-2.new in
+    let peeks = known.peek.ensures.value in
+    let quote : skip here ≡ 0x22 ∷ drop (at_key.at + 1) at_key.text.now =
+      sym known.space-2.ensures.skips ∙ ahead at_key.text.now at_key.at 0x22
+        (sym peeks ∙ some_quote known.peek.result (sym (known.eq.ensures.value ∙ same_option {𝓁} known.peek.result 0x22) ∙ known.if-not-eq.is)) in
+    let dots = sym known.space-3.ensures.skips ∙ known.eat-2.ensures.takes known.if-not-eat.is in
+    let after = known.borrow-value.new in
+    let passed : Passed room here (drop (at_key.at + 1) at_key.text.now) (left known.borrow-eat-2.new) known.string-key.result
+        known.borrow-string.new known.value-value.result after known.in_ok-key.field-0 known.in_ok-value.field-0 = record {
+      quote = quote; key_ok = known.in_ok-key.is; key_gives = known.string-key.ensures.reads;
+      key_finds = known.string-key.ensures.accepts; dots = dots; ok = known.in_ok-value.is;
+      gives = known.value-value.ensures.reads; finds = known.value-value.ensures.accepts;
+    } in
+    let ends = sym known.space-4.ensures.skips ∙ known.eat-3.ensures.takes known.if-eat-2.is in
+    let same : object (fields known.borrow-insert.new) ≡ value = cc only is in
+    subst (λ value. IsObject room start value (left known.args.self.new)) same
+      (subst (λ now. IsObject room start (object (fields known.borrow-insert.new)) (left now)) (sym known.end-self)
+        (object_ends passed start (left known.borrow-eat-3.new) map known.borrow-insert.new ends known.insert.ensures.puts.1 makes))
+
+pub impl-Parser-object-returns-then-eat-2-clause-accepts {𝓁} : impl-Parser-object-returns-then-eat-2-clause-accepts-goal {𝓁}
+impl-Parser-object-returns-then-eat-2-clause-accepts known value rest fits _ =
+    let room = MAX_DEPTH - known.args.depth in
+    let start = drop (known.args.self.old.at + 1) known.args.self.old.text.now in
+    let here = left known.loop-self.self in
+    let (_, makes, remains) = known.loop-self.invariant in
+    let more = ap (is_next 0x7d) (sym known.space.ensures.skips) ∙ known.eat.ensures.says ∙ known.if-eat.is in
+    let map = known.loop-self.object in
+    let at_key = known.borrow-space-2.new in
+    let peeks = known.peek.ensures.value in
+    let quote : skip here ≡ 0x22 ∷ drop (at_key.at + 1) at_key.text.now =
+      sym known.space-2.ensures.skips ∙ ahead at_key.text.now at_key.at 0x22
+        (sym peeks ∙ some_quote known.peek.result (sym (known.eq.ensures.value ∙ same_option {𝓁} known.peek.result 0x22) ∙ known.if-not-eq.is)) in
+    let dots = sym known.space-3.ensures.skips ∙ known.eat-2.ensures.takes known.if-not-eat.is in
+    let after = known.borrow-value.new in
+    let passed : Passed room here (drop (at_key.at + 1) at_key.text.now) (left known.borrow-eat-2.new) known.string-key.result
+        known.borrow-string.new known.value-value.result after known.in_ok-key.field-0 known.in_ok-value.field-0 = record {
+      quote = quote; key_ok = known.in_ok-key.is; key_gives = known.string-key.ensures.reads;
+      key_finds = known.string-key.ensures.accepts; dots = dots; ok = known.in_ok-value.is;
+      gives = known.value-value.ensures.reads; finds = known.value-value.ensures.accepts;
+    } in
+    let ends = sym known.space-4.ensures.skips ∙ known.eat-3.ensures.takes known.if-eat-2.is in
+    let (is, there) = object_whole passed start map known.borrow-insert.new (left known.borrow-eat-3.new) value rest ends
+      known.insert.ensures.puts.1 more remains fits in
+    (ap Ok is, ap left known.end-self ∙ there)
+
+pub impl-Parser-object-returns-then-not-eat-2-clause-accepts {𝓁} : impl-Parser-object-returns-then-not-eat-2-clause-accepts-goal {𝓁}
+impl-Parser-object-returns-then-not-eat-2-clause-accepts known value rest fits _ =
+    let room = MAX_DEPTH - known.args.depth in
+    let start = drop (known.args.self.old.at + 1) known.args.self.old.text.now in
+    let here = left known.loop-self.self in
+    let (_, makes, remains) = known.loop-self.invariant in
+    let more = ap (is_next 0x7d) (sym known.space.ensures.skips) ∙ known.eat.ensures.says ∙ known.if-eat.is in
+    let map = known.loop-self.object in
+    let at_key = known.borrow-space-2.new in
+    let peeks = known.peek.ensures.value in
+    let quote : skip here ≡ 0x22 ∷ drop (at_key.at + 1) at_key.text.now =
+      sym known.space-2.ensures.skips ∙ ahead at_key.text.now at_key.at 0x22
+        (sym peeks ∙ some_quote known.peek.result (sym (known.eq.ensures.value ∙ same_option {𝓁} known.peek.result 0x22) ∙ known.if-not-eq.is)) in
+    let dots = sym known.space-3.ensures.skips ∙ known.eat-2.ensures.takes known.if-not-eat.is in
+    let after = known.borrow-value.new in
+    let passed : Passed room here (drop (at_key.at + 1) at_key.text.now) (left known.borrow-eat-2.new) known.string-key.result
+        known.borrow-string.new known.value-value.result after known.in_ok-key.field-0 known.in_ok-value.field-0 = record {
+      quote = quote; key_ok = known.in_ok-key.is; key_gives = known.string-key.ensures.reads;
+      key_finds = known.string-key.ensures.accepts; dots = dots; ok = known.in_ok-value.is;
+      gives = known.value-value.ensures.reads; finds = known.value-value.ensures.accepts;
+    } in
+    let no_end = ap (is_next 0x7d) (sym known.space-4.ensures.skips) ∙ known.eat-3.ensures.says ∙ known.if-eat-2.is in
+    let no_comma = ap (is_next 0x2c) (sym known.space-4.ensures.skips ∙ ap left (sym (known.eat-3.ensures.stays known.if-eat-2.is)))
+      ∙ known.eat-4.ensures.says ∙ known.if-not-eat-2.is in
+    absurd (object_open passed start map value rest no_end no_comma more remains fits)
+
+pub impl-Parser-object-loop-self-preserved {𝓁} : impl-Parser-object-loop-self-preserved-goal {𝓁}
+impl-Parser-object-loop-self-preserved known =
+    let room = MAX_DEPTH - known.args.depth in
+    let start = drop (known.args.self.old.at + 1) known.args.self.old.text.now in
+    let here = left known.loop-self.self in
+    let (_, makes, remains) = known.loop-self.invariant in
+    let more = ap (is_next 0x7d) (sym known.space.ensures.skips) ∙ known.eat.ensures.says ∙ known.if-eat.is in
+    let map = known.loop-self.object in
+    let at_key = known.borrow-space-2.new in
+    let peeks = known.peek.ensures.value in
+    let quote : skip here ≡ 0x22 ∷ drop (at_key.at + 1) at_key.text.now =
+      sym known.space-2.ensures.skips ∙ ahead at_key.text.now at_key.at 0x22
+        (sym peeks ∙ some_quote known.peek.result (sym (known.eq.ensures.value ∙ same_option {𝓁} known.peek.result 0x22) ∙ known.if-not-eq.is)) in
+    let dots = sym known.space-3.ensures.skips ∙ known.eat-2.ensures.takes known.if-not-eat.is in
+    let after = known.borrow-value.new in
+    let passed : Passed room here (drop (at_key.at + 1) at_key.text.now) (left known.borrow-eat-2.new) known.string-key.result
+        known.borrow-string.new known.value-value.result after known.in_ok-key.field-0 known.in_ok-value.field-0 = record {
+      quote = quote; key_ok = known.in_ok-key.is; key_gives = known.string-key.ensures.reads;
+      key_finds = known.string-key.ensures.accepts; dots = dots; ok = known.in_ok-value.is;
+      gives = known.value-value.ensures.reads; finds = known.value-value.ensures.accepts;
+    } in
+    let comma = (sym known.space-4.ensures.skips ∙ ap left (sym (known.eat-3.ensures.stays known.if-eat-2.is))) ∙ known.eat-4.ensures.takes known.if-not-eat-2.is in
+    let there = fields_go passed start (left known.borrow-eat-4.new) map known.borrow-insert.new comma known.insert.ensures.puts.1
+      makes remains in
+    (grind auto, there.0, there.1)
+
+-- ---- Values
+
+pub impl-Parser-value-returns-clause-reads {𝓁} : impl-Parser-value-returns-clause-reads-goal {𝓁}
+impl-Parser-value-returns-clause-reads known value is =
+    let old = known.args.self.old in
+    let start = known.borrow-space.new in
+    let list = skip (left old) in
+    let room = MAX_DEPTH - known.args.depth in
+    let same = known.space.ensures.skips in
+    let peeked_at = λ (byte : ℕ) (is : known.peek.result ≡ Some byte).
+      ahead start.text.now start.at byte (sym known.peek.ensures.value ∙ is) in
+    let kinds = λ (byte : ℕ) (is : known.peek.result ≡ Some byte). ap first (sym same ∙ peeked_at byte is) in
+    elim known.after-match-peek.branch [
+      | inl way ↦
+          let ok = sym way.value-is ∙ is in
+          let one = way.word.ensures.only value ok in
+          word_gives room (0x6e ∷ 0x75 ∷ 0x6c ∷ 0x6c ∷ []) (left start) list (left known.args.self.new) (null) value same (is_null room (left known.args.self.new))
+            (way.word.ensures.reads (ok ∙ ap Ok one)) one
+      | inr (inl way) ↦
+          let ok = sym way.value-is ∙ is in
+          let one = way.word-in_116.ensures.only value ok in
+          word_gives room (0x74 ∷ 0x72 ∷ 0x75 ∷ 0x65 ∷ []) (left start) list (left known.args.self.new) (bool true) value same (is_true room (left known.args.self.new))
+            (way.word-in_116.ensures.reads (ok ∙ ap Ok one)) one
+      | inr (inr (inl way)) ↦
+          let ok = sym way.value-is ∙ is in
+          let one = way.word-in_102.ensures.only value ok in
+          word_gives room (0x66 ∷ 0x61 ∷ 0x6c ∷ 0x73 ∷ 0x65 ∷ []) (left start) list (left known.args.self.new) (bool false) value same (is_false room (left known.args.self.new))
+            (way.word-in_102.ensures.reads (ok ∙ ap Ok one)) one
+      | inr (inr (inr (inl way))) ↦
+          let text = way.in_ok-string.field-0 in
+          let here : value ≡ json.string text = cc only (way.value-is, is) in
+          subst (λ value. IsValue room list value (left known.args.self.new)) (sym here)
+            (subst (λ list. IsValue room list (json.string text) (left known.args.self.new))
+              (sym (peeked_at 0x22 (way.in-Some.is ∙ ap Some way.in_34.is)) ∙ same)
+              (is_text room (drop (start.at + 1) start.text.now) text (left known.args.self.new) (way.string.ensures.reads text way.in_ok-string.is)))
+      | inr (inr (inr (inr (inl way)))) ↦
+          let it = way.in_ok-number.field-0 in
+          let here : value ≡ json.number it = cc only (way.value-is, is) in
+          subst (λ value. IsValue room list value (left known.args.self.new)) (sym here)
+            (number_gives room it start known.args.self.new list same (way.number.ensures.reads it way.in_ok-number.is))
+      | inr (inr (inr (inr (inr (inl way))))) ↦ absurd (ok_err is way.value-is)
+      | inr (inr (inr (inr (inr (inr (inl way)))))) ↦
+          let less : known.args.depth ≢ 127 = elim way.match-peek-else-peek-ge48.branch [
+            | inl other ↦ other.if-depth-eq127.is
+            | inr other ↦ absurd (grind only (other.in_default-peek.is, way.in_91-peek.is))
+          ] in
+          let deeper : room ≡ suc (MAX_DEPTH - (known.args.depth + 1)) = omega only (less, known.requires.depth) in
+          subst (λ room. IsValue room list value (left known.args.self.new)) (sym deeper)
+            (subst (λ list. IsValue (suc (MAX_DEPTH - (known.args.depth + 1))) list value (left known.args.self.new))
+              (sym (peeked_at 0x5b (way.in-Some.is ∙ ap Some way.in_91-peek.is)) ∙ same)
+              (array_gives (MAX_DEPTH - (known.args.depth + 1)) (drop (start.at + 1) start.text.now) value (left known.args.self.new)
+                (way.array.ensures.reads value (sym way.value-is ∙ is))))
+      | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦
+          let less : known.args.depth ≢ 127 = elim way.match-peek-else-peek-ge48.branch [
+            | inl other ↦ other.if-depth-eq127.is
+            | inr other ↦ absurd (grind only (other.in_default-peek.is, way.in_123.is))
+          ] in
+          let deeper : room ≡ suc (MAX_DEPTH - (known.args.depth + 1)) = omega only (less, known.requires.depth) in
+          subst (λ room. IsValue room list value (left known.args.self.new)) (sym deeper)
+            (subst (λ list. IsValue (suc (MAX_DEPTH - (known.args.depth + 1))) list value (left known.args.self.new))
+              (sym (peeked_at 0x7b (way.in-Some.is ∙ ap Some way.in_123.is)) ∙ same)
+              (object_gives (MAX_DEPTH - (known.args.depth + 1)) (drop (start.at + 1) start.text.now) value (left known.args.self.new)
+                (way.object.ensures.reads value (sym way.value-is ∙ is))))
+      | inr (inr (inr (inr (inr (inr (inr (inr way))))))) ↦ absurd (ok_err is way.value-is)
+    ]
+
+pub impl-Parser-value-returns-in_err-string-clause-accepts {𝓁} : impl-Parser-value-returns-in_err-string-clause-accepts-goal {𝓁}
+impl-Parser-value-returns-in_err-string-clause-accepts known value rest fits ends_2 =
+    let old = known.args.self.old in
+    let start = known.borrow-space.new in
+    let list = skip (left old) in
+    let room = MAX_DEPTH - known.args.depth in
+    let same = known.space.ensures.skips in
+    let peeked_at = λ (byte : ℕ) (is : known.peek.result ≡ Some byte).
+      ahead start.text.now start.at byte (sym known.peek.ensures.value ∙ is) in
+    let kinds = λ (byte : ℕ) (is : known.peek.result ≡ Some byte). ap first (sym same ∙ peeked_at byte is) in
+    let (more, text, stands, there, one) = way_of k_string room list value rest (kinds known.in-Some.field-0 known.in-Some.is ∙ ap kind known.in_34.is) fits in
+    let next = sym (peeked_at 0x22 (known.in-Some.is ∙ ap Some known.in_34.is)) ∙ same ∙ stands in
+    let (ok, end) = known.string.ensures.accepts text rest
+      (subst (λ list. IsString list text rest) (sym (tails 0x22 0x22 (drop (start.at + 1) start.text.now) more next)) there) in
+    absurd (ok_err ok known.in_err-string.is)
+
+pub impl-Parser-value-returns-in_err-number-clause-accepts {𝓁} : impl-Parser-value-returns-in_err-number-clause-accepts-goal {𝓁}
+impl-Parser-value-returns-in_err-number-clause-accepts known value rest fits ends_2 =
+    let old = known.args.self.old in
+    let start = known.borrow-space.new in
+    let list = skip (left old) in
+    let room = MAX_DEPTH - known.args.depth in
+    let same = known.space.ensures.skips in
+    let peeked_at = λ (byte : ℕ) (is : known.peek.result ≡ Some byte).
+      ahead start.text.now start.at byte (sym known.peek.ensures.value ∙ is) in
+    let kinds = λ (byte : ℕ) (is : known.peek.result ≡ Some byte). ap first (sym same ∙ peeked_at byte is) in
+    let byte = known.in-Some.field-0 in
+    let is_number_first : kind byte ≡ k_number = number_kind byte (elim known.after-if-peek-eq45.branch [
+      | inl other ↦ inl other.if-peek-eq45.is
+      | inr other ↦ inr (other.if-peek-ge48.is, other.if-peek-le57.is)
+    ]) in
+    let (it, run, stands, there, one) = way_of k_number room list value rest
+      (kinds byte known.in-Some.is ∙ is_number_first) fits in
+    let (ok, end) = known.number.ensures.accepts it run rest there (same ∙ stands) ends_2 in
+    absurd (ok_err ok known.in_err-number.is)
+
+pub impl-Parser-value-returns-clause-accepts {𝓁} : impl-Parser-value-returns-clause-accepts-goal {𝓁}
+impl-Parser-value-returns-clause-accepts known value rest fits ends_2 =
+    let old = known.args.self.old in
+    let start = known.borrow-space.new in
+    let list = skip (left old) in
+    let room = MAX_DEPTH - known.args.depth in
+    let same = known.space.ensures.skips in
+    let peeked_at = λ (byte : ℕ) (is : known.peek.result ≡ Some byte).
+      ahead start.text.now start.at byte (sym known.peek.ensures.value ∙ is) in
+    let kinds = λ (byte : ℕ) (is : known.peek.result ≡ Some byte). ap first (sym same ∙ peeked_at byte is) in
+    elim known.after-match-peek.branch [
+      | inl way ↦
+          let (stands, one) = way_of k_null room list value rest (kinds way.in-Some.field-0 way.in-Some.is ∙ ap kind way.in_110.is) fits in
+          let (ok, there) = way.word.ensures.accepts rest (same ∙ stands) in
+          (way.value-is ∙ ok ∙ ap Ok (sym one), there)
+      | inr (inl way) ↦
+          let (stands, one) = way_of k_true room list value rest (kinds way.in-Some.field-0 way.in-Some.is ∙ ap kind way.in_116.is) fits in
+          let (ok, there) = way.word-in_116.ensures.accepts rest (same ∙ stands) in
+          (way.value-is ∙ ok ∙ ap Ok (sym one), there)
+      | inr (inr (inl way)) ↦
+          let (stands, one) = way_of k_false room list value rest (kinds way.in-Some.field-0 way.in-Some.is ∙ ap kind way.in_102.is) fits in
+          let (ok, there) = way.word-in_102.ensures.accepts rest (same ∙ stands) in
+          (way.value-is ∙ ok ∙ ap Ok (sym one), there)
+      | inr (inr (inr (inl way))) ↦
+          let (more, text, stands, there, one) = way_of k_string room list value rest (kinds way.in-Some.field-0 way.in-Some.is ∙ ap kind way.in_34.is) fits in
+          let next = sym (peeked_at 0x22 (way.in-Some.is ∙ ap Some way.in_34.is)) ∙ same ∙ stands in
+          let (ok, end) = way.string.ensures.accepts text rest
+            (subst (λ list. IsString list text rest) (sym (tails 0x22 0x22 (drop (start.at + 1) start.text.now) more next)) there) in
+          (way.value-is ∙ ap (λ it. Ok (json.string it)) (cc only (way.in_ok-string.is, ok)) ∙ ap Ok (sym one), end)
+      | inr (inr (inr (inr (inl way)))) ↦
+          let byte = way.in-Some.field-0 in
+          let is_number_first : kind byte ≡ k_number = number_kind byte (elim way.after-if-peek-eq45.branch [
+            | inl other ↦ inl other.if-peek-eq45.is
+            | inr other ↦ inr (other.if-peek-ge48.is, other.if-peek-le57.is)
+          ]) in
+          let (it, run, stands, there, one) = way_of k_number room list value rest
+            (kinds byte way.in-Some.is ∙ is_number_first) fits in
+          let (ok, end) = way.number.ensures.accepts it run rest there (same ∙ stands) ends_2 in
+          (way.value-is ∙ ap (λ it. Ok (json.number it)) (cc only (way.in_ok-number.is, ok)) ∙ ap Ok (sym one), end)
+      | inr (inr (inr (inr (inr (inl way))))) ↦
+          let (inner, up) = open_kind list way.in-Some.field-0 room value rest (kinds way.in-Some.field-0 way.in-Some.is)
+            (grind only (way.in_91.is)) fits in
+          absurd (omega only (up, way.if-depth-eq127.is))
+      | inr (inr (inr (inr (inr (inr (inl way)))))) ↦
+          let less : known.args.depth ≢ 127 = elim way.match-peek-else-peek-ge48.branch [
+            | inl other ↦ other.if-depth-eq127.is
+            | inr other ↦ absurd (grind only (other.in_default-peek.is, way.in_91-peek.is))
+          ] in
+          let deeper : room ≡ suc (MAX_DEPTH - (known.args.depth + 1)) = omega only (less, known.requires.depth) in
+          let (inner, more, up, stands, there) = way_of k_array room list value rest (kinds way.in-Some.field-0 way.in-Some.is ∙ ap kind way.in_91-peek.is) fits in
+          let next = sym (peeked_at 0x5b (way.in-Some.is ∙ ap Some way.in_91-peek.is)) ∙ same ∙ stands in
+          let (ok, end) = way.array.ensures.accepts value rest
+            (inner_same IsArray room (MAX_DEPTH - (known.args.depth + 1)) inner (drop (start.at + 1) start.text.now) more value rest
+              deeper up (sym (tails 0x5b 0x5b (drop (start.at + 1) start.text.now) more next)) there) ends_2 in
+          (way.value-is ∙ ok, end)
+      | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦
+          let less : known.args.depth ≢ 127 = elim way.match-peek-else-peek-ge48.branch [
+            | inl other ↦ other.if-depth-eq127.is
+            | inr other ↦ absurd (grind only (other.in_default-peek.is, way.in_123.is))
+          ] in
+          let deeper : room ≡ suc (MAX_DEPTH - (known.args.depth + 1)) = omega only (less, known.requires.depth) in
+          let (inner, more, up, stands, there) = way_of k_object room list value rest (kinds way.in-Some.field-0 way.in-Some.is ∙ ap kind way.in_123.is) fits in
+          let next = sym (peeked_at 0x7b (way.in-Some.is ∙ ap Some way.in_123.is)) ∙ same ∙ stands in
+          let (ok, end) = way.object.ensures.accepts value rest
+            (inner_same IsObject room (MAX_DEPTH - (known.args.depth + 1)) inner (drop (start.at + 1) start.text.now) more value rest
+              deeper up (sym (tails 0x7b 0x7b (drop (start.at + 1) start.text.now) more next)) there) ends_2 in
+          (way.value-is ∙ ok, end)
+      | inr (inr (inr (inr (inr (inr (inr (inr way))))))) ↦
+          let none : first list ≡ k_none = elim way.match-peek.branch [
+            | inl other ↦
+                kinds other.in-Some.field-0 other.in-Some.is
+                  ∙ no_kind other.in-Some.field-0
+                    (grind only (other.in_default.is, other.if-peek-eq45.is, other.in_default-peek-2.is))
+                    (elim other.not-then-peek-ge48.branch [
+                      | inl low ↦ inl low.if-peek-ge48.is
+                      | inr high ↦ inr high.if-peek-le57.is
+                    ])
+            | inr other ↦
+                ap first (sym same ∙ nothing start.text.now start.at (sym known.peek.ensures.value ∙ other.in-None.is))
+          ] in
+          absurd (way_of k_none room list value rest none fits)
+    ]
+
+-- What `parse` does with the value: it steps over space, and nothing may be left.
+abbrev Closed : (before after : Parser) (text : str-RefStr-Value) (value : Json) (result : Result Json str-RefStr-Value) → Type 0
+Closed before after text value result =
+    ((other : Json) → result ≡ Ok other → (value ≡ other) × (skip (left before) ≡ []))
+      × (skip (left before) ≡ [] → result ≡ Ok value)
+
+parse-closed {𝓁} : (before after : Parser) (text : str-RefStr-Value) → before.text ≡ text → (value : Json) (result : Result Json str-RefStr-Value)
+    → parse-closure-1-FnOnce-call_once-post {𝓁} (record {}) (record { parser = record { old = before; new = after }; text = text }) value result
+    → Closed before after text value result
+parse-closed before after text same value result post =
+    let it = post.lower in
+    let now = it.borrow-space.new in
+    let here : now.text ≡ text = it.space.ensures.steps.0 ∙ same in
+    let skips : drop now.at text.now ≡ skip (left before) =
+      ap (λ text. drop now.at text.now) (sym here) ∙ it.space.ensures.skips in
+    let fits : now.at ≤ length text.now = subst (λ text. now.at ≤ length text.now) here it.space.ensures.steps.2.0 in
+    let end = all_read text.now now.at fits in
+    let long = it.len.ensures in
+    elim it.if-at-len.branch [
+      | inl way ↦
+          (λ other is. (cc only (is, it.self-returns, way.value-is), sym skips ∙ end.0 (way.if-at-len.is ∙ long)),
+            λ _. it.self-returns ∙ way.value-is)
+      | inr way ↦
+          (λ other is. absurd (ok_err is (it.self-returns ∙ way.value-is)),
+            λ none. absurd (way.if-at-len.is (end.1 (skips ∙ none) ∙ sym long)))
+    ]
+
+pub parse-returns {𝓁} : parse-returns-goal {𝓁}
+parse-returns known value =
+    let start = known.args.text.now in
+    let before = known.borrow-value.new in
+    let out = kept _ _ known.and_then-value.result known.map_err.result known.map_err.ensures.value value in
+    let then = chained _ (parse-closure-1-FnOnce-call_once-post (record {})
+      (record { parser = record { old = before; new = known.borrow-and_then.new }; text = known.args.text }))
+      known.value.result known.and_then-value.result known.and_then-value.ensures.value in
+    let closing = parse-closed before known.borrow-and_then.new known.args.text known.value.ensures.steps.0 in
+    (λ is.
+        let (one, ok, post) = then.0 value (out.0 is) in
+        let (same, none) = (closing one known.and_then-value.result post).0 value (out.0 is) in
+        (left before, subst (λ value. IsValue MAX_DEPTH (skip start) value (left before)) same (known.value.ensures.reads one ok), none),
+      λ (rest, fits, none).
+        let (ok, there) = known.value.ensures.accepts value rest fits (stops rest (ap ends_number none)) in
+        out.1 ((closing value known.and_then-value.result (then.1 value ok)).1 (ap skip there ∙ none)))
 
 -- ---- Writing
 

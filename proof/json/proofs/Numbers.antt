@@ -107,6 +107,14 @@ pub negative : {E : Type 0} (max : ℕ) (run : List ℕ) (result : Result ℤ E)
     → ParsesInteger max (45 ∷ run) result → result ≡ Ok z → z +ℤ pos (value_after 0 run) ≡ pos 0
 negative max run result z parses is = read_negative max run z ((parses z).0 is)
 
+-- A negative number that fits is worth 2^63 at most below zero.
+read_small : (max : ℕ) (run : List ℕ) (z : ℤ) → ReadsAsInteger max (45 ∷ run) z → value_after 0 run ≤ max + 1
+read_small max run z (n, inl (inl (_, ((low, _), _), _), _, _)) = absurd (omega only low)
+read_small max run z (n, inl (inr (rest, is, _), _, _)) = absurd (grind only is)
+read_small max run z (n, inr ((rest, is, (_, _, value)), fits, _)) =
+    let same : run ≡ rest = ap (drop 1) is in
+    omega only (ap (value_after 0) same ∙ value, fits)
+
 pub too_low : {E : Type 0} (max : ℕ) (run : List ℕ) (result : Result ℤ E) → SomeDigits run
     → ParsesInteger max (45 ∷ run) result → ((z : ℤ) → result ≡ Ok z → z ≡ pos 0)
     → (value_after 0 run ≡ 0) ⊎ (max + 1 < value_after 0 run)
@@ -212,18 +220,16 @@ pub stands_negative : {E : Type 0} (text minus run others : List ℕ) (result : 
     → ParsesInteger (2 ^ 63 - 1) text result → result ≡ Ok z → ¬ (z ≡ pos 0)
     → Stands (Negative z) (minus ++ run ++ others) minus run others
 stands_negative text minus run others result z sign none is parses found some =
-    (sign, none,
-      negative (2 ^ 63 - 1) run result z
-        (subst (λ it. ParsesInteger (2 ^ 63 - 1) it result) (is ∙ only_run true minus run others sign none) parses) found,
-      some)
+    let here = subst (λ it. ParsesInteger (2 ^ 63 - 1) it result) (is ∙ only_run true minus run others sign none) parses in
+    (sign, none, negative (2 ^ 63 - 1) run result z here found, some,
+      omega only (read_small (2 ^ 63 - 1) run z ((here z).0 found)))
 
 pub stands_unsigned : {E : Type 0} (text minus run others : List ℕ) (result : Result ℕ E) (n : ℕ)
     → IsSignOf false minus → IsWhole run → others ≡ [] → text ≡ minus ++ run ++ others
     → ParsesNatural (2 ^ 64 - 1) text result → result ≡ Ok n → Stands (Unsigned n) (minus ++ run ++ others) minus run others
 stands_unsigned text minus run others result n sign ((_, digits), _) none is parses found =
-    (sign, none,
-      natural (2 ^ 64 - 1) run result n digits
-        (subst (λ it. ParsesNatural (2 ^ 64 - 1) it result) (is ∙ only_run false minus run others sign none) parses) found)
+    let here = subst (λ it. ParsesNatural (2 ^ 64 - 1) it result) (is ∙ only_run false minus run others sign none) parses in
+    (sign, none, natural (2 ^ 64 - 1) run result n digits here found, omega only ((here n).0 found).1)
 
 -- Why the text is no integer that fits, if it has only digits: what was tried, if anything was.
 abbrev pub Tried : {E : Type 0} → Bool → List ℕ → Type 0

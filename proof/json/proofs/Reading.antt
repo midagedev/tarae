@@ -206,7 +206,7 @@ taken_one_more list from at byte after is =
     let count : at + 1 ≡ suc at = omega in
     let long : at < length list = grind only (is, get_elem?-eq-none) in
     let none_cut : from - length (take at list) ≡ 0 = omega only (length-take_of_le at list (omega only long), after) in
-    ap (λ n. drop from (take n list)) count ∙ ap (drop from) (take_at list at is) 
+    ap (λ n. drop from (take n list)) count ∙ ap (drop from) (take_at list at is)
       ∙ drop-append from (take at list) (byte ∷ [])
       ∙ ap (λ n. drop from (take at list) ++ drop n (byte ∷ []))
           none_cut

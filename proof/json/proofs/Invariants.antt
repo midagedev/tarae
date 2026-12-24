@@ -5,9 +5,11 @@ from Rattle.json.crate.given use
     impl-Parser-array-given, impl-Parser-digits-given, impl-Parser-hex4-given, impl-Parser-object-given, impl-Parser-space-given,
     impl-Parser-string-given, write_string-given
 from Rattle.core.specs.Numbers.Decimal use AreDigits
-from Rattle.json.specs use Good, IsString, Reads, Remains, Steps, hex, left
+from Rattle.json.specs use IsString, Reads, Remains, Steps, hex, left
 from Rattle.core.specs.Text.Str use IsBoundary
-from Rattle.json.specs use Added, HasWritten, all_itself
+from Rattle.json.specs use
+    Added, FieldsFrom, FieldsLeft, HasWritten, ItemsFrom, ItemsLeft, all_itself, skip
+from Rattle.json.types use MAX_DEPTH
 from Prim.Native.Nat use ℕ, ◌+◌
 from RattleGenerated.Prelude use List, drop, length, take, ◌++◌, ◌-◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, true
 
@@ -23,7 +25,7 @@ write_string = record {
 
 abbrev pub impl-Parser-space {𝓁} : impl-Parser-space-given {𝓁, _}
 impl-Parser-space = record {
-  loop-self = λ now. Steps now.args.self.old now.self.old;
+  loop-self = λ now. Steps now.args.self.old now.self.old × (skip (left now.self.old) ≡ skip (left now.args.self.old));
   loop-self-measure = λ now. length now.self.text.now - now.self.at;
 }
 
@@ -49,10 +51,22 @@ impl-Parser-string = record {
 }
 
 abbrev pub impl-Parser-array {𝓁} : impl-Parser-array-given {𝓁, _}
-impl-Parser-array = record { loop-self = λ now. Steps now.args.self.old now.self.old }
+impl-Parser-array = record {
+  loop-self = λ now. Steps now.args.self.old now.self.old
+      × ItemsFrom (MAX_DEPTH - now.args.depth) (drop (now.args.self.old.at + 1) now.args.self.old.text.now) (left now.self.old)
+          now.items
+      × ItemsLeft (MAX_DEPTH - now.args.depth) (drop (now.args.self.old.at + 1) now.args.self.old.text.now) (left now.self.old)
+          now.items;
+}
 
 abbrev pub impl-Parser-object {𝓁} : impl-Parser-object-given {𝓁, _}
-impl-Parser-object = record { loop-self = λ now. Steps now.args.self.old now.self.old }
+impl-Parser-object = record {
+  loop-self = λ now. Steps now.args.self.old now.self.old
+      × FieldsFrom (MAX_DEPTH - now.args.depth) (drop (now.args.self.old.at + 1) now.args.self.old.text.now) (left now.self.old)
+          now.object
+      × FieldsLeft (MAX_DEPTH - now.args.depth) (drop (now.args.self.old.at + 1) now.args.self.old.text.now) (left now.self.old)
+          now.object;
+}
 
 abbrev pub impl-Parser-hex4 {𝓁} : impl-Parser-hex4-given {𝓁, _}
 impl-Parser-hex4 = record { loop-self = λ now. Steps now.args.self.old now.self.old × (now.code < 16 ^ now.for-counter)

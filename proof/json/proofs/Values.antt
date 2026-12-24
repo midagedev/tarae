@@ -1,0 +1,510 @@
+-- What a value of JSON begins with, and what its parts are.
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌≤◌
+from Rattle.core.specs.Traits.Cmp use list_eq
+from Rattle.json.crate.proofs.Longest use heads, ok_err, tails, yes_no
+from Rattle.json.specs use
+    Fields, FieldsFrom, FieldsLeft, Finds, Gives, IsArray, IsFields, IsFraction, IsItems, IsNumber, IsObject, IsString, IsText, IsValue,
+    Items, ItemsFrom, ItemsLeft, Json, SomeDigits, all_onto, array, bool, empty_array, empty_object, ends_number, fields,
+    full_array, full_object, is_false, is_next, is_null, is_number, is_space, is_text, is_true, items, last_field, last_item,
+    left, more_fields, more_items, no_field, no_item, null, number, object, skip, string, with_entry
+from Rattle.json.types use Number-Type, Parser
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, leb, length, refl, take, true, ◌&&◌,
+    ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌||◌, ◌⊎◌
+from native.List use drop_of_length-le, length-drop
+from std.List use append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Space
+
+by_space : (byte : ℕ) (rest : List ℕ) (P : List ℕ → Type 0) → (is_space byte ≡ true → P (skip rest))
+    → (is_space byte ≡ false → P (byte ∷ rest)) → P (skip (byte ∷ rest))
+by_space byte rest P space other = split (is_space byte) refl
+  where
+    split : (answer : Bool) → is_space byte ≡ answer → P (cond (is_space byte) (skip rest) (byte ∷ rest))
+    split true is = subst (λ it. P (cond it (skip rest) (byte ∷ rest))) (sym is) (space is)
+    split false is = subst (λ it. P (cond it (skip rest) (byte ∷ rest))) (sym is) (other is)
+
+pub skip_twice : (list : List ℕ) → skip (skip list) ≡ skip list
+skip_twice [] = refl
+skip_twice (byte ∷ rest) = by_space byte rest (λ it. skip it ≡ it) (λ _. skip_twice rest)
+    (λ is. ap (λ answer. cond answer (skip rest) (byte ∷ rest)) is)
+
+pub skip_one : (list : List ℕ) (byte : ℕ) (rest : List ℕ) → list ≡ byte ∷ rest → is_space byte ≡ true → skip rest ≡ skip list
+skip_one list byte rest is space =
+    sym (ap skip is ∙ ap (λ answer. cond answer (skip rest) (byte ∷ rest)) space)
+
+pub skip_none : (list : List ℕ) (byte : ℕ) (rest : List ℕ) → list ≡ byte ∷ rest → is_space byte ≡ false → list ≡ skip list
+skip_none list byte rest is other =
+    is ∙ sym (ap skip is ∙ ap (λ answer. cond answer (skip rest) (byte ∷ rest)) other)
+
+-- What comes after space ends a number, if what comes then does.
+pub stops : (list : List ℕ) → ends_number (skip list) ≡ true → ends_number list ≡ true
+stops [] _ = refl
+stops (byte ∷ rest) ends =
+    by_space byte rest (λ it. ends_number it ≡ true → ends_number (byte ∷ rest) ≡ true) (λ space _. of_space byte space) (λ _ is. is)
+      ends
+  where
+    of_space : (byte : ℕ) → is_space byte ≡ true → ends_number (byte ∷ rest) ≡ true
+    of_space byte space = grind only space
+
+stopped : (list : List ℕ) (byte : ℕ) (rest : List ℕ) → skip list ≡ byte ∷ rest → ends_number (byte ∷ rest) ≡ true
+    → ends_number list ≡ true
+stopped list byte rest is ends = stops list (ap ends_number is ∙ ends)
+
+pub apart : (list : List ℕ) (byte other : ℕ) (rest after : List ℕ) → list ≡ byte ∷ rest → list ≡ other ∷ after
+    → byte ≢ other → ⊥
+apart list byte other rest after is is_2 differ = differ (heads byte other rest after (sym is ∙ is_2))
+
+pub not_next : (list : List ℕ) (byte : ℕ) (rest : List ℕ) → list ≡ byte ∷ rest → is_next byte list ≡ false → ⊥
+not_next list byte rest is other =
+    let same : eqb byte byte ≡ true = grind in
+    yes_no (ap (is_next byte) is ∙ same) other
+
+-- ---- Words
+
+pub starts_so : (word list : List ℕ) → list_eq eqb word (take (length word) list) ≡ true
+    → list ≡ word ++ drop (length word) list
+starts_so [] list _ = refl
+starts_so (byte ∷ word) [] is = absurd (cc only is)
+starts_so (byte ∷ word) (other ∷ list) is =
+    let (one, more) = parts (eqb byte other) (list_eq eqb word (take (length word) list)) is in
+    let same : other ≡ byte = grind only one in
+    ap (λ it. it ∷ list) same ∙ ap (λ list. byte ∷ list) (starts_so word list more)
+  where
+    parts : (one more : Bool) → (one && more) ≡ true → (one ≡ true) × (more ≡ true)
+    parts true more is = (refl, is)
+    parts false more is = absurd (cc only is)
+
+pub starts_there : (word rest : List ℕ) → list_eq eqb word (take (length word) (word ++ rest)) ≡ true
+starts_there [] rest = refl
+starts_there (byte ∷ word) rest =
+    let same : eqb byte byte ≡ true = grind in
+    ap (λ it. it && list_eq eqb word (take (length word) (word ++ rest))) same ∙ starts_there word rest
+
+pub same_back : (word one other : List ℕ) → word ++ one ≡ word ++ other → one ≡ other
+same_back [] one other is = is
+same_back (byte ∷ word) one other is = same_back word one other (tails byte byte _ _ is)
+
+-- ---- What kind of value a byte begins
+
+pub data Kind : Type 0 where
+  k_null : Kind
+  k_true : Kind
+  k_false : Kind
+  k_string : Kind
+  k_number : Kind
+  k_array : Kind
+  k_object : Kind
+  k_none : Kind
+
+abbrev pub kind : ℕ → Kind
+kind byte =
+    cond (eqb byte 0x6e) k_null (cond (eqb byte 0x74) k_true (cond (eqb byte 0x66) k_false (cond (eqb byte 0x22) k_string
+      (cond (eqb byte 0x2d || (leb 48 byte && leb byte 57)) k_number (cond (eqb byte 0x5b) k_array
+        (cond (eqb byte 0x7b) k_object k_none))))))
+
+abbrev pub first : List ℕ → Kind
+first [] = k_none
+first (byte ∷ _) = kind byte
+
+abbrev pub Way : Kind → (room : ℕ) (list : List ℕ) (value : Json) (rest : List ℕ) → Type 0
+Way k_null room list value rest = (list ≡ 0x6e ∷ 0x75 ∷ 0x6c ∷ 0x6c ∷ rest) × (value ≡ null)
+Way k_true room list value rest = (list ≡ 0x74 ∷ 0x72 ∷ 0x75 ∷ 0x65 ∷ rest) × (value ≡ bool true)
+Way k_false room list value rest = (list ≡ 0x66 ∷ 0x61 ∷ 0x6c ∷ 0x73 ∷ 0x65 ∷ rest) × (value ≡ bool false)
+Way k_string room list value rest = (more it : List ℕ) × (list ≡ 0x22 ∷ more) × IsString more it rest × (value ≡ string it)
+Way k_number room list value rest = (it : Number-Type) × (run : List ℕ) × (list ≡ run ++ rest) × IsNumber it run × (value ≡ number it)
+Way k_array room list value rest = (inner : ℕ) × (more : List ℕ) × (room ≡ suc inner) × (list ≡ 0x5b ∷ more) × IsArray inner more value rest
+Way k_object room list value rest = (inner : ℕ) × (more : List ℕ) × (room ≡ suc inner) × (list ≡ 0x7b ∷ more) × IsObject inner more value rest
+Way k_none room list value rest = ⊥
+
+number_first : (it : Number-Type) (run rest : List ℕ) → IsNumber it run → first (run ++ rest) ≡ k_number
+number_first it run rest (minus, whole, fraction, exponent, is, sign, (digits, _), _, _, _) =
+    ap (λ run. first (run ++ rest)) is ∙ begins minus whole sign digits
+  where
+    of_digit : (byte : ℕ) → 48 ≤ byte → byte ≤ 57 → kind byte ≡ k_number
+    of_digit byte low high = grind only (low, high)
+
+    begins : (minus whole : List ℕ) → (minus ≡ []) ⊎ (minus ≡ 45 ∷ []) → SomeDigits whole
+        → first ((minus ++ whole ++ fraction ++ exponent) ++ rest) ≡ k_number
+    begins minus [] _ (some, _) = absurd (some refl)
+    begins minus (byte ∷ whole) (inl none) (_, ((low, high), _)) =
+        ap (λ minus. first ((minus ++ (byte ∷ whole) ++ fraction ++ exponent) ++ rest)) none ∙ of_digit byte low high
+    begins minus (byte ∷ whole) (inr some) _ =
+        ap (λ minus. first ((minus ++ (byte ∷ whole) ++ fraction ++ exponent) ++ rest)) some
+
+pub way : (room : ℕ) (list : List ℕ) (value : Json) (rest : List ℕ) → IsValue room list value rest
+    → Way (first list) room list value rest
+way _ _ _ _ (is_null room rest) = (refl, refl)
+way _ _ _ _ (is_true room rest) = (refl, refl)
+way _ _ _ _ (is_false room rest) = (refl, refl)
+way _ _ _ _ (is_number room it run rest fits) =
+    subst (λ kind. Way kind room (run ++ rest) (number it) rest) (sym (number_first it run rest fits)) (it, run, refl, fits, refl)
+way _ _ _ _ (is_text room list it rest fits) = (list, it, refl, fits, refl)
+way _ _ _ _ (empty_array room list rest ends) = (room, list, refl, refl, inl (ends, refl))
+way _ _ _ _ (full_array room list all rest fits) = (room, list, refl, refl, inr (all, fits, refl))
+way _ _ _ _ (empty_object room list rest ends) = (room, list, refl, refl, inl (ends, refl))
+way _ _ _ _ (full_object room list all rest fits) = (room, list, refl, refl, inr (all, fits, refl))
+
+pub way_of : (which : Kind) (room : ℕ) (list : List ℕ) (value : Json) (rest : List ℕ) → first list ≡ which
+    → IsValue room list value rest → Way which room list value rest
+way_of which room list value rest is fits = subst (λ it. Way it room list value rest) is (way room list value rest fits)
+
+-- ---- Arrays
+
+abbrev pub AfterItem : (room : ℕ) (after : List ℕ) (more : List Json) (rest : List ℕ) → Type 0
+AfterItem room after more rest =
+    ((skip after ≡ 0x5d ∷ rest) × (more ≡ [])) ⊎ ((next : List ℕ) × (skip after ≡ 0x2c ∷ next) × IsItems room next more rest)
+
+items_way : (room : ℕ) (list : List ℕ) (all : List Json) (rest : List ℕ) → IsItems room list all rest
+    → (it : Json) × (more : List Json) × (after : List ℕ) × (all ≡ it ∷ more) × IsValue room (skip list) it after
+      × AfterItem room after more rest
+items_way _ _ _ _ (last_item room list it after rest value ends) = (it, [], after, refl, value, inl (ends, refl))
+items_way _ _ _ _ (more_items room list it after next all rest value comma others) =
+    (it, all, after, refl, value, inr (next, comma, others))
+
+ends_item : (room : ℕ) (after : List ℕ) (more : List Json) (rest : List ℕ) → AfterItem room after more rest
+    → ends_number after ≡ true
+ends_item room after more rest (inl (is, _)) = stopped after 0x5d rest is refl
+ends_item room after more rest (inr (next, is, _)) = stopped after 0x2c next is refl
+
+items_from : (room : ℕ) (one other : List ℕ) → skip one ≡ skip other → (all : List Json) (rest : List ℕ)
+    → IsItems room one all rest → IsItems room other all rest
+items_from room one other same _ rest (last_item _ _ it after _ value ends) =
+    last_item room other it after rest (subst (λ list. IsValue room list it after) same value) ends
+items_from room one other same _ rest (more_items _ _ it after next all _ value comma others) =
+    more_items room other it after next all rest (subst (λ list. IsValue room list it after) same value) comma others
+
+pub items_begin : (room : ℕ) (start here : List ℕ) (done : List Json) → here ≡ skip start → done ≡ []
+    → ItemsFrom room start here done × ItemsLeft room start here done
+items_begin room start here done is none =
+    let same : skip here ≡ skip start = ap skip is ∙ skip_twice start in
+    (λ tail rest fits. subst (λ done. IsItems room start (done ++ tail) rest) (sym none) (items_from room here start same tail rest fits),
+      λ all rest fits. (all, ap (λ done. done ++ all) (sym none), items_from room start here (sym same) all rest fits))
+
+-- The item that stands here, as `value` found it.
+pub item_found : {E : Type 0} (room : ℕ) (start here : List ℕ) (done : List Json) (result : Result Json E) (after : Parser)
+    → Finds (IsValue room) (skip here) result after → ItemsLeft room start here done
+    → (all : List Json) (rest : List ℕ) → IsItems room start all rest
+    → (it : Json) × (more : List Json) × (all ≡ done ++ it ∷ more) × (result ≡ Ok it) × AfterItem room (left after) more rest
+item_found room start here done result after finds remains all rest fits =
+    let (tail, is, there) = remains all rest fits in
+    let (it, more, end, parts, value, then) = items_way room here tail rest there in
+    let (ok, same) = finds it end value (ends_item room end more rest then) in
+    (it, more, is ∙ ap (λ tail. done ++ tail) parts, ok, subst (λ list. AfterItem room list more rest) (sym same) then)
+
+pub items_go : {E : Type 0} (room : ℕ) (start here next : List ℕ) (done done_2 : List Json) (result : Result Json E)
+    (it : Json) (after : Parser) → result ≡ Ok it → Gives (IsValue room) (skip here) result after
+    → Finds (IsValue room) (skip here) result after → skip (left after) ≡ 0x2c ∷ next → done_2 ≡ done ++ it ∷ []
+    → ItemsFrom room start here done → ItemsLeft room start here done
+    → ItemsFrom room start next done_2 × ItemsLeft room start next done_2
+items_go room start here next done done_2 result it after ok gives finds comma grown makes remains =
+    (λ tail rest fits. subst (λ all. IsItems room start all rest)
+        (sym (append_assoc done (it ∷ []) tail) ∙ ap (λ done. done ++ tail) (sym grown))
+        (makes (it ∷ tail) rest (more_items room here it (left after) next tail rest (gives it ok) comma fits)),
+      λ all rest fits.
+        let (it_2, more, is, ok_2, then) = item_found room start here done result after finds remains all rest fits in
+        let same : it_2 ≡ it = cc only (ok, ok_2) in
+        elim then [
+          | inl (ends, _) ↦ absurd (apart (skip (left after)) 0x5d 0x2c rest next ends comma omega)
+          | inr (next_2, comma_2, others) ↦
+              (more,
+                is ∙ ap (λ it. done ++ it ∷ more) same ∙ sym (append_assoc done (it ∷ []) more)
+                  ∙ ap (λ done. done ++ more) (sym grown),
+                subst (λ list. IsItems room list more rest) (tails 0x2c 0x2c next_2 next (sym comma_2 ∙ comma)) others)
+        ])
+
+pub array_ends : {E : Type 0} (room : ℕ) (start here : List ℕ) (done done_2 : List Json) (result : Result Json E)
+    (it : Json) (after : Parser) (rest : List ℕ) → result ≡ Ok it → Gives (IsValue room) (skip here) result after
+    → skip (left after) ≡ 0x5d ∷ rest → done_2 ≡ done ++ it ∷ [] → ItemsFrom room start here done
+    → IsArray room start (array (items done_2)) rest
+array_ends room start here done done_2 result it after rest ok gives ends grown makes =
+    inr (done ++ it ∷ [], makes (it ∷ []) rest (last_item room here it (left after) rest (gives it ok) ends),
+      ap (λ all. array (items all)) grown)
+
+-- An array that is not empty.
+pub array_goes : (room : ℕ) (start : List ℕ) (value : Json) (rest : List ℕ) → is_next 0x5d (skip start) ≡ false
+    → IsArray room start value rest → (all : List Json) × IsItems room start all rest × (value ≡ array (items all))
+array_goes room start value rest more (inl (ends, _)) = absurd (not_next (skip start) 0x5d rest ends more)
+array_goes room start value rest more (inr all) = all
+
+pub array_empty : (room : ℕ) (start after rest : List ℕ) (value : Json) → skip start ≡ 0x5d ∷ after
+    → IsArray room start value rest → (array no_item ≡ value) × (after ≡ rest)
+array_empty room start after rest value is (inl (ends, none)) = (sym none, tails 0x5d 0x5d after rest (sym is ∙ ends))
+array_empty room start after rest value is (inr (all, fits, _)) =
+    let (it, _, end, _, stands, _) = items_way room start all rest fits in
+    absurd (way_of k_none room (skip start) it end (ap first is) stands)
+
+-- ---- Objects
+
+abbrev Entry : Type 0
+Entry = List ℕ × Json
+
+abbrev pub AfterField : (room : ℕ) (after : List ℕ) (more : List (List ℕ × Json)) (rest : List ℕ) → Type 0
+AfterField room after more rest =
+    ((skip after ≡ 0x7d ∷ rest) × (more ≡ [])) ⊎ ((next : List ℕ) × (skip after ≡ 0x2c ∷ next) × IsFields room next more rest)
+
+abbrev pub AfterKey : (room : ℕ) (colon : List ℕ) (it : Json) (more : List (List ℕ × Json)) (rest : List ℕ) → Type 0
+AfterKey room colon it more rest =
+    (value after : List ℕ) × (skip colon ≡ 0x3a ∷ value) × IsValue room (skip value) it after × AfterField room after more rest
+
+fields_way : (room : ℕ) (list : List ℕ) (all : List Entry) (rest : List ℕ) → IsFields room list all rest
+    → (key : List ℕ) × (it : Json) × (more : List Entry) × (quoted colon : List ℕ) × (all ≡ (key, it) ∷ more)
+      × (skip list ≡ 0x22 ∷ quoted) × IsString quoted key colon × AfterKey room colon it more rest
+fields_way _ _ _ _ (last_field room list quoted key colon value it after rest quote text dots stands ends) =
+    (key, it, [], quoted, colon, refl, quote, text, (value, after, dots, stands, inl (ends, refl)))
+fields_way _ _ _ _ (more_fields room list quoted key colon value it after next all rest quote text dots stands comma others) =
+    (key, it, all, quoted, colon, refl, quote, text, (value, after, dots, stands, inr (next, comma, others)))
+
+ends_field : (room : ℕ) (after : List ℕ) (more : List Entry) (rest : List ℕ) → AfterField room after more rest
+    → ends_number after ≡ true
+ends_field room after more rest (inl (is, _)) = stopped after 0x7d rest is refl
+ends_field room after more rest (inr (next, is, _)) = stopped after 0x2c next is refl
+
+fields_from : (room : ℕ) (one other : List ℕ) → skip one ≡ skip other → (all : List Entry) (rest : List ℕ)
+    → IsFields room one all rest → IsFields room other all rest
+fields_from room one other same _ rest (last_field _ _ quoted key colon value it after _ quote text dots stands ends) =
+    last_field room other quoted key colon value it after rest (sym same ∙ quote) text dots stands ends
+fields_from room one other same _ rest
+    (more_fields _ _ quoted key colon value it after next all _ quote text dots stands comma others) =
+    more_fields room other quoted key colon value it after next all rest (sym same ∙ quote) text dots stands comma others
+
+pub fields_begin : (room : ℕ) (start here : List ℕ) (map : List (List ℕ × Json)) → here ≡ skip start → map ≡ []
+    → FieldsFrom room start here map × FieldsLeft room start here map
+fields_begin room start here map is none =
+    let same : skip here ≡ skip start = ap skip is ∙ skip_twice start in
+    (λ tail rest fits. (tail, fields_from room here start same tail rest fits, ap (λ map. all_onto map tail) (sym none)),
+      λ all rest fits. (all, fields_from room start here (sym same) all rest fits, ap (λ map. all_onto map all) (sym none)))
+
+pub object_goes : (room : ℕ) (start here : List ℕ) (map : List (List ℕ × Json)) (value : Json) (rest : List ℕ)
+    → is_next 0x7d (skip start) ≡ false → FieldsLeft room start here map → IsObject room start value rest
+    → (tail : List (List ℕ × Json)) × IsFields room here tail rest × (value ≡ object (fields (all_onto map tail)))
+object_goes room start here map value rest more remains (inl (ends, _)) = absurd (not_next (skip start) 0x7d rest ends more)
+object_goes room start here map value rest more remains (inr (all, fits, is)) =
+    let (tail, there, same) = remains all rest fits in
+    (tail, there, is ∙ ap (λ map. object (fields map)) same)
+
+pub object_empty : (room : ℕ) (start after rest : List ℕ) (value : Json) → skip start ≡ 0x7d ∷ after
+    → IsObject room start value rest → (object no_field ≡ value) × (after ≡ rest)
+object_empty room start after rest value is (inl (ends, none)) = (sym none, tails 0x7d 0x7d after rest (sym is ∙ ends))
+object_empty room start after rest value is (inr (all, fits, _)) =
+    let (_, _, _, quoted, _, _, quote, _, _) = fields_way room start all rest fits in
+    absurd (apart (skip start) 0x7d 0x22 after quoted is quote omega)
+
+pub no_key : (room : ℕ) (here : List ℕ) (tail : List (List ℕ × Json)) (rest : List ℕ) → is_next 0x22 (skip here) ≡ false
+    → IsFields room here tail rest → ⊥
+no_key room here tail rest other fits =
+    let (_, _, _, quoted, _, _, quote, _, _) = fields_way room here tail rest fits in
+    not_next (skip here) 0x22 quoted quote other
+
+pub key_found : {E : Type 0} (room : ℕ) (here quoted : List ℕ) (result : Result (List ℕ) E) (after : Parser)
+    → skip here ≡ 0x22 ∷ quoted
+    → ((text rest : List ℕ) → IsString quoted text rest → (result ≡ Ok text) × (left after ≡ rest))
+    → (tail : List (List ℕ × Json)) (rest : List ℕ) → IsFields room here tail rest
+    → (key : List ℕ) × (it : Json) × (more : List (List ℕ × Json)) × (tail ≡ (key, it) ∷ more) × (result ≡ Ok key)
+      × AfterKey room (left after) it more rest
+key_found room here quoted result after quote finds tail rest fits =
+    let (key, it, more, quoted_2, colon, is, quote_2, text, then) = fields_way room here tail rest fits in
+    let same = tails 0x22 0x22 quoted_2 quoted (sym quote_2 ∙ quote) in
+    let (ok, there) = finds key colon (subst (λ list. IsString list key colon) same text) in
+    (key, it, more, is, ok, subst (λ list. AfterKey room list it more rest) (sym there) then)
+
+pub field_found : {E : Type 0} (room : ℕ) (colon list : List ℕ) (result : Result Json E) (after : Parser)
+    → skip colon ≡ 0x3a ∷ list → Finds (IsValue room) (skip list) result after
+    → (it : Json) (more : List (List ℕ × Json)) (rest : List ℕ) → AfterKey room colon it more rest
+    → (result ≡ Ok it) × AfterField room (left after) more rest
+field_found room colon list result after dots finds it more rest (value, end, dots_2, stands, then) =
+    let same = tails 0x3a 0x3a value list (sym dots_2 ∙ dots) in
+    let (ok, there) = finds it end (subst (λ list. IsValue room (skip list) it end) same stands)
+      (ends_field room end more rest then) in
+    (ok, subst (λ list. AfterField room list more rest) (sym there) then)
+
+-- One entry as the parser went over it: where it was, and what it found.
+pub record Passed {E F : Type 0} (room : ℕ) (here quoted list : List ℕ) (key_result : Result (List ℕ) E) (colon : Parser)
+    (result : Result Json F) (after : Parser) (key : List ℕ) (it : Json) : Type 0 where
+  pub quote : skip here ≡ 0x22 ∷ quoted
+  pub key_ok : key_result ≡ Ok key
+  pub key_gives : (text : List ℕ) → key_result ≡ Ok text → IsString quoted text (left colon)
+  pub key_finds : (text rest : List ℕ) → IsString quoted text rest → (key_result ≡ Ok text) × (left colon ≡ rest)
+  pub dots : skip (left colon) ≡ 0x3a ∷ list
+  pub ok : result ≡ Ok it
+  pub gives : Gives (IsValue room) (skip list) result after
+  pub finds : Finds (IsValue room) (skip list) result after
+
+mod _ {E F : Type 0} {room : ℕ} {here quoted list : List ℕ} {key_result : Result (List ℕ) E} {colon : Parser}
+    {result : Result Json F} {after : Parser} {key : List ℕ} {it : Json}
+    (passed : Passed room here quoted list key_result colon result after key it) where
+  pub entry_found : (tail : List (List ℕ × Json)) (rest : List ℕ) → IsFields room here tail rest
+      → (more : List (List ℕ × Json)) × (tail ≡ (key, it) ∷ more) × AfterField room (left after) more rest
+  entry_found tail rest fits =
+      let (key_2, it_2, more, is, key_ok, then) = key_found room here quoted key_result colon passed.quote passed.key_finds tail
+        rest fits in
+      let (ok, end) = field_found room (left colon) list result after passed.dots passed.finds it_2 more rest then in
+      let same_key : key_2 ≡ key = cc only (key_ok, passed.key_ok) in
+      let same : it_2 ≡ it = cc only (ok, passed.ok) in
+      (more, is ∙ ap (λ key. (key, it_2) ∷ more) same_key ∙ ap (λ it. (key, it) ∷ more) same, end)
+
+  pub fields_go : (start next : List ℕ) (map map_2 : List (List ℕ × Json)) → skip (left after) ≡ 0x2c ∷ next
+      → map_2 ≡ with_entry (key, it) map → FieldsFrom room start here map → FieldsLeft room start here map
+      → FieldsFrom room start next map_2 × FieldsLeft room start next map_2
+  fields_go start next map map_2 comma grown makes remains =
+      (λ tail rest fits.
+          let (all, there, same) = makes ((key, it) ∷ tail) rest
+            (more_fields room here quoted key (left colon) list it (left after) next tail rest passed.quote
+              (passed.key_gives key passed.key_ok) passed.dots (passed.gives it passed.ok) comma fits) in
+          (all, there, same ∙ ap (λ map. all_onto map tail) (sym grown)),
+        λ all rest fits.
+          let (tail, there, same) = remains all rest fits in
+          let (more, is, then) = entry_found tail rest there in
+          elim then [
+            | inl (ends, _) ↦ absurd (apart (skip (left after)) 0x7d 0x2c rest next ends comma omega)
+            | inr (next_2, comma_2, others) ↦
+                (more, subst (λ list. IsFields room list more rest) (tails 0x2c 0x2c next_2 next (sym comma_2 ∙ comma)) others,
+                  same ∙ ap (all_onto map) is ∙ ap (λ map. all_onto map more) (sym grown))
+          ])
+
+  pub object_ends : (start rest : List ℕ) (map map_2 : List (List ℕ × Json)) → skip (left after) ≡ 0x7d ∷ rest
+      → map_2 ≡ with_entry (key, it) map → FieldsFrom room start here map
+      → IsObject room start (object (fields map_2)) rest
+  object_ends start rest map map_2 ends grown makes =
+      let (all, there, same) = makes ((key, it) ∷ []) rest
+        (last_field room here quoted key (left colon) list it (left after) rest passed.quote
+          (passed.key_gives key passed.key_ok) passed.dots (passed.gives it passed.ok) ends) in
+      inr (all, there, ap (λ map. object (fields map)) (grown ∙ sym same))
+
+-- ---- What the parser of arrays promises
+
+pub array_whole : {E : Type 0} (room : ℕ) (start here : List ℕ) (done done_2 : List Json) (result : Result Json E)
+    (it : Json) (after : Parser) (last : List ℕ) (value : Json) (rest : List ℕ) → result ≡ Ok it
+    → Finds (IsValue room) (skip here) result after → skip (left after) ≡ 0x5d ∷ last → done_2 ≡ done ++ it ∷ []
+    → is_next 0x5d (skip start) ≡ false → ItemsLeft room start here done → IsArray room start value rest
+    → (array (items done_2) ≡ value) × (last ≡ rest)
+array_whole room start here done done_2 result it after last value rest ok finds ends grown more remains fits =
+    let (all, there, is) = array_goes room start value rest more fits in
+    let (it_2, others, parts, ok_2, then) = item_found room start here done result after finds remains all rest there in
+    let same : it_2 ≡ it = cc only (ok, ok_2) in
+    elim then [
+      | inl (ends_2, none) ↦
+          (sym (is ∙ ap (λ all. array (items all)) (parts ∙ ap (λ it. done ++ it ∷ others) same
+              ∙ ap (λ others. done ++ it ∷ others) none ∙ sym grown)),
+            tails 0x5d 0x5d last rest (sym ends ∙ ends_2))
+      | inr (next, comma, _) ↦ absurd (apart (skip (left after)) 0x5d 0x2c last next ends comma omega)
+    ]
+
+pub array_lost : {E : Type 0} (room : ℕ) (start here : List ℕ) (done : List Json) (result : Result Json E) (error : E)
+    (after : Parser) (value : Json) (rest : List ℕ) → result ≡ Err error → Finds (IsValue room) (skip here) result after
+    → is_next 0x5d (skip start) ≡ false → ItemsLeft room start here done → IsArray room start value rest → ⊥
+array_lost room start here done result error after value rest lost finds more remains fits =
+    let (all, there, _) = array_goes room start value rest more fits in
+    let (_, _, _, ok, _) = item_found room start here done result after finds remains all rest there in
+    ok_err ok lost
+
+pub array_open : {E : Type 0} (room : ℕ) (start here : List ℕ) (done : List Json) (result : Result Json E)
+    (after : Parser) (value : Json) (rest : List ℕ) → Finds (IsValue room) (skip here) result after
+    → is_next 0x5d (skip (left after)) ≡ false → is_next 0x2c (skip (left after)) ≡ false
+    → is_next 0x5d (skip start) ≡ false → ItemsLeft room start here done → IsArray room start value rest → ⊥
+array_open room start here done result after value rest finds no_end no_comma more remains fits =
+    let (all, there, _) = array_goes room start value rest more fits in
+    let (_, _, _, _, then) = item_found room start here done result after finds remains all rest there in
+    elim then [
+      | inl (ends, _) ↦ not_next (skip (left after)) 0x5d rest ends no_end
+      | inr (next, comma, _) ↦ not_next (skip (left after)) 0x2c next comma no_comma
+    ]
+
+-- ---- What the parser of objects promises
+
+mod _ {E F : Type 0} {room : ℕ} {here quoted list : List ℕ} {key_result : Result (List ℕ) E} {colon : Parser}
+    {result : Result Json F} {after : Parser} {key : List ℕ} {it : Json}
+    (passed : Passed room here quoted list key_result colon result after key it) where
+  pub object_whole : (start : List ℕ) (map map_2 : List (List ℕ × Json)) (last : List ℕ) (value : Json) (rest : List ℕ)
+      → skip (left after) ≡ 0x7d ∷ last → map_2 ≡ with_entry (key, it) map → is_next 0x7d (skip start) ≡ false
+      → FieldsLeft room start here map → IsObject room start value rest → (object (fields map_2) ≡ value) × (last ≡ rest)
+  object_whole start map map_2 last value rest ends grown more remains fits =
+      let (tail, there, is) = object_goes room start here map value rest more remains fits in
+      let (others, parts, then) = entry_found passed tail rest there in
+      elim then [
+        | inl (ends_2, none) ↦
+            (sym (is ∙ ap (λ tail. object (fields (all_onto map tail))) (parts ∙ ap (λ others. (key, it) ∷ others) none)
+                ∙ ap (λ map. object (fields map)) (sym grown)),
+              tails 0x7d 0x7d last rest (sym ends ∙ ends_2))
+        | inr (next, comma, _) ↦ absurd (apart (skip (left after)) 0x7d 0x2c last next ends comma omega)
+      ]
+
+  pub object_open : (start : List ℕ) (map : List (List ℕ × Json)) (value : Json) (rest : List ℕ)
+      → is_next 0x7d (skip (left after)) ≡ false → is_next 0x2c (skip (left after)) ≡ false → is_next 0x7d (skip start) ≡ false
+      → FieldsLeft room start here map → IsObject room start value rest → ⊥
+  object_open start map value rest no_end no_comma more remains fits =
+      let (tail, there, _) = object_goes room start here map value rest more remains fits in
+      let (_, _, then) = entry_found passed tail rest there in
+      elim then [
+        | inl (ends, _) ↦ not_next (skip (left after)) 0x7d rest ends no_end
+        | inr (next, comma, _) ↦ not_next (skip (left after)) 0x2c next comma no_comma
+      ]
+
+pub no_colon : (room : ℕ) (colon : List ℕ) (it : Json) (more : List (List ℕ × Json)) (rest : List ℕ)
+    → is_next 0x3a (skip colon) ≡ false → AfterKey room colon it more rest → ⊥
+no_colon room colon it more rest other (value, _, dots, _, _) = not_next (skip colon) 0x3a value dots other
+
+-- ---- What the parser of values promises
+
+pub word_gives : (room : ℕ) (word here list after : List ℕ) (it value : Json) → here ≡ list → IsValue room (word ++ after) it after
+    → here ≡ word ++ after → value ≡ it → IsValue room list value after
+word_gives room word here list after it value same fits reads is =
+    subst (λ value. IsValue room list value after) (sym is) (subst (λ list. IsValue room list it after) (sym reads ∙ same) fits)
+
+pub number_gives : (room : ℕ) (it : Number-Type) (before after : Parser) (list : List ℕ) → left before ≡ list
+    → (run : List ℕ) × (after.at ≡ before.at + length run) × (left before ≡ run ++ left after) × IsNumber it run
+    → IsValue room list (number it) (left after)
+number_gives room it before after list same (run, _, is, fits) =
+    subst (λ list. IsValue room list (number it) (left after)) (sym is ∙ same) (is_number room it run (left after) fits)
+
+pub array_gives : (inner : ℕ) (list : List ℕ) (value : Json) (rest : List ℕ) → IsArray inner list value rest
+    → IsValue (suc inner) (0x5b ∷ list) value rest
+array_gives inner list value rest (inl (ends, is)) =
+    subst (λ value. IsValue (suc inner) (0x5b ∷ list) value rest) (sym is) (empty_array inner list rest ends)
+array_gives inner list value rest (inr (all, fits, is)) =
+    subst (λ value. IsValue (suc inner) (0x5b ∷ list) value rest) (sym is) (full_array inner list all rest fits)
+
+pub object_gives : (inner : ℕ) (list : List ℕ) (value : Json) (rest : List ℕ) → IsObject inner list value rest
+    → IsValue (suc inner) (0x7b ∷ list) value rest
+object_gives inner list value rest (inl (ends, is)) =
+    subst (λ value. IsValue (suc inner) (0x7b ∷ list) value rest) (sym is) (empty_object inner list rest ends)
+object_gives inner list value rest (inr (all, fits, is)) =
+    subst (λ value. IsValue (suc inner) (0x7b ∷ list) value rest) (sym is) (full_object inner list all rest fits)
+
+pub inner_same : (Is : ℕ → List ℕ → Json → List ℕ → Type 0) (room inner inner_2 : ℕ) (list list_2 : List ℕ) (value : Json)
+    (rest : List ℕ) → room ≡ suc inner → room ≡ suc inner_2 → list_2 ≡ list → Is inner_2 list_2 value rest → Is inner list value rest
+inner_same Is room inner inner_2 list list_2 value rest one other same fits =
+    subst (λ list. Is inner list value rest) same
+      (subst (λ inner. Is inner list_2 value rest) (omega only (one, other)) fits)
+
+pub open_kind : (list : List ℕ) (byte : ℕ) (room : ℕ) (value : Json) (rest : List ℕ) → first list ≡ kind byte
+    → (byte ≡ 91) ⊎ (byte ≡ 123) → IsValue room list value rest → (inner : ℕ) × (room ≡ suc inner)
+open_kind list byte room value rest is (inl here) fits =
+    let (inner, _, same, _, _) = way_of k_array room list value rest (is ∙ ap kind here) fits in (inner, same)
+open_kind list byte room value rest is (inr here) fits =
+    let (inner, _, same, _, _) = way_of k_object room list value rest (is ∙ ap kind here) fits in (inner, same)
+
+-- What `map_err` and `and_then` leave of a value.
+pub kept {𝓁} : {A E F : Type 0} (Dropped : Type 𝓁) (Post : E → F → Type 𝓁) (before : Result A E) (after : Result A F)
+    → elim before [
+        | Ok value ↦ (after ≡ Ok value) × Dropped
+        | Err error ↦ (other : F) × (after ≡ Err other) × Post error other
+      ]
+    → (value : A) → (after ≡ Ok value → before ≡ Ok value) × (before ≡ Ok value → after ≡ Ok value)
+kept Dropped Post (Ok one) after (is, _) value =
+    (λ ok. ap Ok (cc only (is, ok)), λ ok. is ∙ ap Ok (cc only ok))
+kept Dropped Post (Err error) after (other, is, _) value = (λ ok. absurd (ok_err ok is), λ ok. absurd (cc only ok))
+
+pub chained {𝓁} : {A B E : Type 0} (Dropped : Type 𝓁) (Post : A → Result B E → Type 𝓁) (before : Result A E) (after : Result B E)
+    → elim before [ | Ok value ↦ Post value after | Err error ↦ (after ≡ Err error) × Dropped ]
+    → ((other : B) → after ≡ Ok other → (value : A) × (before ≡ Ok value) × Post value after)
+      × ((value : A) → before ≡ Ok value → Post value after)
+chained Dropped Post (Ok one) after post =
+    (λ other ok. (one, refl, post), λ value ok. subst (λ value. Post value after) (cc only ok) post)
+chained Dropped Post (Err error) after (is, _) =
+    (λ other ok. absurd (ok_err ok is), λ value ok. absurd (cc only ok))
+
+pub all_read : (list : List ℕ) (at : ℕ) → at ≤ length list → (at ≡ length list → drop at list ≡ []) × (drop at list ≡ [] → at ≡ length list)
+all_read list at fits =
+    (λ end. drop_of_length-le list (omega only end), λ none. omega only (fits, ap length none, length-drop at list))
