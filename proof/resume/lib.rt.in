@@ -3,19 +3,12 @@
 #![total]
 #![targets("aarch64-macos", "x86_64-linux")]
 
-ghost { from Rattle.core.specs.Text.Utf8 use encode };
 ghost { from std.List use map };
 
 // shared grow
+// shared growtext
 // shared Sha256
 // shared Base64
-
-impl Grow<char> for String {
-    ghost grown = { λ old item. old ++ encode item };
-
-    fn put(&mut self, item: char)
-    // body tarae-vt/src/lists.rs
-}
 
 // item tarae/src/resume.rs MAX_BODY
 // item tarae/src/resume.rs MAX_ARGUMENTS

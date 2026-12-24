@@ -1,0 +1,8 @@
+ghost { from Rattle.core.specs.Text.Utf8 use encode as bytes_of };
+
+impl Grow<char> for String {
+    ghost grown = { λ old item. old ++ bytes_of item };
+
+    fn put(&mut self, item: char)
+    // body tarae-vt/src/lists.rs
+}
