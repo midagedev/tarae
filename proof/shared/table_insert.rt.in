@@ -1,0 +1,18 @@
+impl<K: Ord, V> Table<K, V> {
+    fn place(&self, key: impl Sought<K> + Drop) -> Result<usize, usize>
+        ensures in_bounds { elim result [ Ok at ↦ at < length self.now | Err at ↦ at ≤ length self.now ] }
+        ensures finds { Finds (λ it. reversed (impl-Sought-Sought.asks key it.0)) self.now result }
+        ensures valid { IsValid K-Ord.cmp self.now }
+    // body tarae-vt/src/table.rs
+}
+
+impl<K: Ord + Drop, V: Drop> Table<K, V> {
+    pub fn clear(&mut self)
+        ensures { self.new ≡ [] }
+    // body tarae-vt/src/table.rs
+
+    pub fn insert(&mut self, key: K, value: V) -> Option<V>
+        ensures old { result ≡ lookup (K-Ord.cmp key) self.old }
+        ensures puts { Alters K-Ord.cmp self.old self.new (K-Ord.cmp key) (Some (key, value)) (Some value) }
+    // body tarae-vt/src/table.rs
+}

@@ -1,0 +1,33 @@
+//! A small map: a list of pairs in the order of their keys.
+
+#![total]
+#![targets("aarch64-macos", "x86_64-linux")]
+
+// shared keep
+// shared table
+// shared table_insert
+// shared table_get
+// shared table_remove
+
+impl<K: Ord, V> Table<K, V> {
+    pub fn get_mut(&mut self, key: impl Sought<K> + Drop) -> Option<&mut V>
+        ensures { Lends K-Ord.cmp self.old self.new (impl-Sought-Sought.asks key) result }
+    // body tarae-vt/src/table.rs
+
+    pub fn contains_key(&self, key: impl Sought<K> + Drop) -> bool
+        ensures { result ≡ has (impl-Sought-Sought.asks key) self.now }
+    // body tarae-vt/src/table.rs
+}
+
+impl<K: Ord + Drop, V: Drop> Table<K, V> {
+    pub fn of(&mut self, key: K) -> &mut V
+    where
+        V: Default,
+        ensures before {
+            elim (lookup (K-Ord.cmp key) self.old) [ Some value ↦ result.old ≡ value | None ↦ V-Default.is_default result.old ]
+        }
+        ensures puts {
+            Alters K-Ord.cmp self.old self.new (K-Ord.cmp key) (Some (key, result.new)) (Some result.new)
+        }
+    // body tarae-vt/src/table.rs
+}

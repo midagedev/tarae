@@ -1,15 +1,23 @@
 -- Which of the things that were said about a session counts.
 from Prim.Native.Nat use suc, zero, ℕ
 from Rattle.core.specs.Traits.Cmp use text_cmp, text_eq
-from Rattle.std.specs.Collections.BTree use lookup
+from Rattle.std.specs.Collections.BTree use BTreeMap, lookup
+use Rattle.status.types as types
 from Rattle.status.types use
-    Blocked, CommandEnd, CommandStart, Done, Error, Idle, None, Osc133, Osc7501, OutputStart, ProgramStatus, PromptMark,
-    PromptStart, Record, Reported, SessionState, StatusSource, StatusTable, TaskState, TaskStatus, Unknown, Working
+    Blocked, CommandEnd, CommandStart, Done, Error, Idle, None, Osc133, Osc7501, OutputStart, PromptMark,
+    PromptStart, Record, Reported, SessionState, StatusSource, TaskState, TaskStatus, Unknown, Working
 from native.List use get_or, take
 from RattleGenerated.Prelude use
     Bool, List, Option, Some, [], cond, eqb, false, length, not, true, ◌&&◌, ◌++◌, ◌+◌, ◌||◌, ◌∷◌
 from std.Option use none
 from RattleOwnership.References use RefValue
+
+-- These two hold a table, which is seen as the library's map: the list of its entries in the order of their keys.
+abbrev pub StatusTable : Type 0
+StatusTable = types.StatusTable BTreeMap
+
+abbrev pub ProgramStatus : Type 0
+ProgramStatus = types.ProgramStatus BTreeMap
 
 abbrev pub session_state : TaskState → SessionState
 session_state Idle = Idle

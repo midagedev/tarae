@@ -1,0 +1,341 @@
+-- What a table's list is after each of its functions, whatever the crate. `asks` says how what is sought compares with a key.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.alloc.specs.Vec use Retains
+from Rattle.core.specs.Lemmas.Traits.Cmp use Chains, chains, flipped
+from Rattle.core.specs.Sequences.Search use Finds, IsOrdered
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, IsTotalOrder, Less, Ordering, reversed
+from Rattle.std.specs.Collections.BTree use Alters, Ascends, BelongsAt, Each, IsValid, altered, is_some, keyed, lookup, pick, put
+from RattleGenerated.Prelude use Bool, Err, List, Ok, Option, Result, Some, [], cond, drop, false, length, refl, take, true, ⊤, ◌++◌, ◌∷◌, ◌≡◌
+from RattleOwnership.References use RefValue
+from native.List use set
+from std.Option use none
+from std.Path use ap, subst, sym, ◌∙◌
+
+mod _ {K V : Type 0} where
+  -- The key that is sought is that of this entry.
+  abbrev pub IsAt : (asks : K → Ordering) → List (K × V) → ℕ → Type 0
+  IsAt _ [] _ = ⊥
+  IsAt asks (first ∷ _) zero = asks first.0 ≡ Equal
+  IsAt asks (first ∷ rest) (suc at) = (asks first.0 ≡ Greater) × IsAt asks rest at
+
+  each_at : {P : K × V → Type 0} (list : List (K × V)) (at : ℕ) (x : K × V) → Each P list → HasAt list at x → P x
+  each_at [] _ _ _ has = absurd (grind_qf only has)
+  each_at {P} (first ∷ _) zero x each has = let same : first ≡ x = grind_qf only has in subst P same each.0
+  each_at (_ ∷ rest) (suc at) x each has = each_at rest at x each.1 has
+
+  -- What the binary search says, step by step from the front.
+  mod _ (cmp : K → K → Ordering) (asks : K → Ordering) where
+    pub located : ((x y : K) → Chains (asks x) (cmp x y) (asks y))
+        → (list : List (K × V)) (at : ℕ) → Ascends cmp list
+        → Finds (λ (it : K × V). reversed (asks it.0)) list (Ok at)
+        → IsAt asks list at
+    located _ [] _ _ ((_, has, _), _) = absurd (grind_qf only has)
+    located _ (first ∷ _) zero _ ((x, has, equal), _) =
+        let same : first ≡ x = grind_qf only has in turned (asks first.0) (ap (λ it. reversed (asks it.0)) same ∙ equal)
+      where
+        turned : (way : Ordering) → reversed way ≡ Equal → way ≡ Equal
+        turned Less e = absurd (grind_qf only e)
+        turned Equal _ = refl
+        turned Greater e = absurd (grind_qf only e)
+    located agrees (first ∷ rest) (suc at) (each, others) ((x, has, equal), after) =
+        (above (asks first.0) (asks x.0) equal
+            (subst (λ way. Chains (asks first.0) way (asks x.0)) (each_at rest at x each has) (agrees first.0 x.0)),
+          located agrees rest at others ((x, has, equal), λ i y from. after (suc i) y (omega only from)))
+      where
+        above : (way other : Ordering) → reversed other ≡ Equal → Chains way Less other → way ≡ Greater
+        above Less Less e _ = absurd (grind_qf only e)
+        above Less Equal _ e = absurd (grind_qf only e)
+        above Less Greater e _ = absurd (grind_qf only e)
+        above Equal Less e _ = absurd (grind_qf only e)
+        above Equal Equal _ e = absurd (grind_qf only e)
+        above Equal Greater e _ = absurd (grind_qf only e)
+        above Greater _ _ _ = refl
+
+    pub missing : (list : List (K × V)) (at : ℕ)
+        → Finds (λ (it : K × V). reversed (asks it.0)) list (Err at)
+        → BelongsAt asks list at
+    missing [] _ _ = tt
+    missing (first ∷ _) zero (_, after) = turned (asks first.0) (after 0 first (omega only) refl)
+      where
+        turned : (way : Ordering) → reversed way ≡ Greater → way ≡ Less
+        turned Less _ = refl
+        turned Equal e = absurd (grind_qf only e)
+        turned Greater e = absurd (grind_qf only e)
+    missing (first ∷ rest) (suc at) (before, after) =
+        (turned (asks first.0) (before 0 first (omega only) refl),
+          missing rest at (λ i y less. before (suc i) y (omega only less), λ i y from. after (suc i) y (omega only from)))
+      where
+        turned : (way : Ordering) → reversed way ≡ Less → way ≡ Greater
+        turned Less e = absurd (grind_qf only e)
+        turned Equal e = absurd (grind_qf only e)
+        turned Greater _ = refl
+
+    pub in_order : ((x y : K) → Chains (asks x) (cmp x y) (asks y))
+        → (list : List (K × V)) → Ascends cmp list → IsOrdered (λ (it : K × V). reversed (asks it.0)) list
+    in_order agrees list ascends i j x y less has_x has_y =
+        sides (asks x.0) (asks y.0)
+          (subst (λ way. Chains (asks x.0) way (asks y.0)) (rising list i j x y ascends less has_x has_y) (agrees x.0 y.0))
+      where
+        rising : (list : List (K × V)) (i j : ℕ) (x y : K × V) → Ascends cmp list → i < j → HasAt list i x → HasAt list j y
+            → cmp x.0 y.0 ≡ Less
+        rising [] _ _ _ _ _ _ has _ = absurd (grind_qf only has)
+        rising _ _ zero _ _ _ less _ _ = absurd (omega only less)
+        rising (first ∷ rest) zero (suc j) x y (each, _) _ has_x has_y =
+            let same : first ≡ x = grind_qf only has_x in
+            subst (λ (it : K × V). cmp it.0 y.0 ≡ Less) same (each_at rest j y each has_y)
+        rising (_ ∷ rest) (suc i) (suc j) x y (_, others) less has_x has_y =
+            rising rest i j x y others (omega only less) has_x has_y
+        sides : (way other : Ordering) → Chains way Less other
+            → (reversed way ≡ Greater → reversed other ≡ Greater) × (reversed other ≡ Less → reversed way ≡ Less)
+        sides Less Less _ = (λ e. e, λ e. e)
+        sides Less Equal e = absurd (grind_qf only e)
+        sides Less Greater e = absurd (grind_qf only e)
+        sides Equal Less _ = (λ _. refl, λ e. absurd (grind_qf only e))
+        sides Equal Equal e = absurd (grind_qf only e)
+        sides Equal Greater e = absurd (grind_qf only e)
+        sides Greater _ _ = (λ e. absurd (grind_qf only e), λ _. refl)
+
+  mod _ (asks : K → Ordering) where
+    pub inside : (list : List (K × V)) (at : ℕ) → IsAt asks list at → at < length list
+    inside [] _ is = absurd is
+    inside (_ ∷ _) zero _ = omega only
+    inside (_ ∷ rest) (suc at) is = let less = inside rest at is.1 in omega only less
+
+    pub looked_up : (list : List (K × V)) (at : ℕ) (x : K × V)
+        → IsAt asks list at → HasAt list at x → lookup asks list ≡ Some x.1
+    looked_up [] _ _ is _ = absurd is
+    looked_up (first ∷ _) zero x is has = grind_qf only (is, has)
+    looked_up (first ∷ rest) (suc at) x is has = let later = looked_up rest at x is.1 has in grind_qf only (is.0, later)
+
+    pub is_missing : (list : List (K × V)) (at : ℕ) → BelongsAt asks list at → lookup asks list ≡ none
+    is_missing [] _ _ = refl
+    is_missing (_ ∷ _) zero is = grind_qf only is
+    is_missing (_ ∷ rest) (suc at) is = let later = is_missing rest at is.1 in grind_qf only (is.0, later)
+
+    pub replaced : (added : Option (K × V)) (value : V) (list : List (K × V)) (at : ℕ) (x : K × V)
+        → IsAt asks list at → HasAt list at x
+        → set list at (x.0, value) ≡ altered asks added (Some value) list
+    replaced _ _ [] _ _ is _ = absurd is
+    replaced _ _ (first ∷ _) zero x is has = grind_qf only (is, has)
+    replaced added value (first ∷ rest) (suc at) x is has =
+        let later = replaced added value rest at x is.1 has in grind_qf only (is.0, later)
+
+    pub removed : (list : List (K × V)) (at : ℕ)
+        → IsAt asks list at → take at list ++ drop (at + 1) list ≡ altered asks none none list
+    removed [] _ is = absurd is
+    removed (first ∷ _) zero is = grind_qf only is
+    removed (first ∷ rest) (suc at) is = let later = removed rest at is.1 in grind_qf only (is.0, later)
+
+    pub inserted : (entry : K × V) (value : Option V) (list : List (K × V)) (at : ℕ)
+        → BelongsAt asks list at
+        → take at list ++ entry ∷ drop at list ≡ altered asks (Some entry) value list
+    inserted _ _ [] zero _ = refl
+    inserted _ _ [] (suc _) _ = refl
+    inserted _ _ (first ∷ _) zero is = grind_qf only is
+    inserted entry value (first ∷ rest) (suc at) is =
+        let later = inserted entry value rest at is.1 in grind_qf only (is.0, later)
+
+    pub unchanged : (list : List (K × V)) (at : ℕ) → BelongsAt asks list at → list ≡ altered asks none none list
+    unchanged [] _ _ = refl
+    unchanged (_ ∷ _) zero is = grind_qf only is
+    unchanged (_ ∷ rest) (suc at) is = let later = unchanged rest at is.1 in grind_qf only (is.0, later)
+
+    pub is_among : (list : List (K × V)) (at : ℕ) → IsAt asks list at → is_some (lookup asks list) ≡ true
+    is_among [] _ is = absurd is
+    is_among (_ ∷ _) zero is = grind_qf only is
+    is_among (_ ∷ rest) (suc at) is = let later = is_among rest at is.1 in grind_qf only (is.0, later)
+
+  pub put_there : (list : List (K × V)) (at : ℕ) (x y : K × V) → at ≤ length list
+      → set (take at list ++ x ∷ drop at list) at y ≡ take at list ++ y ∷ drop at list
+  put_there _ zero _ _ _ = refl
+  put_there [] (suc _) _ _ less = absurd (omega only less)
+  put_there (first ∷ rest) (suc at) x y less = ap (λ it. first ∷ it) (put_there rest at x y (omega only less))
+
+  pub is_put : (list : List (K × V)) (at : ℕ) (x : K × V) → at ≤ length list → HasAt (take at list ++ x ∷ drop at list) at x
+  is_put _ zero _ _ = refl
+  is_put [] (suc _) _ less = absurd (omega only less)
+  is_put (_ ∷ rest) (suc at) x less = is_put rest at x (omega only less)
+
+  -- ---- The keys stay in order.
+
+  -- What is added has the key that is sought.
+  abbrev pub Fits : (cmp : K → K → Ordering) (asks : K → Ordering) → Option (K × V) → Type 0
+  Fits _ _ none = ⊤
+  Fits cmp asks (Some entry) = (key : K) → asks key ≡ cmp entry.0 key
+
+  mod _ {cmp : K → K → Ordering} (order : IsTotalOrder cmp) (asks : K → Ordering) (value : Option V) where
+    all_above : (key : K) (first : K × V) (list : List (K × V))
+        → cmp key first.0 ≡ Less
+        → Each (λ (it : K × V). cmp first.0 it.0 ≡ Less) list
+        → Each (λ (it : K × V). cmp key it.0 ≡ Less) list
+    all_above _ _ [] _ _ = tt
+    all_above key first (next ∷ rest) less (each, others) =
+        (order.trans key first.0 next.0 less each, all_above key first rest less others)
+
+    -- What is above a key stays so.
+    abbrev Under : (key : K) → Option (K × V) → Type 0
+    Under _ none = ⊤
+    Under key (Some entry) = cmp key entry.0 ≡ Less
+
+    each_altered : (added : Option (K × V)) (key : K) (list : List (K × V))
+        → Under key added
+        → Each (λ (it : K × V). cmp key it.0 ≡ Less) list
+        → Each (λ (it : K × V). cmp key it.0 ≡ Less) (altered asks added value list)
+    each_altered none _ [] _ _ = tt
+    each_altered (Some _) _ [] under _ = (under, tt)
+    each_altered added key (first ∷ rest) under (each, others) =
+        subst (λ way. Each (λ (it : K × V). cmp key it.0 ≡ Less)
+              (pick way (put added (first ∷ rest)) (put (keyed first.0 value) rest) (first ∷ altered asks added value rest)))
+          refl (by_way (asks first.0) added value under (each_altered added key rest under others))
+      where
+        by_way : (way : Ordering) (added : Option (K × V)) (value : Option V) {after : List (K × V)}
+            → Under key added
+            → Each (λ (it : K × V). cmp key it.0 ≡ Less) after
+            → Each (λ (it : K × V). cmp key it.0 ≡ Less)
+                (pick way (put added (first ∷ rest)) (put (keyed first.0 value) rest) (first ∷ after))
+        by_way Less none _ _ _ = (each, others)
+        by_way Less (Some _) _ under _ = (under, (each, others))
+        by_way Equal _ none _ _ = others
+        by_way Equal _ (Some _) _ _ = (each, others)
+        by_way Greater _ _ _ later = (each, later)
+
+    pub still_ascends : (added : Option (K × V)) (list : List (K × V))
+        → Fits cmp asks added → Ascends cmp list → Ascends cmp (altered asks added value list)
+    still_ascends none [] _ _ = tt
+    still_ascends (Some _) [] _ _ = (tt, tt)
+    still_ascends added (first ∷ rest) fits (each, others) =
+        by_way (asks first.0) refl added value fits (still_ascends added rest fits others)
+          (λ under. each_altered added first.0 rest under each)
+      where
+        by_way : (way : Ordering) → asks first.0 ≡ way → (added : Option (K × V)) (value : Option V)
+            {after : List (K × V)}
+            → Fits cmp asks added
+            → Ascends cmp after
+            → (Under first.0 added → Each (λ (it : K × V). cmp first.0 it.0 ≡ Less) after)
+            → Ascends cmp
+                (pick way (put added (first ∷ rest)) (put (keyed first.0 value) rest) (first ∷ after))
+        by_way Less _ none _ _ _ _ = (each, others)
+        by_way Less is (Some entry) _ fits _ _ =
+            let less = sym (fits first.0) ∙ is in ((less, all_above entry.0 first rest less each), (each, others))
+        by_way Equal _ _ none _ _ _ = others
+        by_way Equal _ _ (Some _) _ _ _ = (each, others)
+        by_way Greater _ none _ _ later above = (above tt, later)
+        by_way Greater is (Some entry) _ fits later above =
+            (above (flipped order (sym (fits first.0) ∙ is)), later)
+
+  -- ---- What a closure keeps
+
+  mod _ {𝓁} {State : Type 0} (gives : State → RefValue (K × V) → Bool → State → Type 𝓁) where
+    each_kept : {P : K × V → Type 0} (state : State) (list kept : List (K × V))
+        → Retains gives state list kept → Each P list → Each P kept
+    each_kept {P} _ [] _ keeps _ = subst (Each P) (sym keeps.lower) tt
+    each_kept {P} state (first ∷ rest) kept (is_kept, next, later, _, others, is) (each, above) =
+        subst (Each P) (sym is) (by_answer is_kept (each_kept next rest later others above))
+      where
+        by_answer : (is_kept : Bool) → Each P later → Each P (cond is_kept (first ∷ later) later)
+        by_answer true below = (each, below)
+        by_answer false below = below
+
+    pub kept_ascends : {cmp : K → K → Ordering} (state : State) (list kept : List (K × V))
+        → Retains gives state list kept → Ascends cmp list → Ascends cmp kept
+    kept_ascends {cmp} _ [] _ keeps _ = subst (Ascends cmp) (sym keeps.lower) tt
+    kept_ascends {cmp} state (first ∷ rest) kept (is_kept, next, later, _, others, is) (each, ascends) =
+        subst (Ascends cmp) (sym is)
+          (by_answer is_kept (each_kept next rest later others each) (kept_ascends next rest later others ascends))
+      where
+        by_answer : (is_kept : Bool) → Each (λ (it : K × V). cmp first.0 it.0 ≡ Less) later → Ascends cmp later
+            → Ascends cmp (cond is_kept (first ∷ later) later)
+        by_answer true below still = (below, still)
+        by_answer false _ still = still
+
+    -- The closure that a table hands on only calls the one that it got.
+    pub handed_on : {Inner : Type 0} (inner : Inner → RefValue (K × V) → Bool → Inner → Type 𝓁) (view : State → Inner)
+        → ((state : State) (entry : RefValue (K × V)) (is_kept : Bool) (next : State)
+            → gives state entry is_kept next → inner (view state) entry is_kept (view next))
+        → (state : State) (list kept : List (K × V))
+        → Retains gives state list kept → Retains inner (view state) list kept
+    handed_on _ _ _ _ [] _ keeps = keeps
+    handed_on inner view calls state (first ∷ rest) kept (is_kept, next, later, given, others, is) =
+        (is_kept, view next, later, calls state (record { now = first }) is_kept next given,
+          handed_on inner view calls next rest later others, is)
+
+-- ---- What each function has found
+
+mod _ {K V : Type 0} {asks : K → Ordering} {cmp : K → K → Ordering} where
+  pub alters : IsTotalOrder cmp → (added : Option (K × V)) (value : Option V) {old new : List (K × V)}
+      → Fits cmp asks added → Ascends cmp old
+      → new ≡ altered asks added value old
+      → Alters cmp old new asks added value
+  alters order added value {old} fits ascends is =
+      ((record { ascends = ascends },
+          record { ascends = subst (Ascends cmp) (sym is) (still_ascends order asks value added old fits ascends) }), is)
+
+  mod _ (agrees : (x y : K) → Chains (asks x) (cmp x y) (asks y)) {list : List (K × V)} (ascends : Ascends cmp list)
+      {result : Result ℕ ℕ} (finds : Finds (λ (it : K × V). reversed (asks it.0)) list result) where
+    pub is_at : {at : ℕ} → result ≡ Ok at → IsAt asks list at
+    is_at {at} is = located cmp asks agrees list at ascends (subst (Finds (λ (it : K × V). reversed (asks it.0)) list) is finds)
+
+    pub belongs : {at : ℕ} → result ≡ Err at → BelongsAt asks list at
+    belongs {at} is = missing cmp asks list at (subst (Finds (λ (it : K × V). reversed (asks it.0)) list) is finds)
+
+    pub contains : elim result [ Ok _ ↦ true | Err _ ↦ false ] ≡ is_some (lookup asks list)
+    contains = by_place result refl
+      where
+        by_place : (it : Result ℕ ℕ) → result ≡ it → elim it [ Ok _ ↦ true | Err _ ↦ false ] ≡ is_some (lookup asks list)
+        by_place (Ok at) is = sym (is_among asks list at (is_at is))
+        by_place (Err at) is = ap is_some (sym (is_missing asks list at (belongs is)))
+
+-- What `insert` and `of` leave: the entry with the new value, at the place of the key, which may have been put there.
+mod _ {K V : Type 0} {cmp : K → K → Ordering} (order : IsTotalOrder cmp) (key : K) {list : List (K × V)}
+    (ascends : Ascends cmp list) {result : Result ℕ ℕ}
+    (finds : Finds (λ (it : K × V). reversed (cmp key it.0)) list result) where
+  pub replaces : {at : ℕ} (x : K × V) (value : V) {new : List (K × V)}
+      → result ≡ Ok at → HasAt list at x → new ≡ set list at (x.0, value)
+      → (lookup (cmp key) list ≡ Some x.1) × Alters cmp list new (cmp key) (Some (key, value)) (Some value)
+  replaces {at} x value is has written =
+      let there = is_at (chains order key) ascends finds is in
+      (looked_up (cmp key) list at x there has,
+        alters order (Some (key, value)) (Some value) (λ _. refl) ascends
+          (written ∙ replaced (cmp key) (Some (key, value)) value list at x there has))
+
+  pub inserts : {at : ℕ} (value : V) {new : List (K × V)}
+      → result ≡ Err at → new ≡ take at list ++ (key, value) ∷ drop at list
+      → (lookup (cmp key) list ≡ none) × Alters cmp list new (cmp key) (Some (key, value)) (Some value)
+  inserts {at} value is written =
+      let there = belongs (chains order key) ascends finds is in
+      (is_missing (cmp key) list at there,
+        alters order (Some (key, value)) (Some value) (λ _. refl) ascends
+          (written ∙ inserted (cmp key) (key, value) (Some value) list at there))
+
+  -- What `of` lends.
+  pub fresh : {at : ℕ} (value : V) {x : K × V} (last : V) {new : List (K × V)}
+      → elim result [ Ok at ↦ at < length list | Err at ↦ at ≤ length list ]
+      → result ≡ Err at → HasAt (take at list ++ (key, value) ∷ drop at list) at x
+      → new ≡ set (take at list ++ (key, value) ∷ drop at list) at (x.0, last)
+      → (x.1 ≡ value) × (lookup (cmp key) list ≡ none)
+        × Alters cmp list new (cmp key) (Some (key, last)) (Some last)
+  fresh {at} value {x} last bounds is has written =
+      let inside : at ≤ length list = subst (elim [ Ok at ↦ at < length list | Err at ↦ at ≤ length list ]) is bounds in
+      let same : x ≡ (key, value) = grind_qf only (has, is_put list at (key, value) inside) in
+      let (missing, puts) = inserts last is
+        (written ∙ ap (λ it. set (take at list ++ (key, value) ∷ drop at list) at (it.0, last)) same
+          ∙ put_there list at (key, value) (key, last) inside) in
+      (ap (λ it. it.1) same, missing, puts)
+
+pub a_place : {result : Result ℕ ℕ} {found : Option ℕ} {at : ℕ}
+    → found ≡ elim result [ Ok at ↦ Some at | Err _ ↦ none ] → found ≡ Some at → result ≡ Ok at
+a_place {result} is some_place = by_place result (sym is ∙ some_place)
+  where
+    by_place : {at : ℕ} (result : Result ℕ ℕ)
+        → elim result [ Ok at ↦ Some at | Err _ ↦ none ] ≡ Some at → result ≡ Ok at
+    by_place (Ok _) e = grind_qf only e
+    by_place (Err _) e = absurd (grind_qf only e)
+
+pub no_place : {result : Result ℕ ℕ} {found : Option ℕ}
+    → found ≡ elim result [ Ok at ↦ Some at | Err _ ↦ none ] → found ≡ none → (at : ℕ) × (result ≡ Err at)
+no_place {result} is nothing = by_place result (sym is ∙ nothing)
+  where
+    by_place : (result : Result ℕ ℕ) → elim result [ Ok at ↦ Some at | Err _ ↦ none ] ≡ none → (at : ℕ) × (result ≡ Err at)
+    by_place (Ok _) e = absurd (grind_qf only e)
+    by_place (Err at) _ = (at, refl)

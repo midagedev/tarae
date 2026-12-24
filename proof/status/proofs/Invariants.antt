@@ -12,21 +12,18 @@ from RattleGenerated.Prelude use length, ◌++◌, ◌+◌, ◌≡◌
 
 abbrev pub impl-StatusTable-decider {𝓁} : impl-StatusTable-decider-given {𝓁, _}
 impl-StatusTable-decider = record {
-  loop-id = λ now. (now.id-iterator.len ≡ length now.id-iterator.left)
-      × (found now.lowest now.id-iterator.left (seen now.best) ≡ decides (entries now.args.self.now.records));
+  loop-id = λ now. (found now.lowest now.id-iterator (seen now.best) ≡ decides (entries now.args.self.now.records));
 }
 
 abbrev pub impl-StatusTable-restore {𝓁} : impl-StatusTable-restore-given {𝓁, _}
 impl-StatusTable-restore = record {
-  loop-id = λ now. (now.id-iterator.len ≡ length now.id-iterator.left)
-      × (now.self.old.records ++ recorded now.self.old.clock now.id-iterator.left ≡ recorded 0 now.args.status.now.tasks)
-      × (now.self.old.clock + length now.id-iterator.left ≡ length now.args.status.now.tasks);
+  loop-id = λ now. (now.self.old.records ++ recorded now.self.old.clock now.id-iterator ≡ recorded 0 now.args.status.now.tasks)
+      × (now.self.old.clock + length now.id-iterator ≡ length now.args.status.now.tasks);
 }
 
 abbrev pub impl-StatusTable-aggregate {𝓁} : impl-StatusTable-aggregate-given {𝓁, _}
 impl-StatusTable-aggregate = record {
-  loop-id = λ now. (now.id-iterator.len ≡ length now.id-iterator.left)
-      × (now.tasks ++ tasks_of now.id-iterator.left ≡ tasks_of now.args.self.now.records);
+  loop-id = λ now. (now.tasks ++ tasks_of now.id-iterator ≡ tasks_of now.args.self.now.records);
 }
 
 abbrev pub impl-StatusTable-inherited_app {𝓁} : impl-StatusTable-inherited_app-given {𝓁, _}

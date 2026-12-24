@@ -1,0 +1,16 @@
+# FUNCTION: FROM @@ TO, one place of the code and what comes instead. tools/prove.py --broken expects a refusal.
+place: .reverse() @@
+get: &self.all[at].1 @@ &self.all[self.all.len() - 1 - at].1
+get_mut: &mut self.all[at].1 @@ &mut self.all[0].1
+contains_key: is_ok() @@ is_ok() || self.all.is_empty()
+insert: std::mem::replace(&mut self.all[at].1, value) @@ std::mem::replace(&mut self.all[0].1, value)
+insert: self.all.insert(at, (key, value)); @@ self.all.push((key, value));
+insert: self.all.insert(at, (key, value)); @@
+remove: self.all.remove(at).1 @@ self.all.remove(0).1
+of: self.all.insert(at, (key, V::default())); @@ self.all.insert(0, (key, V::default()));
+retain: |it| keep(&it.0, &it.1) @@ |it| !keep(&it.0, &it.1)
+retain: |it| keep(&it.0, &it.1) @@ |it| { keep(&it.0, &it.1); true }
+clear: self.all.clear(); @@ self.all.truncate(1);
+len: self.all.len() @@ self.all.len() + 1
+is_empty: self.all.is_empty() @@ !self.all.is_empty()
+iter: self.all.iter() @@ self.all[1..].iter()

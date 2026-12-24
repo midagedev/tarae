@@ -1,0 +1,6 @@
+impl<K: Ord + Drop, V: Drop> Table<K, V> {
+    pub fn remove(&mut self, key: impl Sought<K> + Drop) -> Option<V>
+        ensures old { result ≡ lookup (impl-Sought-Sought.asks key) self.old }
+        ensures takes { Alters K-Ord.cmp self.old self.new (impl-Sought-Sought.asks key) None None }
+    // body tarae-vt/src/table.rs
+}

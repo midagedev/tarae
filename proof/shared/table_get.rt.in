@@ -1,0 +1,14 @@
+impl<K: Ord, V> Table<K, V> {
+    pub fn get(&self, key: impl Sought<K> + Drop) -> Option<&V>
+        ensures { seen_one result ≡ lookup (impl-Sought-Sought.asks key) self.now }
+    // body tarae-vt/src/table.rs
+}
+
+impl<K: Ord + Drop, V: Drop> Table<K, V> {
+    pub fn retain(&mut self, mut keep: impl FnMut(&K, &V) -> bool + Unconditional + Drop)
+        ensures {
+            Retains (λ state it. impl-FnMut-FnMut.post state (record { now = it.now.0 }, record { now = it.now.1 }))
+              keep self.old self.new
+        }
+    // body tarae-vt/src/table.rs
+}

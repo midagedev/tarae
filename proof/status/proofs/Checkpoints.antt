@@ -2,10 +2,10 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
 from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, text_cmp
 from Rattle.status.specs use
-    Entry, Task, aggregated, decides, ends_at, first_of, inherited_app, named, nearest_app, new_table, or_app, or_else,
+    ProgramStatus, StatusTable, Entry, Task, aggregated, decides, ends_at, first_of, inherited_app, named, nearest_app, new_table, or_app, or_else,
     rank, rank_of, recorded, report_of, restored, session_state, task_state, tasks_of, told
 from Rattle.status.types use
-    Blocked, Done, Error, Idle, None, Osc133, Osc7501, ProgramStatus, Record, Reported, StatusTable, TaskState, TaskStatus,
+    Blocked, Done, Error, Idle, None, Osc133, Osc7501, Record, Reported, TaskState, TaskStatus,
     Unknown, Working
 from Rattle.std.specs.Collections.BTree use lookup, pick
 from RattleGenerated.Prelude use

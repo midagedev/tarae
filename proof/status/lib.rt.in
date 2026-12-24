@@ -3,7 +3,7 @@
 #![total]
 #![targets("aarch64-macos", "x86_64-linux")]
 
-use std::collections::BTreeMap;
+// shared keep
 
 ghost { from Rattle.std.specs.Collections.BTree use entries };
 
@@ -47,14 +47,10 @@ fn is_beneath(key: &str, id: &str) -> bool
 // body tarae-vt/src/status.rs
 
 impl StatusTable {
-    #[partial]
-    #[never_panics]
     fn clear(&mut self, id: &str)
         ensures { self.new ≡ specs.cleared id.now self.old }
     // body tarae-vt/src/status.rs
 
-    #[partial]
-    #[never_panics]
     pub(crate) fn prompt_mark(&mut self, mark: PromptMark)
         ensures { self.new ≡ specs.marked mark self.old }
     // body tarae-vt/src/status.rs
@@ -87,3 +83,7 @@ impl StatusTable {
         ensures { specs.seen result ≡ specs.decides (entries self.now.records) }
     // body tarae-vt/src/status.rs
 }
+
+// shared table
+// shared table_insert
+// shared table_get

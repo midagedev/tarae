@@ -1,0 +1,54 @@
+-- Reading a key and sorting out. The same in each crate that has `// shared table_get`, but for the crate's name.
+from RattleGenerated.Prelude use ThisTarget
+mod TableGet ⦃this_target : ThisTarget⦄ where
+
+from Rattle.alloc.specs.Vec use Retains
+from Rattle.status.crate.closures use impl-Table-K-V-5-retain-closure-1-FnMut-members
+from Rattle.status.crate.needs use
+    impl-Table-K-V-4-get-returns-goal, impl-Table-K-V-4-get-returns-in_err-at-goal,
+    impl-Table-K-V-5-retain-invariant_of-self-goal, impl-Table-K-V-5-retain-returns-goal
+from Rattle.status.crate.proofs.Table use a_place, belongs, handed_on, is_at, is_missing, kept_ascends, looked_up, no_place
+from RattleOwnership.References use RefValue
+from std.Path use subst, sym
+
+pub impl-Table-K-V-4-get-returns-in_err-at {𝓁} : impl-Table-K-V-4-get-returns-in_err-at-goal {𝓁}
+impl-Table-K-V-4-get-returns-in_err-at generics known =
+    let (at, is) = no_place known.ok-at.ensures.value known.in_err-at.is in
+    sym (is_missing _ _ at (belongs (generics.impl-Sought-Sought.agrees known.args.key) known.place.ensures.valid.ascends
+      known.place.ensures.finds is))
+
+pub impl-Table-K-V-4-get-returns {𝓁} : impl-Table-K-V-4-get-returns-goal {𝓁}
+impl-Table-K-V-4-get-returns generics known =
+    sym (looked_up _ _ _ known.element-value.value
+      (is_at (generics.impl-Sought-Sought.agrees known.args.key) known.place.ensures.valid.ascends known.place.ensures.finds
+        (a_place known.ok-at.ensures.value known.in_ok-at.is))
+      (grind_qf only (known.fields_of-self.is, known.deref.ensures.value, known.element-value.is)))
+
+pub impl-Table-K-V-5-retain-invariant_of-self {𝓁} : impl-Table-K-V-5-retain-invariant_of-self-goal {𝓁}
+impl-Table-K-V-5-retain-invariant_of-self generics known = record {
+  sorted = record {
+    ascends = kept_ascends (impl-Table-K-V-5-retain-closure-1-FnMut-members generics.K.Value generics.V.Value
+          generics.K-PartialEq generics.K-Eq generics.K-PartialOrd generics.K-Ord generics.K-Drop generics.V-Drop
+          generics.impl-FnMut.Value generics.impl-FnMut-FnMut generics.impl-FnMut-Drop (record {})).post
+        _ known.fields_of-self.all known.borrow-keep.new known.keep.ensures.value
+        known.invariant_of-self.sorted.ascends;
+  };
+}
+
+pub impl-Table-K-V-5-retain-returns {𝓁} : impl-Table-K-V-5-retain-returns-goal {𝓁}
+impl-Table-K-V-5-retain-returns generics known =
+    let asked = λ (state : _) (it : RefValue _). generics.impl-FnMut-FnMut.post state
+          (record { now = it.now.0 }, record { now = it.now.1 }) in
+    let all = handed_on (impl-Table-K-V-5-retain-closure-1-FnMut-members generics.K.Value generics.V.Value
+          generics.K-PartialEq generics.K-Eq generics.K-PartialOrd generics.K-Ord generics.K-Drop generics.V-Drop
+          generics.impl-FnMut.Value generics.impl-FnMut-FnMut generics.impl-FnMut-Drop (record {})).post
+      asked
+      (λ it. it.keep.old) (λ state entry is_kept next given.
+        subst (λ it. generics.impl-FnMut-FnMut.post state.keep.old
+              (record { now = entry.now.0 }, record { now = entry.now.1 }) is_kept it.keep.old)
+          (sym given.lower.end-value)
+          (subst (λ it. generics.impl-FnMut-FnMut.post state.keep.old _ it given.lower.borrow-keep.new) (sym given.lower.self-returns)
+            given.lower.keep.ensures)) _ known.fields_of-self.all known.borrow-keep.new
+      known.keep.ensures.value in
+    subst (λ new. Retains asked known.args.keep known.args.self.old new) (sym known.end-self)
+      (subst (λ old. Retains asked known.args.keep old known.borrow-keep.new) (sym known.fields_of-self.is) all)

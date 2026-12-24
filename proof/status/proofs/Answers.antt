@@ -1,7 +1,7 @@
 -- The answer's fields, one by one, are those of `told`.
 from Prim.Native.Nat use ℕ
-from Rattle.status.specs use Task, answer, report_of, stated
-from Rattle.status.types use BlockedKind, ProgramStatus, SessionState, StatusSource, StatusTable, TaskState, TaskStatus
+from Rattle.status.specs use ProgramStatus, StatusTable, Task, answer, report_of, stated
+from Rattle.status.types use BlockedKind, SessionState, StatusSource, TaskState, TaskStatus
 from Rattle.std.specs.Collections.BTree use seen
 from RattleGenerated.Prelude use List, None, Option, Some, refl, ◌≡◌
 from RattleOwnership.References use RefValue

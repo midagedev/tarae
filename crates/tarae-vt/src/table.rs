@@ -56,8 +56,8 @@ impl<K, V> Table<K, V> {
     }
 
     /// In the order of the keys, as everything here that gives several.
-    pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
-        self.all.iter().map(|it| (&it.0, &it.1))
+    pub fn iter(&self) -> Iter<'_, K, V> {
+        Iter(self.all.iter())
     }
 
     pub fn iter_mut(&mut self) -> impl Iterator<Item = (&K, &mut V)> {
@@ -84,11 +84,13 @@ impl<K: Ord, V> Table<K, V> {
     }
 
     pub fn get(&self, key: impl Sought<K>) -> Option<&V> {
-        self.place(key).ok().map(|at| &self.all[at].1)
+        let at = self.place(key).ok()?;
+        Some(&self.all[at].1)
     }
 
     pub fn get_mut(&mut self, key: impl Sought<K>) -> Option<&mut V> {
-        self.place(key).ok().map(|at| &mut self.all[at].1)
+        let at = self.place(key).ok()?;
+        Some(&mut self.all[at].1)
     }
 
     pub fn contains_key(&self, key: impl Sought<K>) -> bool {
@@ -107,7 +109,8 @@ impl<K: Ord, V> Table<K, V> {
     }
 
     pub fn remove(&mut self, key: impl Sought<K>) -> Option<V> {
-        self.place(key).ok().map(|at| self.all.remove(at).1)
+        let at = self.place(key).ok()?;
+        Some(self.all.remove(at).1)
     }
 
     /// The value of the key, which is the usual one if it had none.
@@ -123,6 +126,21 @@ impl<K: Ord, V> Table<K, V> {
             }
         };
         &mut self.all[at].1
+    }
+}
+
+/// What [`Table::iter`] gives.
+pub struct Iter<'a, K, V>(std::slice::Iter<'a, (K, V)>);
+
+impl<'a, K, V> Iterator for Iter<'a, K, V> {
+    type Item = (&'a K, &'a V);
+
+    fn next(&mut self) -> Option<(&'a K, &'a V)> {
+        self.0.next().map(|it| (&it.0, &it.1))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.0.size_hint()
     }
 }
 

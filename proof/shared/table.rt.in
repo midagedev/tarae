@@ -1,0 +1,96 @@
+use std::cmp::Ordering;
+use std::marker::Model;
+
+ghost { from Rattle.alloc.specs.Vec use Retains };
+ghost { from Rattle.core.specs.Lemmas.Traits.Cmp use Chains, chains, text_total };
+ghost { from Rattle.core.specs.Sequences.Search use Finds };
+ghost { from Rattle.core.specs.Traits.Cmp use Ordering as Order, reversed, text_cmp };
+ghost { from Rattle.core.specs.Traits.Iterator use Lifted, YieldsFirstBy };
+ghost { from Rattle.core.specs.Traits.Iterator.Remaining use from_first };
+ghost { from Rattle.std.specs.Collections.BTree use Alters, BTreeMap, IsValid, Lends, both_now, has, lookup, seen as seen_one };
+
+/// A contract sees a table as the library's `BTreeMap`: the list of its entries, whose keys ascend.
+#[derive(PartialEq, Eq, Drop)]
+#[keyed_by(Ord)]
+pub struct Table<K: Ord, V> {
+    all: Vec<(K, V)>,
+    ghost sorted: { IsValid K-Ord.cmp all },
+}
+
+impl<K: Ord, V> Model for Table<K, V> {
+    ghost Value = { BTreeMap K V };
+    ghost Table = { λ all. all };
+}
+
+pub trait Sought<K: Ord> {
+    /// How what is sought compares with a key, which goes well with how keys compare.
+    ghost asks: { Self → K → Order };
+    ghost agrees: { (it : Self) (x y : K) → Chains (asks it x) (K-Ord.cmp x y) (asks it y) };
+
+    fn order(&self, key: &K) -> Ordering
+        ensures { result ≡ asks self.now key.now };
+}
+
+impl<K: Ord> Sought<K> for &K {
+    ghost asks = { λ it key. K-Ord.cmp it.now key };
+    ghost agrees = { λ it. chains K-Ord.total it.now };
+
+    fn order(&self, key: &K) -> Ordering
+    // body tarae-vt/src/table.rs
+}
+
+impl Sought<String> for &str {
+    ghost asks = { λ it key. text_cmp it.now key };
+    ghost agrees = { λ it. chains text_total it.now };
+
+    fn order(&self, key: &String) -> Ordering
+    // body tarae-vt/src/table.rs
+}
+
+#[derive(Drop)]
+// item tarae-vt/src/table.rs Iter
+
+impl<'a, K, V> Model for Iter<'a, K, V> {
+    ghost Value = { List (K × V) };
+    ghost Iter = { λ left. left };
+}
+
+impl<'a, K, V> Iterator for Iter<'a, K, V> {
+    type Item = (&'a K, &'a V);
+
+    ghost next_gives = { Lifted (YieldsFirstBy both_now) };
+    ghost remaining = { from_first both_now };
+
+    fn next(&mut self) -> Option<(&'a K, &'a V)>
+    // body tarae-vt/src/table.rs
+
+    fn size_hint(&self) -> (usize, Option<usize>)
+    // body tarae-vt/src/table.rs
+}
+
+impl<K: Ord, V> Default for Table<K, V> {
+    ghost is_default = { λ it. it ≡ [] };
+
+    fn default() -> Table<K, V>
+    // body tarae-vt/src/table.rs
+}
+
+impl<K: Ord, V> Table<K, V> {
+    pub const fn new() -> Table<K, V>
+        ensures { result ≡ [] }
+    // body tarae-vt/src/table.rs
+
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    // body tarae-vt/src/table.rs
+
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now) 0 }
+    // body tarae-vt/src/table.rs
+
+    pub fn iter(&self) -> Iter<'_, K, V>
+        ensures all { result ≡ self.now }
+        ensures fits { length self.now < 2 ^ 63 }
+        ensures valid { IsValid K-Ord.cmp self.now }
+    // body tarae-vt/src/table.rs
+}

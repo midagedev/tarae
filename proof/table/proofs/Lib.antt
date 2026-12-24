@@ -1,0 +1,116 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Table
+pub mod TableGet
+pub mod TableInsert
+pub mod TableRemove
+
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.std.specs.Collections.BTree use Alters, lookup
+from Rattle.table.crate.needs use
+    impl-Table-K-V-7-contains_key-returns-goal, impl-Table-K-V-7-get_mut-invariant_of-self-goal,
+    impl-Table-K-V-7-get_mut-returns-goal, impl-Table-K-V-7-get_mut-returns-in_err-at-goal,
+    impl-Table-K-V-8-of-invariant_of-self-goal, impl-Table-K-V-8-of-known-7,
+    impl-Table-K-V-8-of-returns-clause-before-goal, impl-Table-K-V-8-of-returns-clause-puts-goal,
+from Rattle.table.crate.proofs.Table use
+    a_place, alters, belongs, contains, fresh, is_at, is_missing, looked_up, no_place, removed, replaced, replaces,
+    unchanged
+from RattleGenerated.Prelude use None, Some, drop, inl, inr, refl, take, ◌++◌, ◌+◌, ◌∷◌, ◌≡◌
+from std.Option use none
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.core.specs.Lemmas.Auto use auto
+
+pub from Rattle.table.crate.proofs.TableInsert use
+    impl-Table-K-V-2-place-returns-clause-finds,
+    impl-Table-K-V-3-insert-invariant_of-self,
+    impl-Table-K-V-3-insert-returns-clause-old,
+    impl-Table-K-V-3-insert-returns-clause-puts
+pub from Rattle.table.crate.proofs.TableGet use
+    impl-Table-K-V-5-retain-invariant_of-self,
+    impl-Table-K-V-5-retain-returns,
+    impl-Table-K-V-4-get-returns-in_err-at,
+    impl-Table-K-V-4-get-returns
+pub from Rattle.table.crate.proofs.TableRemove use
+    impl-Table-K-V-6-remove-returns-in_err-at-clause-old,
+    impl-Table-K-V-6-remove-returns-in_err-at-clause-takes,
+    impl-Table-K-V-6-remove-invariant_of-self,
+    impl-Table-K-V-6-remove-returns-clause-old,
+    impl-Table-K-V-6-remove-returns-clause-takes
+
+pub ruleset default_tactic = (auto)
+
+pub impl-Table-K-V-7-contains_key-returns {𝓁} : impl-Table-K-V-7-contains_key-returns-goal {𝓁}
+impl-Table-K-V-7-contains_key-returns generics known =
+    known.is_ok.ensures.value ∙ contains (generics.impl-Sought-Sought.agrees known.args.key) known.place.ensures.valid.ascends
+      known.place.ensures.finds
+
+pub impl-Table-K-V-7-get_mut-returns-in_err-at {𝓁} : impl-Table-K-V-7-get_mut-returns-in_err-at-goal {𝓁}
+impl-Table-K-V-7-get_mut-returns-in_err-at generics known =
+    let (at, is) = no_place known.ok-at.ensures.value known.in_err-at.is in
+    (is_missing _ _ at (belongs (generics.impl-Sought-Sought.agrees known.args.key) known.place.ensures.valid.ascends
+      known.place.ensures.finds is), known.end-self)
+
+pub impl-Table-K-V-7-get_mut-invariant_of-self {𝓁} : impl-Table-K-V-7-get_mut-invariant_of-self-goal {𝓁}
+impl-Table-K-V-7-get_mut-invariant_of-self generics known =
+    let is = is_at (generics.impl-Sought-Sought.agrees known.args.key) known.place.ensures.valid.ascends known.place.ensures.finds
+      (a_place known.ok-at.ensures.value known.in_ok-at.is) in
+    record {
+      sorted = (alters generics.K-Ord.total none (Some known.borrow-deref_mut-2.new) tt known.place.ensures.valid.ascends
+        ((grind_qf only (known.fields_of-self.is, known.deref_mut.ensures, known.end-value))
+          ∙ replaced _ none known.borrow-deref_mut-2.new known.args.self.old known.in_ok-at.field-0 known.element-value.value is
+            (grind_qf only (known.fields_of-self.is, known.deref_mut.ensures.before, known.element-value.is)))).0.1;
+    }
+
+pub impl-Table-K-V-7-get_mut-returns {𝓁} : impl-Table-K-V-7-get_mut-returns-goal {𝓁}
+impl-Table-K-V-7-get_mut-returns generics known =
+    let is = is_at (generics.impl-Sought-Sought.agrees known.args.key) known.place.ensures.valid.ascends known.place.ensures.finds
+      (a_place known.ok-at.ensures.value known.in_ok-at.is) in
+    let has : HasAt known.args.self.old known.in_ok-at.field-0 known.element-value.value =
+      grind_qf only (known.fields_of-self.is, known.deref_mut.ensures.before, known.element-value.is) in
+    (looked_up _ _ _ known.element-value.value is has,
+      alters generics.K-Ord.total none (Some known.borrow-deref_mut-2.new) tt known.place.ensures.valid.ascends
+        ((grind_qf only (known.fields_of-self.is, known.deref_mut.ensures, known.end-value, known.end-self))
+          ∙ replaced _ none known.borrow-deref_mut-2.new known.args.self.old known.in_ok-at.field-0 known.element-value.value is has))
+
+usual {𝓁} : (generics : _) (known : impl-Table-K-V-8-of-known-7 {𝓁} generics)
+    → (elim (lookup (generics.K-Ord.cmp known.args.key) known.args.self.old) [
+        | Some value ↦ known.element-value.value.1 ≡ value
+        | None ↦ generics.V-Default.is_default known.element-value.value.1
+      ])
+      × Alters generics.K-Ord.cmp known.args.self.old known.borrow-deref_mut.new (generics.K-Ord.cmp known.args.key)
+          (Some (known.args.key, known.borrow-deref_mut-2.new)) (Some known.borrow-deref_mut-2.new)
+usual generics known =
+    let last = known.borrow-deref_mut-2.new in
+    let entry = known.element-value.value in
+    let Before : _ → Type 0 = elim [ Some value ↦ entry.1 ≡ value | None ↦ generics.V-Default.is_default entry.1 ] in
+    elim known.match-place.branch [
+      | inl way ↦
+          let (found, puts) = replaces generics.K-Ord.total known.args.key known.place.ensures.valid.ascends known.place.ensures.finds
+            entry last way.in-Ok.is
+            (grind_qf only (known.fields_of-self.is, way.self-all-is, way.at-is, known.deref_mut.ensures.before, known.element-value.is))
+            (grind_qf only (known.fields_of-self.is, way.self-all-is, way.at-is, known.deref_mut.ensures, known.end-value)) in
+          (subst Before (sym found) refl, puts)
+      | inr way ↦
+          let list : known.deref_mut.result.old
+              ≡ take way.in-Err.field-0 known.args.self.old
+                ++ (known.args.key, way.default.result) ∷ drop way.in-Err.field-0 known.args.self.old =
+            grind_qf only (known.fields_of-self.is, way.self-all-is, known.deref_mut.ensures.before, way.insert.ensures.value) in
+          let (same, missing, puts) = fresh generics.K-Ord.total known.args.key known.place.ensures.valid.ascends
+            known.place.ensures.finds way.default.result {x = entry} last known.place.ensures.in_bounds way.in-Err.is
+            (grind_qf only (list, way.at-is, known.element-value.is))
+            (grind_qf only (list, way.at-is, known.deref_mut.ensures.after, known.end-value)) in
+          (subst Before (sym missing) (subst generics.V-Default.is_default (sym same) way.default.ensures.value), puts)
+    ]
+
+pub impl-Table-K-V-8-of-invariant_of-self {𝓁} : impl-Table-K-V-8-of-invariant_of-self-goal {𝓁}
+impl-Table-K-V-8-of-invariant_of-self generics known = record { sorted = (usual generics known.before).1.0.1 }
+
+pub impl-Table-K-V-8-of-returns-clause-before {𝓁} : impl-Table-K-V-8-of-returns-clause-before-goal {𝓁}
+impl-Table-K-V-8-of-returns-clause-before generics known = (usual generics known.before).0
+
+pub impl-Table-K-V-8-of-returns-clause-puts {𝓁} : impl-Table-K-V-8-of-returns-clause-puts-goal {𝓁}
+impl-Table-K-V-8-of-returns-clause-puts generics known =
+    subst (λ new. Alters generics.K-Ord.cmp known.args.self.old new (generics.K-Ord.cmp known.args.key)
+        (Some (known.args.key, known.borrow-deref_mut-2.new)) (Some known.borrow-deref_mut-2.new)) (sym known.end-self)
+      (usual generics known.before).1
