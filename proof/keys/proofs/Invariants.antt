@@ -1,0 +1,10 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.keys.crate.given use mouse_report-given
+from Rattle.keys.crate.proofs.Mouse use Progress
+
+abbrev pub mouse_report {𝓁} : mouse_report-given {𝓁, _}
+mouse_report = record {
+  loop-at = λ now. Progress now.modes.now.mouse_utf8 now.args.at.0 now.args.at.1 now.out-initial now.at-iterator now.out;
+}

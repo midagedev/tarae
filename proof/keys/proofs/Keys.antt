@@ -1,0 +1,112 @@
+-- What the tests of the code say of a name, one by one, is what the table says of it.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
+from Rattle.keys.specs use c, ctrl, found, held, key, same, starts, table
+from RattleGenerated.Prelude use
+    Bool, List, Option, Some, [], cond, drop, eqb, false, inl, inr, length, refl, take, true, ⊤, ◌&&◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from RattleOwnership.References use RefValue
+from std.Option use none
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev pub Entry : Type 0
+Entry = List ℕ × List ℕ
+
+abbrev pub Misses : List Entry → List ℕ → Type 0
+Misses [] _ = Unit {0}
+Misses ((name, _) ∷ rest) wanted = (same wanted name ≡ false) × Misses rest wanted
+
+pub finds_none : (entries : List Entry) (wanted : List ℕ) → Misses entries wanted → found entries wanted ≡ none
+finds_none [] wanted _ = refl
+finds_none ((other, others) ∷ rest) wanted (not_it, more) =
+    ap (λ it. cond it (Some others) (found rest wanted)) not_it ∙ finds_none rest wanted more
+
+abbrev pub or_control : List ℕ → Option (List ℕ) → Option (List ℕ)
+or_control name it = elim it [
+  | Some bytes ↦ Some bytes
+  | none ↦ cond (starts name ctrl) (held (drop 5 name)) (cond (starts name c) (held (drop 2 name)) none)
+]
+
+-- ---- A letter after `ctrl-` or `c-`
+
+pub same_is : (xs ys : List ℕ) → same xs ys ≡ true → xs ≡ ys
+same_is xs ys = (text_eq-eq xs ys).0
+
+pub is_same : (xs : List ℕ) → same xs xs ≡ true
+is_same xs = (text_eq-eq xs xs).1 refl
+
+pub differs : (xs ys : List ℕ) → xs ≢ ys → same xs ys ≡ false
+differs xs ys apart = split (same xs ys) refl
+  where
+    split : (is : Bool) → same xs ys ≡ is → same xs ys ≡ false
+    split true is = absurd (apart (same_is xs ys is))
+    split false is = is
+
+-- What is after the prefix, if there is one.
+abbrev pub letter : List ℕ → Option (List ℕ)
+letter name = cond (starts name ctrl) (Some (drop 5 name)) (cond (starts name c) (Some (drop 2 name)) none)
+
+abbrev pub holds : Option (List ℕ) → Option (List ℕ)
+holds (Some it) = held it
+holds none = none
+
+pub key_letter : (name : List ℕ) → found table name ≡ none → key name ≡ holds (letter name)
+key_letter name is = ap (or_control name) is ∙ split (starts name ctrl) (starts name c)
+  where
+    split : (one two : Bool)
+        → cond one (held (drop 5 name)) (cond two (held (drop 2 name)) none)
+          ≡ holds (cond one (Some (drop 5 name)) (cond two (Some (drop 2 name)) none))
+    split true _ = refl
+    split false true = refl
+    split false false = refl
+
+-- What `strip_prefix` says of its result.
+abbrev pub Strips : (needle text : List ℕ) → Option (RefValue (List ℕ)) → Type 0
+Strips needle text (Some rest) =
+    (len : ℕ) × ((len ≡ length needle) × (take len text ≡ needle)) × (rest.now ≡ drop len text)
+Strips needle text none = take (length needle) text ≢ needle
+
+abbrev pub seen : Option (RefValue (List ℕ)) → Option (List ℕ)
+seen (Some it) = Some it.now
+seen none = none
+
+one_strip : (needle text : List ℕ) (it : Option (RefValue (List ℕ))) (other : Option (List ℕ)) → Strips needle text it
+    → cond (starts text needle) (Some (drop (length needle) text)) other
+      ≡ elim (seen it) [ Some rest ↦ Some rest | none ↦ other ]
+one_strip needle text (Some rest) other (len, (long, is), after) =
+    let hit : starts text needle ≡ true =
+      ap (λ it. same it needle) (sym (ap (λ n. take n text) long) ∙ is) ∙ is_same needle in
+    ap (λ it. cond it (Some (drop (length needle) text)) other) hit
+      ∙ ap (λ it. Some it) (sym (after ∙ ap (λ n. drop n text) long))
+one_strip needle text none other apart =
+    ap (λ it. cond it (Some (drop (length needle) text)) other) (differs _ needle apart)
+
+-- Of `one.or_else(two)`.
+pub or_else {ℓ} : {A : Type 0} {Dropped Did : Type ℓ} (one result : Option A)
+    → elim one [ Some value ↦ (result ≡ Some value) × Dropped | none ↦ Did ]
+    → ((it : A) × (one ≡ Some it) × (result ≡ Some it)) ⊎ ((one ≡ none) × Did)
+or_else (Some it) result (is, _) = inl (it, refl, is)
+or_else none result did = inr (refl, did)
+
+pub first_strips : (name : List ℕ) (one : Option (RefValue (List ℕ))) (rest : RefValue (List ℕ))
+    → Strips ctrl name one → one ≡ Some rest → letter name ≡ Some rest.now
+first_strips name one rest strips is = one_strip ctrl name one _ strips ∙ ap (λ it. or_second (seen it)) is
+  where
+    or_second : Option (List ℕ) → Option (List ℕ)
+    or_second it = elim it [ Some rest ↦ Some rest | none ↦ cond (starts name c) (Some (drop 2 name)) none ]
+
+pub second_strips : (name : List ℕ) (one two : Option (RefValue (List ℕ)))
+    → Strips ctrl name one → one ≡ none → Strips c name two → letter name ≡ seen two
+second_strips name one two strips is others =
+    one_strip ctrl name one _ strips ∙ ap (λ it. or_second (seen it)) is ∙ one_strip c name two none others ∙ same_seen two
+  where
+    or_second : Option (List ℕ) → Option (List ℕ)
+    or_second it = elim it [ Some rest ↦ Some rest | none ↦ cond (starts name c) (Some (drop 2 name)) none ]
+    same_seen : (it : Option (RefValue (List ℕ))) → elim (seen it) [ Some rest ↦ Some rest | none ↦ none ] ≡ seen it
+    same_seen (Some _) = refl
+    same_seen none = refl
+
+-- A name that is this one of the table, by what the code's test says.
+pub named : (name one bytes value : List ℕ) (is : Bool) → is ≡ same name one → is ≡ true → key one ≡ Some bytes
+    → value ≡ bytes → key name ≡ Some value
+named name one bytes value is test hit in_table gives =
+    ap key (same_is name one (sym test ∙ hit)) ∙ in_table ∙ ap (λ it. Some it) (sym gives)

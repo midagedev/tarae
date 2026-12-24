@@ -35,6 +35,8 @@ A proof of a function also means that it doesn't panic: no index out of range, n
 | `Loan::whose`, `joins`, `leaves` | a client is told that it has the size, that another has, or that nobody borrowed it, as it is; each client's number is higher than all before it, and only the one that leaves is taken out. That a change of the size is told to the others is tested, not proved |
 | `Behind`, all of it: what a program wrote faster than its screen could be drawn | each byte that it gives is the one that was written at that position, and it gives none exactly when it has none there or there is no room; at most 16 MiB and one buffer are kept. While the program is far ahead, only what is more than half a ring before the screen is dropped, and copying stops only when that much is kept, all that was there is copied, or the next byte has been overwritten. This rests on what the ring's reader promises, see below |
 | `session::bracketed`: a text on its way in as a paste | no text can close its own bracket: what goes in is `ESC [ 200 ~`, a body and `ESC [ 201 ~`, and that end is nowhere but at the very end. There is no line feed in it. With CR for each LF and CR LF, a text that doesn't hold that end goes in whole and otherwise unchanged. What is left of one that does hold it is tested, not proved |
+| `key_bytes` | a key's name, in large or small letters, gives the bytes of the table in `proof/keys/specs/Lib.antt` and never none at all; `ctrl-` and a letter is one byte from 1 to 26; a name that isn't there is refused |
+| `mouse_report` | a program that reads the report the way it asked for (SGR, bytes, or UTF-8) gets exactly this cell and button, and whether it was let go; the older two say a release only as button 3. There is no report exactly when they can't say the cell: past 222, or 2014 with UTF-8, counted from 0 |
 | `session::decode_checkpoint` | gives exactly the two sizes and all the bytes after them, and refuses only what is too short or has a size of zero |
 | `ModeLatch::feed` and what it calls | the modes after any bytes are those of the table in `proof/modes/specs/Lib.antt`, applied byte by byte: so it makes no difference where the output is cut into pieces |
 | `Tokenizer::next` and what it calls, in tarae-vt | no output of a program makes it panic, and it keeps at most 16 KiB of an OSC. It gives the first token of the table in `proof/token/specs/Lib.antt`, applied byte by byte, and says how many bytes that took: so it makes no difference where the output is cut into pieces |
@@ -49,7 +51,7 @@ A proof of a function also means that it doesn't panic: no index out of range, n
 | `Parser::number` and what it calls | what it accepts is a number of JSON, and what it gives is worth what the text says: an integer from -2^63 to 2^64 - 1 is exact, but for -0, and anything else is the finite `f64` that is nearest. That it refuses only what is none is tested, not proved |
 | `resume::read` and what it calls | no report of OSC 7577 makes it panic, whatever is in it, and neither does the hash over it. That it refuses what the protocol wants refused, and that the hash is SHA-256, is tested, not proved |
 
-Each of them was also broken on purpose, in 396 places altogether that `proof/*/broken` lists, and the proof of the
+Each of them was also broken on purpose, in 410 places altogether that `proof/*/broken` lists, and the proof of the
 broken code was refused each time: a contract that says nothing would have let it pass.
 
 ## Assumed
@@ -63,7 +65,7 @@ broken code was refused each time: a contract that says nothing would have let i
 - **What a caller has to keep to**, where a contract says `requires`. The callers have no proof yet and were read
   instead: a payload is at most 1 MiB, no path, argument or variable of a `Spec` is 4 GiB long, the size of the ring is a power of two and its mask one less (which `geometry`
   establishes), the two checkpoints' sequence numbers differ and are below 2^63,
-  no frame that is pushed is empty, fewer than 2^64 - 1 clients join in the life of a daemon, the key that leaves is below 32 (which `detach_key` establishes), and a socket or a
+  no frame that is pushed is empty, fewer than 2^64 - 1 clients join in the life of a daemon, a mouse button is below 96, the key that leaves is below 32 (which `detach_key` establishes), and a socket or a
   terminal says that it took no more than it was given, what a keeper holds stays below 4 GiB, and no program writes 2^63 bytes.
 - **That the newest complete checkpoint is also intact.** Which slot to write is decided by the sequence numbers alone,
   while a reader also checks a checksum. If a machine that lost power left the newest slot with a complete number and
@@ -98,7 +100,7 @@ the tokens, how a report of OSC 7501 is read and kept, that a checkpoint brings 
 
 ```sh
 python3 tools/prove.py              # everything in proof/
-python3 tools/prove.py ring         # one of wire, ring, modes, json, token, resume, status, queue, held, filter, draft, paste, behind, talk, loan, attach
+python3 tools/prove.py ring         # one of wire, ring, modes, json, token, resume, status, queue, held, filter, draft, paste, behind, talk, loan, attach, keys
 python3 tools/prove.py --broken     # breaks the code and expects a refusal
 ```
 

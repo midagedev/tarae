@@ -1,0 +1,347 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Keys
+pub mod Mouse
+
+from Prim.Native.Nat use ◌+◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends, equal_clones
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.core.specs.Text.Str use in_lowercase
+from Rattle.core.specs.Text.Utf8 use encode
+from Rattle.keys.crate.needs use
+    key_bytes-returns-clause-says-goal, key_bytes-returns-in_err-letter-clause-says-goal,
+    mouse_report-loop-at-init-goal, mouse_report-loop-at-preserved-goal, mouse_report-returns-clause-none-goal,
+    mouse_report-returns-clause-says-goal, mouse_report-returns-in_err-c-clause-none-goal,
+    mouse_report-returns-in_err-checked_add-clause-none-goal, mouse_report-returns-in_err-ok-clause-none-goal,
+    mouse_report-returns-then-mouse_sgr-clause-says-goal
+from Rattle.keys.crate.proofs.Keys use Strips, finds_none, first_strips, holds, key_letter, letter, named, or_else, second_strips, seen
+from Rattle.keys.crate.proofs.Mouse use
+    Fits, a_byte, added, all_said, converted, ends, filtered, held_back, in_order, let_through, no_byte, not_added,
+    not_converted, old, one_more, said, same_some, says_old, says_sgr, too_far, written, yields
+from Rattle.keys.specs use c, ctrl, found, held, key, table
+from RattleGenerated.Prelude use [], Some, cond, false, inl, inr, leb, refl, true, ◌++◌, ◌∷◌, ◌≡◌
+from std.Option use none
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto)
+
+pub key_bytes-returns-in_err-letter-clause-says {𝓁} : key_bytes-returns-in_err-letter-clause-says-goal {𝓁}
+key_bytes-returns-in_err-letter-clause-says known =
+    let name = known.as_str.result.now in
+    let whole : known.deref.result.now ≡ name = known.deref.ensures.value ∙ sym known.as_str.ensures.value in
+    let one : Strips ctrl name known.strip_prefix.result =
+      subst (λ it. Strips ctrl it known.strip_prefix.result) whole known.strip_prefix.ensures.value in
+    let missed : found table name ≡ none = finds_none table name (
+      sym known.eq.ensures.value ∙ known.if-eq.is,
+      (sym known.eq-else-eq.ensures.value ∙ known.if-eq-else-eq.is,
+      (sym known.eq-else-eq-2.ensures.value ∙ known.if-eq-else-eq-2.is,
+      (sym known.eq-else-eq-3.ensures.value ∙ known.if-eq-else-eq-3.is,
+      (sym known.eq-else-eq-4.ensures.value ∙ known.if-eq-else-eq-4.is,
+      (sym known.eq-else-eq-5.ensures.value ∙ known.if-eq-else-eq-5.is,
+      (sym known.eq-else-eq-6.ensures.value ∙ known.if-eq-else-eq-6.is,
+      (sym known.eq-else-eq-7.ensures.value ∙ known.if-eq-else-eq-7.is,
+      (sym known.eq-else-eq-8.ensures.value ∙ known.if-eq-else-eq-8.is,
+      (sym known.eq-else-eq-9.ensures.value ∙ known.if-eq-else-eq-9.is,
+      (sym known.eq-else-eq-10.ensures.value ∙ known.if-eq-else-eq-10.is,
+      (sym known.eq-else-eq-11.ensures.value ∙ known.if-eq-else-eq-11.is,
+      (sym known.eq-else-eq-12.ensures.value ∙ known.if-eq-else-eq-12.is,
+      (sym known.eq-else-eq-13.ensures.value ∙ known.if-eq-else-eq-13.is,
+      (sym known.eq-else-eq-14.ensures.value ∙ known.if-eq-else-eq-14.is,
+      (sym known.eq-else-eq-15.ensures.value ∙ known.if-eq-else-eq-15.is,
+      (sym known.eq-else-eq-16.ensures.value ∙ known.if-eq-else-eq-16.is,
+      (sym known.eq-else-eq-17.ensures.value ∙ known.if-eq-else-eq-17.is, tt)))))))))))))))))) in
+    let no_letter : letter name ≡ none =
+      elim (or_else known.strip_prefix.result known.or_else-letter.result known.or_else-letter.ensures.value) [
+        | inl (_, _, is) ↦ absurd (cc only (is, known.in_err-letter.is))
+        | inr (was, did) ↦ 
+            let also : did.lower.deref.result.now ≡ name = did.lower.deref.ensures ∙ sym known.as_str.ensures.value in
+            let two : Strips c name did.lower.strip_prefix.result =
+              subst (λ it. Strips c it did.lower.strip_prefix.result) also did.lower.strip_prefix.ensures in
+            second_strips name known.strip_prefix.result did.lower.strip_prefix.result one was two
+              ∙ ap seen (sym did.lower.self-returns ∙ known.in_err-letter.is)
+      ] in
+    sym (key_letter name missed ∙ ap holds no_letter)
+      ∙ ap key (known.as_str.ensures.value ∙ known.to_ascii_lowercase-lower.ensures.value)
+
+pub key_bytes-returns-clause-says {𝓁} : key_bytes-returns-clause-says-goal {𝓁}
+key_bytes-returns-clause-says known =
+    let name = known.as_str.result.now in
+    let done : key name ≡ Some known.after-if-eq.value
+        → Some known.after-if-eq.value ≡ key (in_lowercase known.args.name.now) =
+      λ is. sym is ∙ ap key (known.as_str.ensures.value ∙ known.to_ascii_lowercase-lower.ensures.value) in
+    elim known.after-if-eq.branch [
+      | inl way ↦ elim way.after-if-eq-2.branch [
+          | inl it ↦
+              done (named name [ 101, 110, 116, 101, 114 ]
+                  [ 13 ] known.after-if-eq.value known.eq.result
+                  known.eq.ensures.value it.if-eq.is refl
+                  (way.value-is ∙ equal_clones [ 13 ] way.to_vec.result way.to_vec.ensures.value))
+          | inr it ↦
+              done (named name [ 114, 101, 116, 117, 114, 110 ]
+                  [ 13 ] known.after-if-eq.value it.eq-else-eq.result
+                  it.eq-else-eq.ensures.value it.if-eq-else-eq.is refl
+                  (way.value-is ∙ equal_clones [ 13 ] way.to_vec.result way.to_vec.ensures.value))
+        ]
+      | inr (inl way) ↦
+          done (named name [ 116, 97, 98 ]
+              [ 9 ] known.after-if-eq.value way.eq-else-eq-2.result
+              way.eq-else-eq-2.ensures.value way.if-eq-else-eq-2.is refl
+              (way.value-is ∙ equal_clones [ 9 ] way.to_vec-then-eq.result way.to_vec-then-eq.ensures.value))
+      | inr (inr (inl way)) ↦ elim way.after-if-eq-else-eq-2.branch [
+          | inl it ↦
+              done (named name [ 115, 104, 105, 102, 116, 45, 116, 97, 98 ]
+                  [ 27, 91, 90 ] known.after-if-eq.value way.eq-else-eq-3.result
+                  way.eq-else-eq-3.ensures.value it.if-eq-else-eq-3.is refl
+                  (way.value-is ∙ equal_clones [ 27, 91, 90 ] way.to_vec-then-eq-2.result way.to_vec-then-eq-2.ensures.value))
+          | inr it ↦
+              done (named name [ 98, 97, 99, 107, 116, 97, 98 ]
+                  [ 27, 91, 90 ] known.after-if-eq.value it.eq-else-eq-4.result
+                  it.eq-else-eq-4.ensures.value it.if-eq-else-eq-4.is refl
+                  (way.value-is ∙ equal_clones [ 27, 91, 90 ] way.to_vec-then-eq-2.result way.to_vec-then-eq-2.ensures.value))
+        ]
+      | inr (inr (inr (inl way))) ↦ elim way.after-if-eq-else-eq-4.branch [
+          | inl it ↦
+              done (named name [ 101, 115, 99, 97, 112, 101 ]
+                  [ 27 ] known.after-if-eq.value way.eq-else-eq-5.result
+                  way.eq-else-eq-5.ensures.value it.if-eq-else-eq-5.is refl
+                  (way.value-is ∙ equal_clones [ 27 ] way.to_vec-then-eq-3.result way.to_vec-then-eq-3.ensures.value))
+          | inr it ↦
+              done (named name [ 101, 115, 99 ]
+                  [ 27 ] known.after-if-eq.value it.eq-else-eq-6.result
+                  it.eq-else-eq-6.ensures.value it.if-eq-else-eq-6.is refl
+                  (way.value-is ∙ equal_clones [ 27 ] way.to_vec-then-eq-3.result way.to_vec-then-eq-3.ensures.value))
+        ]
+      | inr (inr (inr (inr (inl way)))) ↦
+          done (named name [ 98, 97, 99, 107, 115, 112, 97, 99, 101 ]
+              [ 127 ] known.after-if-eq.value way.eq-else-eq-7.result
+              way.eq-else-eq-7.ensures.value way.if-eq-else-eq-7.is refl
+              (way.value-is ∙ equal_clones [ 127 ] way.to_vec-then-eq-4.result way.to_vec-then-eq-4.ensures.value))
+      | inr (inr (inr (inr (inr (inl way))))) ↦
+          done (named name [ 100, 101, 108, 101, 116, 101 ]
+              [ 27, 91, 51, 126 ] known.after-if-eq.value way.eq-else-eq-8.result
+              way.eq-else-eq-8.ensures.value way.if-eq-else-eq-8.is refl
+              (way.value-is ∙ equal_clones [ 27, 91, 51, 126 ] way.to_vec-then-eq-5.result way.to_vec-then-eq-5.ensures.value))
+      | inr (inr (inr (inr (inr (inr (inl way)))))) ↦
+          done (named name [ 115, 112, 97, 99, 101 ]
+              [ 32 ] known.after-if-eq.value way.eq-else-eq-9.result
+              way.eq-else-eq-9.ensures.value way.if-eq-else-eq-9.is refl
+              (way.value-is ∙ equal_clones [ 32 ] way.to_vec-then-eq-6.result way.to_vec-then-eq-6.ensures.value))
+      | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦
+          done (named name [ 117, 112 ]
+              [ 27, 91, 65 ] known.after-if-eq.value way.eq-else-eq-10.result
+              way.eq-else-eq-10.ensures.value way.if-eq-else-eq-10.is refl
+              (way.value-is ∙ equal_clones [ 27, 91, 65 ] way.to_vec-then-eq-7.result way.to_vec-then-eq-7.ensures.value))
+      | inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))) ↦
+          done (named name [ 100, 111, 119, 110 ]
+              [ 27, 91, 66 ] known.after-if-eq.value way.eq-else-eq-11.result
+              way.eq-else-eq-11.ensures.value way.if-eq-else-eq-11.is refl
+              (way.value-is ∙ equal_clones [ 27, 91, 66 ] way.to_vec-then-eq-8.result way.to_vec-then-eq-8.ensures.value))
+      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))) ↦
+          done (named name [ 114, 105, 103, 104, 116 ]
+              [ 27, 91, 67 ] known.after-if-eq.value way.eq-else-eq-12.result
+              way.eq-else-eq-12.ensures.value way.if-eq-else-eq-12.is refl
+              (way.value-is ∙ equal_clones [ 27, 91, 67 ] way.to_vec-then-eq-9.result way.to_vec-then-eq-9.ensures.value))
+      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))))) ↦
+          done (named name [ 108, 101, 102, 116 ]
+              [ 27, 91, 68 ] known.after-if-eq.value way.eq-else-eq-13.result
+              way.eq-else-eq-13.ensures.value way.if-eq-else-eq-13.is refl
+              (way.value-is ∙ equal_clones [ 27, 91, 68 ] way.to_vec-then-eq-10.result way.to_vec-then-eq-10.ensures.value))
+      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))))) ↦
+          done (named name [ 104, 111, 109, 101 ]
+              [ 27, 91, 72 ] known.after-if-eq.value way.eq-else-eq-14.result
+              way.eq-else-eq-14.ensures.value way.if-eq-else-eq-14.is refl
+              (way.value-is ∙ equal_clones [ 27, 91, 72 ] way.to_vec-then-eq-11.result way.to_vec-then-eq-11.ensures.value))
+      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))))))) ↦
+          done (named name [ 101, 110, 100 ]
+              [ 27, 91, 70 ] known.after-if-eq.value way.eq-else-eq-15.result
+              way.eq-else-eq-15.ensures.value way.if-eq-else-eq-15.is refl
+              (way.value-is ∙ equal_clones [ 27, 91, 70 ] way.to_vec-then-eq-12.result way.to_vec-then-eq-12.ensures.value))
+      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))))))) ↦
+          done (named name [ 112, 97, 103, 101, 117, 112 ]
+              [ 27, 91, 53, 126 ] known.after-if-eq.value way.eq-else-eq-16.result
+              way.eq-else-eq-16.ensures.value way.if-eq-else-eq-16.is refl
+              (way.value-is ∙ equal_clones [ 27, 91, 53, 126 ] way.to_vec-then-eq-13.result way.to_vec-then-eq-13.ensures.value))
+      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))))))))) ↦
+          done (named name [ 112, 97, 103, 101, 100, 111, 119, 110 ]
+              [ 27, 91, 54, 126 ] known.after-if-eq.value way.eq-else-eq-17.result
+              way.eq-else-eq-17.ensures.value way.if-eq-else-eq-17.is refl
+              (way.value-is ∙ equal_clones [ 27, 91, 54, 126 ] way.to_vec-then-eq-14.result way.to_vec-then-eq-14.ensures.value))
+      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr way)))))))))))))) ↦
+          let whole : way.deref.result.now ≡ name = way.deref.ensures.value ∙ sym known.as_str.ensures.value in
+          let one : Strips ctrl name way.strip_prefix.result =
+            subst (λ it. Strips ctrl it way.strip_prefix.result) whole way.strip_prefix.ensures.value in
+          let missed : found table name ≡ none = finds_none table name (
+            sym known.eq.ensures.value ∙ way.if-eq.is,
+            (sym way.eq-else-eq.ensures.value ∙ way.if-eq-else-eq.is,
+            (sym way.eq-else-eq-2.ensures.value ∙ way.if-eq-else-eq-2.is,
+            (sym way.eq-else-eq-3.ensures.value ∙ way.if-eq-else-eq-3.is,
+            (sym way.eq-else-eq-4.ensures.value ∙ way.if-eq-else-eq-4.is,
+            (sym way.eq-else-eq-5.ensures.value ∙ way.if-eq-else-eq-5.is,
+            (sym way.eq-else-eq-6.ensures.value ∙ way.if-eq-else-eq-6.is,
+            (sym way.eq-else-eq-7.ensures.value ∙ way.if-eq-else-eq-7.is,
+            (sym way.eq-else-eq-8.ensures.value ∙ way.if-eq-else-eq-8.is,
+            (sym way.eq-else-eq-9.ensures.value ∙ way.if-eq-else-eq-9.is,
+            (sym way.eq-else-eq-10.ensures.value ∙ way.if-eq-else-eq-10.is,
+            (sym way.eq-else-eq-11.ensures.value ∙ way.if-eq-else-eq-11.is,
+            (sym way.eq-else-eq-12.ensures.value ∙ way.if-eq-else-eq-12.is,
+            (sym way.eq-else-eq-13.ensures.value ∙ way.if-eq-else-eq-13.is,
+            (sym way.eq-else-eq-14.ensures.value ∙ way.if-eq-else-eq-14.is,
+            (sym way.eq-else-eq-15.ensures.value ∙ way.if-eq-else-eq-15.is,
+            (sym way.eq-else-eq-16.ensures.value ∙ way.if-eq-else-eq-16.is,
+            (sym way.eq-else-eq-17.ensures.value ∙ way.if-eq-else-eq-17.is, tt)))))))))))))))))) in
+          let rest = way.in_ok-letter.field-0 in
+          let a_letter : letter name ≡ Some rest.now =
+            elim (or_else way.strip_prefix.result way.or_else-letter.result way.or_else-letter.ensures.value) [
+              | inl (it, was, is) ↦
+                  first_strips name way.strip_prefix.result rest one (was ∙ sym is ∙ way.in_ok-letter.is)
+              | inr (was, did) ↦ 
+                  let also : did.lower.deref.result.now ≡ name = did.lower.deref.ensures ∙ sym known.as_str.ensures.value in
+                  let two : Strips c name did.lower.strip_prefix.result =
+                    subst (λ it. Strips c it did.lower.strip_prefix.result) also did.lower.strip_prefix.ensures in
+                  second_strips name way.strip_prefix.result did.lower.strip_prefix.result one was two
+                    ∙ ap seen (sym did.lower.self-returns ∙ way.in_ok-letter.is)
+            ] in
+          let bytes : held rest.now ≡ Some known.after-if-eq.value = grind_qf in
+          done (key_letter name missed ∙ ap holds a_letter ∙ bytes)
+    ]
+
+pub mouse_report-loop-at-init {𝓁} : mouse_report-loop-at-init-goal {𝓁}
+mouse_report-loop-at-init known = inl (known.into_iter.ensures.value, refl)
+
+pub mouse_report-loop-at-preserved {𝓁} : mouse_report-loop-at-preserved-goal {𝓁}
+mouse_report-loop-at-preserved known =
+    let at = known.in-Some.field-0 in
+    let next = yields known.loop-at.at-iterator known.borrow-next.new known.next.result at
+      known.next.ensures.value.lower known.in-Some.is in
+    let utf8 = known.args.modes.now.mouse_utf8 in
+    let step = one_more utf8 known.args.at.0 known.args.at.1 at known.vec!from_array-out.result
+      known.loop-at.at-iterator known.borrow-next.new known.loop-at.out known.if-mouse_utf8.out
+      known.loop-at.invariant next in
+    elim known.if-mouse_utf8.branch [
+      | inl way ↦
+          elim (filtered way.from_u32.result way.filter-c.result way.filter-c.ensures.value) [
+            | inl (_, is) ↦ absurd (cc only (is, way.in_ok-c.is))
+            | inr (d, kept, was, did, is) ↦ 
+                let (same, small) = let_through d way.in_ok-c.field-0 kept way.filter-c.result
+                  (did.lower.self-returns ∙ ap (λ it. leb it 2) did.lower.len_utf8.ensures) is way.in_ok-c.is in
+                let sum = converted at way.from-then-mouse_utf8.result d way.from_u32.result
+                  way.from-then-mouse_utf8.ensures.value way.from_u32.ensures.value was in
+                let fits : at ≤ 2014 = omega only (small, sum) in
+                step (subst (λ it. Fits it at) (sym way.if-mouse_utf8.is) fits)
+                  (way.out-is ∙ equal_appends way.extend_from_slice.ensures.value ∙ ap (λ it. known.loop-at.out ++ it)
+                    (way.as_bytes.ensures.same ∙ way.encode_utf8.ensures.value ∙ ap encode (same ∙ sum)
+                      ∙ ap (λ it. said it at) (sym way.if-mouse_utf8.is)))
+          ]
+      | inr way ↦
+          let sum = added at way.in_ok-checked_add.field-0 way.checked_add.result way.checked_add.ensures.value
+            way.in_ok-checked_add.is in
+          let (is, small) = a_byte way.in_ok-checked_add.field-0 way.in_ok-ok.field-0 way.try_from.result way.ok.result
+            (way.try_from.ensures.value.0, way.ok.ensures.value) way.in_ok-ok.is in
+          let fits : at ≤ 222 = omega only (small, sum) in
+          step (subst (λ it. Fits it at) (sym way.if-mouse_utf8.is) fits)
+            (way.out-is ∙ way.put.ensures.value ∙ ap (λ it. known.loop-at.out ++ it)
+              (ap (λ it. [ it ]) (is ∙ sum) ∙ ap (λ it. said it at) (sym way.if-mouse_utf8.is)))
+    ]
+
+pub mouse_report-returns-in_err-c-clause-none {𝓁} : mouse_report-returns-in_err-c-clause-none-goal {𝓁}
+mouse_report-returns-in_err-c-clause-none known =
+    let at = known.in-Some.field-0 in
+    let next = yields known.loop-at.at-iterator known.borrow-next.new known.next.result at
+      known.next.ensures.value.lower known.in-Some.is in
+    let far : ¬ (at ≤ 2014) =
+      elim (filtered known.from_u32.result known.filter-c.result known.filter-c.ensures.value) [
+        | inl (was, _) ↦ not_converted at known.from-then-mouse_utf8.result known.from_u32.result
+            known.from-then-mouse_utf8.ensures.value known.from_u32.ensures.value was
+        | inr (d, kept, was, did, is) ↦ 
+            let large = held_back d kept known.filter-c.result
+              (did.lower.self-returns ∙ ap (λ it. leb it 2) did.lower.len_utf8.ensures) is known.in_err-c.is in
+            let sum = converted at known.from-then-mouse_utf8.result d known.from_u32.result
+              known.from-then-mouse_utf8.ensures.value known.from_u32.ensures.value was in
+            λ fits. omega only (fits, sum, large)
+      ] in
+    (λ _. (known.if-mouse_sgr.is, too_far known.args.modes.now.mouse_utf8 known.args.at.0 known.args.at.1 at
+      known.vec!from_array-out.result known.loop-at.at-iterator known.borrow-next.new known.loop-at.out
+      known.loop-at.invariant next (subst (λ it. ¬ (Fits it at)) (sym known.if-mouse_utf8.is) far)), λ _. refl)
+
+pub mouse_report-returns-in_err-checked_add-clause-none {𝓁} : mouse_report-returns-in_err-checked_add-clause-none-goal {𝓁}
+mouse_report-returns-in_err-checked_add-clause-none known =
+    let at = known.in-Some.field-0 in
+    let next = yields known.loop-at.at-iterator known.borrow-next.new known.next.result at
+      known.next.ensures.value.lower known.in-Some.is in
+    let far = not_added at known.checked_add.result known.checked_add.ensures.value known.in_err-checked_add.is in
+    (λ _. (known.if-mouse_sgr.is, too_far known.args.modes.now.mouse_utf8 known.args.at.0 known.args.at.1 at
+      known.vec!from_array-out.result known.loop-at.at-iterator known.borrow-next.new known.loop-at.out
+      known.loop-at.invariant next (subst (λ it. ¬ (Fits it at)) (sym known.if-mouse_utf8.is) far)), λ _. refl)
+
+pub mouse_report-returns-in_err-ok-clause-none {𝓁} : mouse_report-returns-in_err-ok-clause-none-goal {𝓁}
+mouse_report-returns-in_err-ok-clause-none known =
+    let at = known.in-Some.field-0 in
+    let next = yields known.loop-at.at-iterator known.borrow-next.new known.next.result at
+      known.next.ensures.value.lower known.in-Some.is in
+    let sum = added at known.in_ok-checked_add.field-0 known.checked_add.result known.checked_add.ensures.value
+      known.in_ok-checked_add.is in
+    let large = no_byte known.in_ok-checked_add.field-0 known.try_from.result known.ok.result
+      (known.try_from.ensures.value.0, known.ok.ensures.value) known.in_err-ok.is in
+    let far : ¬ (at ≤ 222) = λ fits. omega only (fits, sum, large) in
+    (λ _. (known.if-mouse_sgr.is, too_far known.args.modes.now.mouse_utf8 known.args.at.0 known.args.at.1 at
+      known.vec!from_array-out.result known.loop-at.at-iterator known.borrow-next.new known.loop-at.out
+      known.loop-at.invariant next (subst (λ it. ¬ (Fits it at)) (sym known.if-mouse_utf8.is) far)), λ _. refl)
+
+pub mouse_report-returns-then-mouse_sgr-clause-says {𝓁} : mouse_report-returns-then-mouse_sgr-clause-says-goal {𝓁}
+mouse_report-returns-then-mouse_sgr-clause-says known bytes is =
+    let (ok0, plain0, text0) = known.format!new.ensures.value in
+    let (ok1, plain1, more1) = known.format!display.ensures.value refl ok0 in
+    let (b1, fits1, text1) = more1 plain0 in
+    let (ok2, plain2, more2) = known.format!display-then-mouse_sgr.ensures.value refl ok1 in
+    let (b2, fits2, text2) = more2 plain1 in
+    let (ok3, plain3, more3) = known.format!display-then-mouse_sgr-2.ensures.value refl ok2 in
+    let (b3, fits3, text3) = more3 plain2 in
+    let (_, _, more4) = known.format!display-then-mouse_sgr-3.ensures.value refl ok3 in
+    let (b4, fits4, text4) = more4 plain3 in
+    let end : encode known.if-released.end ≡ [ cond known.args.released 109 77 ] =
+      elim known.if-released.branch [
+        | inl way ↦ ap encode way.end-is ∙ ap (λ it. [ cond it 109 77 ]) (sym way.if-released.is)
+        | inr way ↦ ap encode way.end-is ∙ ap (λ it. [ cond it 109 77 ]) (sym way.if-released.is)
+      ] in
+    let whole = written known.format!new.result.text known.format!display.result.text
+      known.format!display-then-mouse_sgr.result.text known.format!display-then-mouse_sgr-2.result.text
+      known.format!display-then-mouse_sgr-3.result.text b1 b2 b3 b4 known.args.button (known.args.at.0 + 1)
+      (known.args.at.1 + 1) (cond known.args.released 109 77) text0 fits1 text1
+      (fits2 ∙ ap (λ it. of_natural (it + 1)) known.from.ensures.value) text2
+      (fits3 ∙ ap (λ it. of_natural (it + 1)) known.from-then-mouse_sgr.ensures.value) text3 (fits4 ∙ end) text4 in
+    says_sgr known.args.modes.now known.args.button known.args.at.0 known.args.at.1 known.args.released bytes
+      known.if-mouse_sgr.is
+      (sym (same_some known.into_bytes.result bytes is) ∙ known.into_bytes.ensures.value
+        ∙ known.format!format.ensures.value ∙ whole)
+
+pub mouse_report-returns-clause-says {𝓁} : mouse_report-returns-clause-says-goal {𝓁}
+mouse_report-returns-clause-says known bytes is =
+    let empty = ends known.loop-at.at-iterator known.borrow-next.new known.next.result known.next.ensures.value.lower
+      known.in-None.is in
+    let (whole, first, second) = all_said known.args.modes.now.mouse_utf8 known.args.at.0 known.args.at.1
+      known.vec!from_array-out.result known.loop-at.at-iterator known.loop-at.out known.loop-at.invariant empty in
+    let utf8 = known.args.modes.now.mouse_utf8 in
+    let value : known.vec!if-released.value ≡ cond known.args.released 3 known.args.button =
+      elim known.vec!if-released.branch [
+        | inl way ↦ way.value-is ∙ ap (λ it. cond it 3 known.args.button) (sym way.vec!if-released.is)
+        | inr way ↦ way.value-is ∙ ap (λ it. cond it 3 known.args.button) (sym way.vec!if-released.is)
+      ] in
+    says_old known.args.modes.now known.args.button known.args.at.0 known.args.at.1 known.args.released bytes
+      known.if-mouse_sgr.is known.requires first second
+      (sym (same_some known.loop-at.out bytes is) ∙ whole
+        ∙ in_order known.vec!from_array-out.result (said utf8 known.args.at.0) (said utf8 known.args.at.1)
+            known.vec!if-released.value known.vec!from_array-out.ensures.value
+        ∙ ap (λ it. old utf8 it known.args.at.0 known.args.at.1) value)
+
+pub mouse_report-returns-clause-none {𝓁} : mouse_report-returns-clause-none-goal {𝓁}
+mouse_report-returns-clause-none known =
+    let empty = ends known.loop-at.at-iterator known.borrow-next.new known.next.result known.next.ensures.value.lower
+      known.in-None.is in
+    let (_, first, second) = all_said known.args.modes.now.mouse_utf8 known.args.at.0 known.args.at.1
+      known.vec!from_array-out.result known.loop-at.at-iterator known.loop-at.out known.loop-at.invariant empty in
+    (λ is. absurd (cc only is), λ (_, far). absurd (elim far [
+      | inl it ↦ omega only (it, first)
+      | inr it ↦ omega only (it, second)
+    ]))

@@ -1449,12 +1449,8 @@ pub fn bracketed(text: &str) -> Vec<u8> {
 const VIEW_FILE: &str = "view";
 
 /// What a terminal says of a mouse button, in the way the program asked for. `None` if that can't say this cell.
-fn mouse_report(
-    modes: &Modes,
-    button: u8,
-    (col, row): (u16, u16),
-    released: bool,
-) -> Option<Vec<u8>> {
+fn mouse_report(modes: &Modes, button: u8, at: (u16, u16), released: bool) -> Option<Vec<u8>> {
+    let (col, row) = at;
     if modes.mouse_sgr {
         let end = if released { 'm' } else { 'M' };
         let (col, row) = (u32::from(col) + 1, u32::from(row) + 1);

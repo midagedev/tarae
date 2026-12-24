@@ -1,0 +1,15 @@
+# FUNCTION: FROM @@ TO, one place of the code and what comes instead. tools/prove.py --broken expects a refusal.
+key_bytes: b"\x1b[A".to_vec() @@ b"\x1bOA".to_vec()
+key_bytes: "shift-tab" | "backtab" @@ "shift-tab" | "back-tab"
+key_bytes: c - b'a' + 1 @@ c - b'a'
+key_bytes: b'a'..=b'z' @@ b'a'..=b'y'
+key_bytes: strip_prefix("ctrl-") @@ strip_prefix("ctrl")
+key_bytes: b"]" => vec![0x1d] @@ b"]" => vec![0x1e]
+mouse_report: u32::from(row) + 1 @@ u32::from(row)
+mouse_report: { 'm' } else { 'M' } @@ { 'M' } else { 'm' }
+mouse_report: {button};{col};{row} @@ {button};{row};{col}
+mouse_report: { 3 } else { button } @@ { button } else { 3 }
+mouse_report: c.len_utf8() <= 2 @@ c.len_utf8() <= 3
+mouse_report: u32::from(at) + 33 @@ u32::from(at) + 32
+mouse_report: checked_add(33) @@ checked_add(32)
+mouse_report: for at in [col, row] @@ for at in [row, col]

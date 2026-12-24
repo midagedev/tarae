@@ -1,0 +1,143 @@
+-- What a terminal sends for a key that has a name, and how a program reads what it is told of the mouse.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.keys.types use Modes
+from RattleGenerated.Prelude use
+    Bool, List, Option, Some, [], cond, drop, eqb, false, leb, length, ltb, take, true, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌,
+    ◌≡◌, ◌⊎◌
+from std.Option use none
+pub use Rattle.core.specs.Text.Str as str
+
+-- ---- Keys. The names are in bytes, and in small letters.
+
+abbrev pub same : List ℕ → List ℕ → Bool
+same = text_eq
+
+abbrev pub found : List (List ℕ × List ℕ) → List ℕ → Option (List ℕ)
+found [] _ = none
+found ((name, bytes) ∷ rest) wanted = cond (same wanted name) (Some bytes) (found rest wanted)
+
+abbrev pub table : List (List ℕ × List ℕ)
+table =
+  [ ([ 101, 110, 116, 101, 114 ], [ 13 ]) -- enter: \r
+  , ([ 114, 101, 116, 117, 114, 110 ], [ 13 ]) -- return: \r
+  , ([ 116, 97, 98 ], [ 9 ]) -- tab: \t
+  , ([ 115, 104, 105, 102, 116, 45, 116, 97, 98 ], [ 27, 91, 90 ]) -- shift-tab: ESC [Z
+  , ([ 98, 97, 99, 107, 116, 97, 98 ], [ 27, 91, 90 ]) -- backtab: ESC [Z
+  , ([ 101, 115, 99, 97, 112, 101 ], [ 27 ]) -- escape: ESC 
+  , ([ 101, 115, 99 ], [ 27 ]) -- esc: ESC 
+  , ([ 98, 97, 99, 107, 115, 112, 97, 99, 101 ], [ 127 ]) -- backspace: \x7f
+  , ([ 100, 101, 108, 101, 116, 101 ], [ 27, 91, 51, 126 ]) -- delete: ESC [3~
+  , ([ 115, 112, 97, 99, 101 ], [ 32 ]) -- space:  
+  , ([ 117, 112 ], [ 27, 91, 65 ]) -- up: ESC [A
+  , ([ 100, 111, 119, 110 ], [ 27, 91, 66 ]) -- down: ESC [B
+  , ([ 114, 105, 103, 104, 116 ], [ 27, 91, 67 ]) -- right: ESC [C
+  , ([ 108, 101, 102, 116 ], [ 27, 91, 68 ]) -- left: ESC [D
+  , ([ 104, 111, 109, 101 ], [ 27, 91, 72 ]) -- home: ESC [H
+  , ([ 101, 110, 100 ], [ 27, 91, 70 ]) -- end: ESC [F
+  , ([ 112, 97, 103, 101, 117, 112 ], [ 27, 91, 53, 126 ]) -- pageup: ESC [5~
+  , ([ 112, 97, 103, 101, 100, 111, 119, 110 ], [ 27, 91, 54, 126 ]) -- pagedown: ESC [6~
+  ]
+
+abbrev pub ctrl : List ℕ
+ctrl = [ 99, 116, 114, 108, 45 ]
+
+abbrev pub c : List ℕ
+c = [ 99, 45 ]
+
+-- With Ctrl held, a letter is its place in the alphabet, and `[`, `\` and `]` follow the letters.
+abbrev pub held : List ℕ → Option (List ℕ)
+held [] = none
+held (letter ∷ []) = cond (leb 97 letter && leb letter 122) (Some [ letter - 96 ])
+    (cond (leb 91 letter && leb letter 93) (Some [ letter - 64 ]) none)
+held (_ ∷ _ ∷ _) = none
+
+abbrev pub starts : List ℕ → List ℕ → Bool
+starts name with_it = same (take (length with_it) name) with_it
+
+abbrev pub key : List ℕ → Option (List ℕ)
+key name = elim (found table name) [
+  | Some bytes ↦ Some bytes
+  | none ↦ cond (starts name ctrl) (held (drop 5 name)) (cond (starts name c) (held (drop 2 name)) none)
+]
+
+-- ---- The mouse. A program that asked for it reads one of three forms. Places count from 1 in all of them.
+
+pub record Report : Type 0 where
+  pub button : ℕ
+  pub column : ℕ
+  pub row : ℕ
+  pub released : Bool
+
+-- The number that the text starts with, and what follows it.
+abbrev pub number : (so_far : ℕ) → List ℕ → ℕ × List ℕ
+number so_far [] = (so_far, [])
+number so_far (byte ∷ rest) =
+    cond (leb 48 byte && leb byte 57) (number (so_far * 10 + (byte - 48)) rest) (so_far, byte ∷ rest)
+
+-- `ESC [ < button ; column ; row M`, or `m` for a release.
+abbrev pub after_row : (button column : ℕ) → ℕ × List ℕ → Option Report
+after_row _ _ (_, []) = none
+after_row _ _ (_, _ ∷ _ ∷ _) = none
+after_row button column (row, end ∷ []) =
+    cond (eqb end 77 || eqb end 109)
+      (Some (record { button = button; column = column; row = row; released = eqb end 109 })) none
+
+abbrev pub after_column : (button : ℕ) → ℕ × List ℕ → Option Report
+after_column _ (_, []) = none
+after_column button (column, byte ∷ rest) = cond (eqb byte 59) (after_row button column (number 0 rest)) none
+
+abbrev pub after_button : ℕ × List ℕ → Option Report
+after_button (_, []) = none
+after_button (button, byte ∷ rest) = cond (eqb byte 59) (after_column button (number 0 rest)) none
+
+abbrev pub reads_sgr : List ℕ → Option Report
+reads_sgr text = cond (starts text [ 27, 91, 60 ]) (after_button (number 0 (drop 3 text))) none
+
+-- The older forms are `ESC [ M` and three values, each of them 32 more than what it says: bytes, or, with mode 1005,
+-- characters of UTF-8 with at most two bytes. Of a release they say only that it was one, as button 3.
+abbrev pub pair : (first : ℕ) → List ℕ → Option (ℕ × List ℕ)
+pair _ [] = none
+pair first (second ∷ rest) =
+    cond (leb 194 first && leb first 223 && leb 128 second && leb second 191)
+      (Some ((first - 192) * 64 + (second - 128), rest)) none
+
+abbrev pub value : (utf8 : Bool) → List ℕ → Option (ℕ × List ℕ)
+value _ [] = none
+value utf8 (byte ∷ rest) = cond (utf8 && leb 128 byte) (pair byte rest) (Some (byte, rest))
+
+abbrev pub then_end : (button column : ℕ) → Option (ℕ × List ℕ) → Option Report
+then_end _ _ none = none
+then_end _ _ (Some (_, _ ∷ _)) = none
+then_end button column (Some (row, [])) = cond (leb 32 button && leb 32 column && leb 32 row)
+    (Some (record { button = button - 32; column = column - 32; row = row - 32; released = eqb button 35 })) none
+
+abbrev pub then_row : (utf8 : Bool) (button : ℕ) → Option (ℕ × List ℕ) → Option Report
+then_row _ _ none = none
+then_row utf8 button (Some (column, rest)) = then_end button column (value utf8 rest)
+
+abbrev pub then_column : (utf8 : Bool) → Option (ℕ × List ℕ) → Option Report
+then_column _ none = none
+then_column utf8 (Some (button, rest)) = then_row utf8 button (value utf8 rest)
+
+abbrev pub reads_old : (utf8 : Bool) → List ℕ → Option Report
+reads_old utf8 text = cond (starts text [ 27, 91, 77 ]) (then_column utf8 (value utf8 (drop 3 text))) none
+
+abbrev pub reads : Modes → List ℕ → Option Report
+reads modes text = cond modes.mouse_sgr (reads_sgr text) (reads_old modes.mouse_utf8 text)
+
+-- What a program should read, of a cell counted from 0. Button 3 is no button, but how the older forms say a release.
+abbrev pub meant : Modes → (button col row : ℕ) → (released : Bool) → Report
+meant modes button col row released = record {
+  button = cond modes.mouse_sgr button (cond released 3 button);
+  column = col + 1;
+  row = row + 1;
+  released = cond modes.mouse_sgr released (released || eqb button 3);
+}
+
+-- The last cell that the older forms have a value for: one byte is at most 255, and two of UTF-8 at most 2047.
+abbrev pub last_cell : Modes → ℕ
+last_cell modes = cond modes.mouse_utf8 2014 222
+
+abbrev pub CannotSay : Modes → (col row : ℕ) → Type 0
+CannotSay modes col row = (modes.mouse_sgr ≡ false) × ((last_cell modes < col) ⊎ (last_cell modes < row))

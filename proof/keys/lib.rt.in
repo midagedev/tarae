@@ -1,0 +1,35 @@
+//! What is typed for somebody else: a named key, and a press on a cell.
+
+#![total]
+#![targets("aarch64-macos", "x86_64-linux")]
+
+// shared grow
+
+#[derive(Clone, Copy, Default)]
+// item tarae-vt/src/lib.rs MouseMode
+
+#[derive(Clone, Copy)]
+// item tarae-vt/src/lib.rs Modes
+
+fn key_bytes(name: &str) -> Option<Vec<u8>>
+    ensures says { result ≡ specs.key (specs.str.in_lowercase name.now) }
+    ensures some { (bytes : List ℕ) → result ≡ Some bytes → 0 < length bytes }
+    ensures ctrl {
+        (letter : ℕ) → 97 ≤ letter → letter ≤ 122 → specs.str.in_lowercase name.now ≡ specs.ctrl ++ [ letter ]
+        → result ≡ Some [ letter - 96 ]
+    }
+// body tarae/src/daemon.rs
+
+fn mouse_report(
+    modes: &Modes,
+    button: u8,
+    at: (u16, u16),
+    released: bool,
+) -> Option<Vec<u8>>
+    requires { button < 96 }
+    ensures says {
+        (bytes : List ℕ) → result ≡ Some bytes
+        → specs.reads modes.now bytes ≡ Some (specs.meant modes.now button at.0 at.1 released)
+    }
+    ensures none { result ≡ None ↔ specs.CannotSay modes.now at.0 at.1 }
+// body tarae/src/session.rs

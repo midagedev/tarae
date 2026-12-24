@@ -1,0 +1,268 @@
+-- What is written of a cell reads back as that cell.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Lemmas.Numbers.Decimal use is_numeral
+from Rattle.core.specs.Numbers.Decimal use AreDigits, of_natural, value_after
+from Rattle.core.specs.Numbers.Int use SomeIf
+from Rattle.core.specs.Numbers.Int.Conversions use UnsignedAsUnsigned
+from Rattle.core.specs.Text.Utf8 use IsScalar, encode
+from Rattle.core.specs.Traits.Iterator use YieldsFirst
+from Rattle.keys.types use Modes
+from Rattle.keys.specs use Report, after_button, after_column, after_row, number, meant, pair, reads, reads_old, reads_sgr, then_column, then_end, then_row, value
+from RattleGenerated.Prelude use
+    Bool, Err, List, Ok, Option, Result, Some, [], cond, eqb, false, inl, inr, leb, length, ltb, refl, true, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌, ◌⊎◌, ◌↔◌
+from std.Option use none
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Decimals
+
+number_reads : (so_far : ℕ) (digits : List ℕ) (byte : ℕ) (rest : List ℕ) → AreDigits digits
+    → (leb 48 byte && leb byte 57) ≡ false
+    → number so_far (digits ++ byte ∷ rest) ≡ (value_after so_far digits, byte ∷ rest)
+number_reads so_far [] byte rest _ ends = ap (λ it. cond it (number (so_far * 10 + (byte - 48)) rest) (so_far, byte ∷ rest)) ends
+number_reads so_far (digit ∷ digits) byte rest (is, are) ends =
+    let one : (leb 48 digit && leb digit 57) ≡ true = grind only is in
+    ap (λ it. cond it (number (so_far * 10 + (digit - 48)) (digits ++ byte ∷ rest)) (so_far, digit ∷ digits ++ byte ∷ rest)) one
+      ∙ number_reads (so_far * 10 + (digit - 48)) digits byte rest are ends
+
+natural_reads : (n byte : ℕ) (rest : List ℕ) → (leb 48 byte && leb byte 57) ≡ false
+    → number 0 (of_natural n ++ byte ∷ rest) ≡ (n, byte ∷ rest)
+natural_reads n byte rest ends =
+    let (_, are, worth) = is_numeral n in
+    number_reads 0 (of_natural n) byte rest are ends ∙ ap (λ it. (it, byte ∷ rest)) worth
+
+abbrev pub sgr : (button column row end : ℕ) → List ℕ
+sgr button column row end =
+    27 ∷ 91 ∷ 60 ∷ (of_natural button ++ 59 ∷ (of_natural column ++ 59 ∷ (of_natural row ++ end ∷ [])))
+
+pub sgr_reads : (button column row : ℕ) (released : Bool)
+    → reads_sgr (sgr button column row (cond released 109 77))
+      ≡ Some (record { button = button; column = column; row = row; released = released })
+sgr_reads button column row true =
+    ap after_button (natural_reads button 59 _ refl)
+      ∙ ap (after_column button) (natural_reads column 59 _ refl)
+      ∙ ap (after_row button column) (natural_reads row 109 [] refl)
+sgr_reads button column row false =
+    ap after_button (natural_reads button 59 _ refl)
+      ∙ ap (after_column button) (natural_reads column 59 _ refl)
+      ∙ ap (after_row button column) (natural_reads row 77 [] refl)
+
+-- ---- The older forms
+
+abbrev pub said : (utf8 : Bool) (at : ℕ) → List ℕ
+said utf8 at = cond utf8 (encode (at + 33)) [ at + 33 ]
+
+abbrev pub Fits : (utf8 : Bool) (at : ℕ) → Type 0
+Fits utf8 at = at ≤ cond utf8 2014 222
+
+value_reads : (utf8 : Bool) (at : ℕ) (rest : List ℕ) → Fits utf8 at
+    → value utf8 (said utf8 at ++ rest) ≡ Some (at + 33, rest)
+value_reads false at rest _ = refl
+value_reads true at rest fits = grind only fits
+
+abbrev pub old : (utf8 : Bool) (button col row : ℕ) → List ℕ
+old utf8 button col row = 27 ∷ 91 ∷ 77 ∷ (button + 32) ∷ (said utf8 col ++ said utf8 row)
+
+pub old_reads : (utf8 : Bool) (button col row : ℕ) → button < 96 → Fits utf8 col → Fits utf8 row
+    → reads_old utf8 (old utf8 button col row)
+      ≡ Some (record { button = button; column = col + 1; row = row + 1; released = eqb button 3 })
+old_reads utf8 button col row small first second =
+    let plain : (utf8 && leb 128 (button + 32)) ≡ false = grind only small in
+    ap (λ it. then_column utf8 (cond it (pair (button + 32) (said utf8 col ++ said utf8 row))
+        (Some (button + 32, said utf8 col ++ said utf8 row)))) plain
+      ∙ ap (then_row utf8 (button + 32)) (value_reads utf8 col (said utf8 row) first)
+      ∙ ap (then_end (button + 32) (col + 33)) (ap (value utf8) (sym (append-nil (said utf8 row))) ∙ value_reads utf8 row [] second)
+      ∙ (grind)
+
+-- Where the loop over the column and the row is: before the first, before the second, or behind both.
+abbrev pub Progress : (utf8 : Bool) (col row : ℕ) (start left out : List ℕ) → Type 0
+Progress utf8 col row start left out =
+    ((left ≡ [ col, row ]) × (out ≡ start))
+      ⊎ ((left ≡ [ row ]) × (out ≡ start ++ said utf8 col) × Fits utf8 col)
+      ⊎ ((left ≡ []) × (out ≡ (start ++ said utf8 col) ++ said utf8 row) × Fits utf8 col × Fits utf8 row)
+
+heads : (x y : ℕ) (xs ys : List ℕ) → x ∷ xs ≡ y ∷ ys → (x ≡ y) × (xs ≡ ys)
+heads x y xs ys is = (cc only is, cc only is)
+
+no_more : {A : Type 0} (x : ℕ) (xs : List ℕ) → [] ≡ x ∷ xs → A
+no_more x xs is = absurd (cc only is)
+
+pub one_more : (utf8 : Bool) (col row at : ℕ) (start left rest out more : List ℕ)
+    → Progress utf8 col row start left out → left ≡ at ∷ rest → Fits utf8 at → more ≡ out ++ said utf8 at
+    → Progress utf8 col row start rest more
+one_more utf8 col row at start left rest out more (inl (is, so_far)) next fits adds =
+    let (same, after) = heads col at [ row ] rest (sym is ∙ next) in
+    inr (inl (sym after, adds ∙ ap (λ it. it ++ said utf8 at) so_far ∙ ap (λ it. start ++ said utf8 it) (sym same),
+      subst (Fits utf8) (sym same) fits))
+one_more utf8 col row at start left rest out more (inr (inl (is, so_far, first))) next fits adds =
+    let (same, after) = heads row at [] rest (sym is ∙ next) in
+    inr (inr (sym after,
+      adds ∙ ap (λ it. it ++ said utf8 at) so_far ∙ ap (λ it. (start ++ said utf8 col) ++ said utf8 it) (sym same),
+      first, subst (Fits utf8) (sym same) fits))
+one_more utf8 col row at start left rest out more (inr (inr (is, _, _, _))) next fits adds = no_more at rest (sym is ∙ next)
+
+beyond : (at last : ℕ) → ¬ (at ≤ last) → last < at
+beyond at last far = omega only far
+
+-- The one that doesn't fit is the column or the row.
+pub too_far : (utf8 : Bool) (col row at : ℕ) (start left rest out : List ℕ)
+    → Progress utf8 col row start left out → left ≡ at ∷ rest → ¬ (Fits utf8 at)
+    → (cond utf8 2014 222 < col) ⊎ (cond utf8 2014 222 < row)
+too_far utf8 col row at start left rest out (inl (is, _)) next far =
+    let (same, _) = heads col at [ row ] rest (sym is ∙ next) in
+    inl (omega only (same, beyond at (cond utf8 2014 222) far))
+too_far utf8 col row at start left rest out (inr (inl (is, _, _))) next far =
+    let (same, _) = heads row at [] rest (sym is ∙ next) in
+    inr (omega only (same, beyond at (cond utf8 2014 222) far))
+too_far utf8 col row at start left rest out (inr (inr (is, _, _, _))) next far = no_more at rest (sym is ∙ next)
+
+pub all_said : (utf8 : Bool) (col row : ℕ) (start left out : List ℕ) → Progress utf8 col row start left out → left ≡ []
+    → (out ≡ (start ++ said utf8 col) ++ said utf8 row) × Fits utf8 col × Fits utf8 row
+all_said utf8 col row start left out (inl (is, _)) empty = no_more _ _ (sym empty ∙ is)
+all_said utf8 col row start left out (inr (inl (is, _, _))) empty = no_more _ _ (sym empty ∙ is)
+all_said utf8 col row start left out (inr (inr (_, whole, first, second))) empty = (whole, first, second)
+
+-- ---- What each step of the code says
+
+pub same_some : {A : Type 0} (x y : A) → Some x ≡ Some y → x ≡ y
+same_some x y is = cc only is
+
+assoc : (a b c s e : List ℕ) → (((((a ++ s) ++ b) ++ s) ++ c) ++ e) ≡ a ++ (s ++ (b ++ (s ++ (c ++ e))))
+assoc a b c s e = simp append_assoc
+
+-- The pieces that `format!` puts one behind another.
+pub written : (t0 t1 t2 t3 t4 b1 b2 b3 b4 : List ℕ) (button column row end : ℕ)
+    → t0 ≡ [ 27, 91, 60 ] → b1 ≡ of_natural button → t1 ≡ (t0 ++ b1) ++ [ 59 ]
+    → b2 ≡ of_natural column → t2 ≡ (t1 ++ b2) ++ [ 59 ]
+    → b3 ≡ of_natural row → t3 ≡ (t2 ++ b3) ++ [] → b4 ≡ [ end ] → t4 ≡ (t3 ++ b4) ++ []
+    → t4 ≡ sgr button column row end
+written t0 t1 t2 t3 t4 b1 b2 b3 b4 button column row end i0 f1 i1 f2 i2 f3 i3 f4 i4 =
+    let head : t1 ≡ 27 ∷ 91 ∷ 60 ∷ (of_natural button ++ [ 59 ]) =
+      i1 ∙ ap (λ it. (it ++ b1) ++ [ 59 ]) i0 ∙ ap (λ it. 27 ∷ 91 ∷ 60 ∷ (it ++ [ 59 ])) f1 in
+    let whole : t4 ≡ (((t1 ++ of_natural column) ++ [ 59 ]) ++ of_natural row) ++ [ end ] =
+      i4 ∙ append-nil (t3 ++ b4) ∙ ap (λ it. t3 ++ it) f4
+        ∙ ap (λ it. it ++ [ end ]) (i3 ∙ append-nil (t2 ++ b3) ∙ ap (λ it. t2 ++ it) f3)
+        ∙ ap (λ it. (it ++ of_natural row) ++ [ end ]) (i2 ∙ ap (λ it. (t1 ++ it) ++ [ 59 ]) f2) in
+    whole ∙ ap (λ it. (((it ++ of_natural column) ++ [ 59 ]) ++ of_natural row) ++ [ end ]) head
+      ∙ ap (λ it. 27 ∷ 91 ∷ 60 ∷ it)
+          (assoc (of_natural button) (of_natural column) (of_natural row) [ 59 ] [ end ])
+
+pub says_sgr : (modes : Modes) (button col row : ℕ) (released : Bool) (bytes : List ℕ) → modes.mouse_sgr ≡ true
+    → bytes ≡ sgr button (col + 1) (row + 1) (cond released 109 77)
+    → reads modes bytes ≡ Some (meant modes button col row released)
+says_sgr modes button col row released bytes is are =
+    ap (λ it. cond it (reads_sgr bytes) (reads_old modes.mouse_utf8 bytes)) is
+      ∙ ap reads_sgr are
+      ∙ sgr_reads button (col + 1) (row + 1) released
+      ∙ ap (λ it. Some (record {
+          button = cond it button (cond released 3 button); column = col + 1; row = row + 1;
+          released = cond it released (released || eqb button 3) })) (sym is)
+
+pub says_old : (modes : Modes) (button col row : ℕ) (released : Bool) (bytes : List ℕ) → modes.mouse_sgr ≡ false
+    → button < 96 → Fits modes.mouse_utf8 col → Fits modes.mouse_utf8 row
+    → bytes ≡ old modes.mouse_utf8 (cond released 3 button) col row
+    → reads modes bytes ≡ Some (meant modes button col row released)
+says_old modes button col row released bytes is small first second are =
+    ap (λ it. cond it (reads_sgr bytes) (reads_old modes.mouse_utf8 bytes)) is
+      ∙ ap (reads_old modes.mouse_utf8) are
+      ∙ old_reads modes.mouse_utf8 (cond released 3 button) col row (below released) first second
+      ∙ ap (λ it. Some (record { button = cond released 3 button; column = col + 1; row = row + 1; released = it }))
+          (alike released)
+      ∙ ap (λ it. Some (record {
+          button = cond it button (cond released 3 button); column = col + 1; row = row + 1;
+          released = cond it released (released || eqb button 3) })) (sym is)
+  where
+    below : (released : Bool) → cond released 3 button < 96
+    below true = omega
+    below false = small
+    alike : (released : Bool) → eqb (cond released 3 button) 3 ≡ (released || eqb button 3)
+    alike true = refl
+    alike false = refl
+
+-- A character with at most two bytes is one below 2048.
+pub two_bytes : (c : ℕ) → leb (length (encode c)) 2 ≡ true → c < 2048
+two_bytes c is = grind only is
+
+pub not_two_bytes : (c : ℕ) → leb (length (encode c)) 2 ≡ false → 2048 ≤ c
+not_two_bytes c is = grind only is
+
+pub in_order : (start one two : List ℕ) (value : ℕ) → start ≡ 27 ∷ 91 ∷ 77 ∷ (value + 32) ∷ []
+    → (start ++ one) ++ two ≡ 27 ∷ 91 ∷ 77 ∷ (value + 32) ∷ (one ++ two)
+in_order start one two value is = ap (λ it. (it ++ one) ++ two) is
+
+pub yields : (before after : List ℕ) (result : Option ℕ) (at : ℕ) → YieldsFirst before result after → result ≡ Some at
+    → before ≡ at ∷ after
+yields before after (Some it) at gives is = gives ∙ ap (λ it. it ∷ after) (same_some it at is)
+yields before after none at gives is = absurd (cc only is)
+
+pub ends : (before after : List ℕ) (result : Option ℕ) → YieldsFirst before result after → result ≡ none → before ≡ []
+ends before after (Some it) gives is = absurd (cc only is)
+ends before after none (empty, _) is = empty
+
+-- ---- One byte
+
+pub added : (at sum : ℕ) (result : Option ℕ) → SomeIf result (at + 33 < 2 ^ 16) (at + 33) → result ≡ Some sum
+    → sum ≡ at + 33
+added at sum (Some it) (_, says) is = sym (same_some it sum is) ∙ says
+added at sum none says is = absurd (cc only is)
+
+pub not_added : (at : ℕ) (result : Option ℕ) → SomeIf result (at + 33 < 2 ^ 16) (at + 33) → result ≡ none
+    → ¬ (at ≤ 222)
+not_added at (Some it) says is _ = absurd (cc only is)
+not_added at none says is fits = says (omega only fits)
+
+abbrev pub Tried : {E : Type 0} (value : ℕ) → Result ℕ E → Option ℕ → Type 0
+Tried value tried ok =
+    UnsignedAsUnsigned 8 value (elim tried [ Ok it ↦ Some it | Err _ ↦ none ])
+      × (ok ≡ elim tried [ Ok it ↦ Some it | Err _ ↦ none ])
+
+pub a_byte : {E : Type 0} (value byte : ℕ) (tried : Result ℕ E) (ok : Option ℕ) → Tried value tried ok → ok ≡ Some byte
+    → (byte ≡ value) × (value < 256)
+a_byte value byte (Ok it) ok ((is, small), same) got = (sym (same_some it byte (sym same ∙ got)) ∙ is, small)
+a_byte value byte (Err _) ok (_, same) got = absurd (cc only (same, got))
+
+pub no_byte : {E : Type 0} (value : ℕ) (tried : Result ℕ E) (ok : Option ℕ) → Tried value tried ok → ok ≡ none
+    → 256 ≤ value
+no_byte value (Ok it) ok (_, same) got = absurd (cc only (same, got))
+no_byte value (Err _) ok (large, _) got = large
+
+-- ---- One character
+
+abbrev pub if_kept : ℕ → Bool → Option ℕ
+if_kept c true = Some c
+if_kept c false = none
+
+abbrev pub Converts : (code : ℕ) → Option ℕ → Type 0
+Converts code result = (c : ℕ) → result ≡ Some c ↔ ((c ≡ code) × IsScalar code)
+
+pub filtered {ℓ} : {Kept : ℕ → Bool → Type ℓ} {Dropped : ℕ → Type ℓ} {Rest : Type ℓ} (it result : Option ℕ)
+    → elim it [
+        | Some c ↦ (kept : Bool) × Kept c kept × (result ≡ elim kept [ true ↦ Some c | false ↦ none ])
+            × (kept ≡ false → Dropped c)
+        | none ↦ (result ≡ none) × Rest
+      ]
+    → ((it ≡ none) × (result ≡ none))
+      ⊎ ((c : ℕ) × (kept : Bool) × (it ≡ Some c) × Kept c kept × (result ≡ if_kept c kept))
+filtered (Some c) result (true, was, is, _) = inr (c, true, refl, was, is)
+filtered (Some c) result (false, was, is, _) = inr (c, false, refl, was, is)
+filtered none result (is, _) = inl (refl, is)
+
+pub not_converted : (at code : ℕ) (result : Option ℕ) → code ≡ at → Converts (code + 33) result → result ≡ none
+    → ¬ (at ≤ 2014)
+not_converted at code result same gives is fits =
+    let some : result ≡ Some (code + 33) = (gives (code + 33)).1 (refl, inl (omega only (same, fits))) in
+    absurd (cc only (is, some))
+
+pub converted : (at code c : ℕ) (result : Option ℕ) → code ≡ at → Converts (code + 33) result → result ≡ Some c
+    → c ≡ at + 33
+converted at code c result same gives is = ((gives c).0 is).0 ∙ ap (λ it. it + 33) same
+
+pub let_through : (c d : ℕ) (kept : Bool) (result : Option ℕ) → kept ≡ leb (length (encode c)) 2
+    → result ≡ if_kept c kept → result ≡ Some d → (d ≡ c) × (c < 2048)
+let_through c d true result is said got = (same_some d c (sym got ∙ said), two_bytes c (sym is))
+let_through c d false result is said got = absurd (cc only (said, got))
+
+pub held_back : (c : ℕ) (kept : Bool) (result : Option ℕ) → kept ≡ leb (length (encode c)) 2
+    → result ≡ if_kept c kept → result ≡ none → 2048 ≤ c
+held_back c true result is said got = absurd (cc only (said, got))
+held_back c false result is said got = not_two_bytes c (sym is)
