@@ -80,7 +80,7 @@ fn with_ctrl(tail: &[u8]) -> bool {
             at += 1;
         }
     }
-    if tail.len() - at < 3 || tail[at] != b';' || tail[at + 1] != b'5' {
+    if tail.len() < at + 3 || tail[at] != b';' || tail[at + 1] != b'5' {
         return false;
     }
     let mut end = at + 2;

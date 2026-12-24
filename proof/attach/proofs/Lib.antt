@@ -82,11 +82,11 @@ with_ctrl-returns-then-tail-ne53 known =
             whole ∙ ap (λ n. drop n tail) (sym way.at-is)
       ] in
     let no : says_five (drop at tail) ≡ false =
-      elim known.after-if-len-lt3-2.branch [
-        | inl (way) ↦ elim way.after-if-len-lt3-3.branch [
+      elim known.after-if-len-at-2.branch [
+        | inl (way) ↦ elim way.after-if-len-at-3.branch [
             | inl it ↦
-                too_short (drop at tail) (omega only (it.if-len-lt3.is, known.len-2.ensures.value, length-drop at tail))
-            | inr it ↦ not_semicolon tail at it.element-tail.is it.if-tail-ne59-else-len-lt3.is
+                too_short (drop at tail) (omega only (it.if-len-at.is, known.len-2.ensures.value, length-drop at tail))
+            | inr it ↦ not_semicolon tail at it.element-tail.is it.if-tail-ne59-else-len-at.is
           ]
         | inr way ↦ not_five tail at way.element-tail.is way.element-tail-2.is way.if-tail-ne53.is
       ] in
@@ -156,7 +156,7 @@ with_ctrl-returns known =
       ] in
     answers tail known.after-if-end-len-2.value
       (ap says_five here
-        ∙ five_at tail at known.element-tail.is known.element-tail-2.is known.if-tail-ne59-else-len-lt3.is known.if-tail-ne53.is
+        ∙ five_at tail at known.element-tail.is known.element-tail-2.is known.if-tail-ne59-else-len-at.is known.if-tail-ne53.is
         ∙ ap is_u there ∙ last)
 
 -- ---- is_detach
