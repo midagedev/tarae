@@ -1,0 +1,46 @@
+//! Which processes are below a program, in a table that the OS gave.
+
+#![total]
+#![targets("aarch64-macos", "x86_64-linux")]
+
+// shared grow
+
+#[derive(Clone, Copy)]
+// item tarae/src/sys/proc.rs Proc
+
+// item tarae/src/sys/proc.rs Processes
+
+fn below(root: i32, all: &[Proc]) -> Vec<Proc>
+    requires { specs.InOrder all.now }
+    ensures { specs.IsBelow root all.now result }
+// body tarae/src/sys/proc.rs
+
+impl Processes {
+    fn of(mut all: Vec<Proc>) -> Processes
+        ensures same { specs.Same all result.field-0 }
+        ensures order { specs.InOrder result.field-0 }
+    // body tarae/src/sys/proc.rs
+
+    pub fn below(&self, root: i32) -> Vec<Proc>
+        requires { specs.InOrder self.now.field-0 }
+        ensures { specs.IsBelow root self.now.field-0 result }
+    // body tarae/src/sys/proc.rs
+}
+
+fn after_name(stat: &[u8]) -> Option<&str>
+    ensures {
+        elim result [
+          | Some rest ↦ specs.EndsName stat.now rest.now
+          | None ↦ specs.HasNoName stat.now
+        ]
+    }
+// body tarae/src/sys/proc.rs
+
+fn parse_stat(stat: &[u8]) -> Option<(i32, u64)>
+    ensures {
+        elim result [
+          | Some numbers ↦ specs.Says stat.now numbers.0 numbers.1
+          | None ↦ specs.SaysNothing stat.now
+        ]
+    }
+// body tarae/src/sys/proc.rs

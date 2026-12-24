@@ -1,0 +1,292 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Line
+pub mod Table
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Numbers.Decimal use ReadsAs, ReadsAsInteger
+from Rattle.core.specs.Text.Char use is_ascii_whitespace
+from Rattle.core.specs.Text.Str.Whitespace use YieldsFirstWord
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.core.specs.Traits.Iterator use AtRef, Lifted, SkipsThenYields, TakesWhile, YieldsFirstRef
+from Rattle.procs.types use Proc
+from Rattle.procs.crate.closures use
+    after_name-closure-1-FnMut-call_mut-post, below-closure-1-FnMut-call_mut-post, below-closure-2-FnMut-call_mut-post,
+    below-closure-3-FnMut-call_mut-post
+from Rattle.procs.crate.needs use
+    after_name-returns-goal, after_name-returns-in_err-end-goal, below-index-requires-goal, below-loop-child-init-goal,
+    below-loop-child-preserved-goal, below-loop-stack-init-goal, below-loop-stack-preserved-goal,
+    below-loop-stack-smaller-goal, below-returns-goal, impl-Processes-of-returns-clause-order-goal, parse_stat-returns-goal,
+    parse_stat-returns-in_err-nth-2-goal, parse_stat-returns-in_err-nth-goal, parse_stat-returns-in_err-ppid-goal,
+    parse_stat-returns-in_err-start-goal
+from Rattle.procs.crate.proofs.Line use after_it, last_close, skipped, skipped_on
+from Rattle.procs.crate.proofs.Table use
+    Among, Settled, Sound, all_asked, all_below, any_has, at_first, begins_with, first_of, is_in, is_known, known_already,
+    left, new_one, none_before, none_later, none_taken, one_taken, one_test, parted, past_all, popped
+from Rattle.procs.specs use EndsName, FollowsLast, HasNoClose, HasNoName, close
+from RattleGenerated.Prelude use
+    Err, List, None, Ok, Option, Result, Some, [], drop, false, inl, inr, length, refl, take, true, ◌++◌, ◌∷◌, ◌≡◌
+from RattleOwnership.References use RefValue
+from RattleIntegers.Integer use eqb_ℤ, ltb_ℤ, ℤ
+from native.List use get_elem?
+from std.Logic use ◌↔◌
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto)
+
+-- ---- The table
+
+pub impl-Processes-of-returns-clause-order {𝓁} : impl-Processes-of-returns-clause-order-goal {𝓁}
+impl-Processes-of-returns-clause-order known =
+    subst (λ it. Rattle.procs.specs.InOrder it) known.deref_mut.ensures.after
+      (known.sort_by_key.ensures.sorts (λ it. it.ppid) (λ state it answer after _ gave. grind only gave)).0
+
+pub below-index-requires {𝓁} : below-index-requires-goal {𝓁}
+below-index-requires known = known.partition_point-first.ensures.in_bounds
+
+
+pub below-loop-stack-init {𝓁} : below-loop-stack-init-goal {𝓁}
+below-loop-stack-init known =
+    let root = known.args.root in
+    let all = known.args.all.now in
+    let (sound, settled) = at_first root all in
+    let out = sym known.new-out.ensures.value in
+    let stack = sym known.vec!from_array-stack.ensures.value in
+    (refl, refl, subst (λ it. Sound root all it known.vec!from_array-stack.result) out (subst (Sound root all []) stack sound),
+      subst (λ it. Settled root all (λ _. ⊥) it known.vec!from_array-stack.result) out
+        (subst (Settled root all (λ _. ⊥) []) stack settled))
+
+pub below-loop-child-init {𝓁} : below-loop-child-init-goal {𝓁}
+below-loop-child-init known =
+    let all = known.args.all.now in
+    let pid = known.in-Some.field-0 in
+    let first = known.partition_point-first.result in
+    let out = known.loop-stack.out in
+    let stack = known.loop-stack.stack in
+    let root = known.args.root in
+    let (_, _, sound, settled) = known.loop-stack.invariant in
+    let last : get_elem? stack (length stack - 1) ≡ Some pid = sym known.pop.ensures.last ∙ known.in-Some.is in
+    let splits = known.partition_point-first.ensures.splits (λ it. ltb_ℤ it.ppid pid)
+      (one_test (below-closure-1-FnMut-call_mut-post {𝓁} (record {})) (λ f. f.pid.now) (λ f it answer g gave. grind only gave) _)
+      (parted all pid known.requires) in
+    let begun = begins_with root all pid first (left root all pid first 0 out (take (length stack - 1) stack) + 1) out stack sound settled last
+      (none_before all pid first splits) (omega only (popped stack pid last)) in
+    let is = known.take_while.ensures.value in
+    (first,
+      subst (λ it. Among root all pid first (left root all pid first 0 out it + 1) out it first) (sym known.pop.ensures.rest) begun,
+      ap (λ it. it.source) is ∙ known.iter.ensures.value ∙ known.index.ensures.value,
+      ap (λ it. it.function.pid.now) is, ap (λ it. it.is_done) is)
+
+pub below-loop-child-preserved {𝓁} : below-loop-child-preserved-goal {𝓁}
+below-loop-child-preserved known =
+    let root = known.args.root in
+    let all = known.args.all.now in
+    let pid = known.in-Some.field-0 in
+    let first = known.partition_point-first.result in
+    let out = known.loop-child.out in
+    let stack = known.loop-child.stack in
+    let child = known.in-Some-next.field-0 in
+    let now = known.after-if-pid-root in
+    let most = left root all pid first 0 known.loop-stack.out known.borrow-pop.new + 1 in
+    let (next, among, source, same_pid, unfinished) = known.loop-child.invariant in
+    let step = subst (λ it. TakesWhile (Lifted {𝓁} YieldsFirstRef) (AtRef (below-closure-2-FnMut-call_mut-post {𝓁} (record {})))
+        known.loop-child.child-iterator it known.borrow-next.new) known.in-Some-next.is known.next.ensures.value in
+    let (taken, is_child, stays, still_open) = one_taken (below-closure-2-FnMut-call_mut-post {𝓁} (record {})) (λ f. f.pid.now)
+      (λ f it answer g gave. grind only gave) known.loop-child.child-iterator child known.borrow-next.new step in
+    let (at, rest) = first_of all known.borrow-next.new.source next child.now (sym source ∙ taken) in
+    let child_of : child.now.ppid ≡ pid = grind only (is_child, same_pid) in
+    let After = λ (out : List Proc) (stack : List ℤ). Among root all pid first most out stack (next + 1) in
+    let among_now : After now.out now.stack = elim now.branch [
+        | inl way ↦
+          let listed : way.iter-then-pid-root.result ≡ out = way.iter-then-pid-root.ensures.value ∙ way.deref.ensures.value in
+          let has = any_has (below-closure-3-FnMut-call_mut-post {𝓁} (record {})) (λ f. f.child.now.pid)
+            (λ f it answer g gave. grind only gave) way.iter-then-pid-root.result _ way.any.result way.borrow-any.new way.any.ensures.value in
+          let new : is_in child.now.pid out ≡ false = sym (ap (is_in child.now.pid) listed) ∙ sym has ∙ way.if-not-any.is in
+          let more = new_one root all pid first most out stack next child.now among at child_of way.if-pid-root.is new in
+          subst (λ it. After it now.stack) (sym (way.out-is ∙ way.put.ensures.value))
+            (subst (After (out ++ child.now ∷ [])) (sym (way.stack-is ∙ way.put-then-not-any.ensures.value)) more)
+        | inr way ↦
+          let known_one : is_known root all out child.now.pid ≡ true = elim way.not-then-pid-root.branch [
+              | inl is_root ↦ grind only is_root.if-pid-root.is
+              | inr there ↦
+                let listed : there.iter-then-pid-root.result ≡ out = there.iter-then-pid-root.ensures.value ∙ there.deref.ensures.value in
+                let has = any_has (below-closure-3-FnMut-call_mut-post {𝓁} (record {})) (λ f. f.child.now.pid)
+                  (λ f it answer g gave. grind only gave) there.iter-then-pid-root.result _ there.any.result there.borrow-any.new
+                  there.any.ensures.value in
+                let is : is_in child.now.pid out ≡ true = sym (ap (is_in child.now.pid) listed) ∙ sym has ∙ there.if-not-any.is in
+                grind only is
+            ] in
+          subst (λ it. After it now.stack) (sym way.out-is)
+            (subst (After out) (sym way.stack-is) (known_already root all pid first most out stack next child.now among at known_one))
+      ] in
+    (next + 1, among_now, rest, ap (λ f. f.pid.now) stays ∙ same_pid, still_open)
+
+pub below-loop-stack-preserved {𝓁} : below-loop-stack-preserved-goal {𝓁}
+below-loop-stack-preserved known =
+    let root = known.args.root in
+    let all = known.args.all.now in
+    let pid = known.in-Some.field-0 in
+    let first = known.partition_point-first.result in
+    let most = left root all pid first 0 known.loop-stack.out known.borrow-pop.new + 1 in
+    let (next, among, source, same_pid, unfinished) = known.loop-child.invariant in
+    let splits = known.partition_point-first.ensures.splits (λ it. ltb_ℤ it.ppid pid)
+      (one_test (below-closure-1-FnMut-call_mut-post {𝓁} (record {})) (λ f. f.pid.now) (λ f it answer g gave. grind only gave) _)
+      (parted all pid known.requires) in
+    let step = subst (λ it. TakesWhile (Lifted {𝓁} YieldsFirstRef) (AtRef (below-closure-2-FnMut-call_mut-post {𝓁} (record {})))
+        known.loop-child.child-iterator it known.borrow-next.new) known.in-None-next.is known.next.ensures.value in
+    let ended = none_taken (below-closure-2-FnMut-call_mut-post {𝓁} (record {})) (λ f. f.pid.now)
+      (λ f it answer g gave. grind only gave) known.loop-child.child-iterator known.borrow-next.new step unfinished in
+    (refl, refl, among.sound, all_asked root all pid first most known.loop-child.out known.loop-child.stack next among
+      (elim ended [
+        | inl empty ↦ λ i it at after _. past_all all next (sym source ∙ empty) i it at after
+        | inr (it, rest, is, other) ↦
+          let (at, _) = first_of all rest next it (sym source ∙ is) in
+          none_later all pid first next it known.requires splits among.begun at
+            (sym (ap (eqb_ℤ it.ppid) same_pid) ∙ other)
+      ]))
+
+pub below-loop-stack-smaller {𝓁} : below-loop-stack-smaller-goal {𝓁}
+below-loop-stack-smaller known =
+    let stack = known.loop-stack.stack in
+    let (_, among, _, _, _) = known.loop-child.invariant in
+    let last : get_elem? stack (length stack - 1) ≡ Some known.in-Some.field-0 = sym known.pop.ensures.last ∙ known.in-Some.is in
+    omega (among.less, popped stack known.in-Some.field-0 last, ap length known.pop.ensures.rest)
+
+pub below-returns {𝓁} : below-returns-goal {𝓁}
+below-returns known =
+    let (_, _, sound, settled) = known.loop-stack.invariant in
+    all_below known.args.root known.args.all.now known.loop-stack.out known.loop-stack.stack sound settled
+      (known.pop.ensures.some known.in-None.is)
+
+-- ---- The line
+
+abbrev Named : List ℕ → Option (RefValue (List ℕ)) → Type 0
+Named line (Some rest) = EndsName line rest.now
+Named line None = HasNoName line
+
+abbrev Last : List ℕ → Option ℕ → Type 0
+Last line (Some at) = (before rest : List ℕ) × (line ≡ before ++ close ∷ rest) × HasNoClose rest × (at ≡ length before)
+Last line None = HasNoClose line
+
+read : {Error : Type 0} (line rest : List ℕ) (result : Result (RefValue (List ℕ)) Error)
+    → elim result [ Ok text ↦ IsUtf8 rest × (text.now ≡ rest) | Err _ ↦ ¬ (IsUtf8 rest) ] → FollowsLast line rest
+    → elim (elim result as (λ _. Option (RefValue (List ℕ))) [ Ok value ↦ Some value | Err _ ↦ None ]) [ Some rest ↦ EndsName line rest.now | None ↦ HasNoName line ]
+read line rest (Ok text) (good, is) follows = subst (EndsName line) (sym is) (follows, good)
+read line rest (Err _) bad follows = inr (rest, follows, bad)
+
+pub after_name-returns-in_err-end {𝓁} : after_name-returns-in_err-end-goal {𝓁}
+after_name-returns-in_err-end known =
+    let line = known.args.stat.now in
+    let (len, long, found) = known.rposition-end.ensures.value in
+    let source = known.iter.ensures.value in
+    let last = last_close (after_name-closure-1-FnMut-call_mut-post {𝓁} (record {})) (λ f it answer g gave. grind only gave)
+      known.iter.result len _ known.rposition-end.result known.borrow-rposition.new (grind only long) found in
+    let none = subst (Last known.iter.result) known.in_err-end.is last in
+    inl (subst HasNoClose source none)
+
+pub after_name-returns {𝓁} : after_name-returns-goal {𝓁}
+after_name-returns known =
+    let line = known.args.stat.now in
+    let (len, long, found) = known.rposition-end.ensures.value in
+    let source = known.iter.ensures.value in
+    let last = last_close (after_name-closure-1-FnMut-call_mut-post {𝓁} (record {})) (λ f it answer g gave. grind only gave)
+      known.iter.result len _ known.rposition-end.result known.borrow-rposition.new (grind only long) found in
+    let (before, rest, is, none, place) = subst (Last known.iter.result) known.in_ok-end.is last in
+    let whole : line ≡ before ++ close ∷ rest = sym source ∙ is in
+    let cut : known.index.result.now ≡ rest =
+      known.index.ensures.value ∙ ap (drop (known.in_ok-end.field-0 + 1)) whole ∙ after_it before rest known.in_ok-end.field-0 place in
+    let follows : FollowsLast line known.index.result.now = subst (FollowsLast line) (sym cut) (before, whole, none) in
+    subst (λ it. elim it [ Some rest ↦ EndsName line rest.now | None ↦ HasNoName line ]) (sym known.ok.ensures.value)
+      (read line known.index.result.now known.from_utf8.result known.from_utf8.ensures.value follows)
+
+-- What `nth` says, where the text's words are asked for.
+abbrev Asked {𝓁} : List ℕ → ℕ → Option (RefValue (List ℕ)) → List ℕ → Type 𝓁
+Asked = SkipsThenYields (Lifted {𝓁} (YieldsFirstWord is_ascii_whitespace))
+
+abbrev Finds : List ℕ → ℕ → Option (RefValue (List ℕ)) → List ℕ → Type 0
+Finds = SkipsThenYields (YieldsFirstWord is_ascii_whitespace)
+
+-- The second word, and the text after it.
+second {𝓁} : (text start after : List ℕ) (got : Option (RefValue (List ℕ))) (it : Option (RefValue (List ℕ))) → start ≡ text
+    → Asked {𝓁} start 1 got after → got ≡ it → Finds text 1 it after
+second text start after got it same asked is =
+    subst (λ from. Finds from 1 it after) same
+      (skipped (YieldsFirstWord is_ascii_whitespace) start 1 it after (subst (λ it. Asked start 1 it after) is asked))
+
+-- The twentieth, 18 words after the second.
+twentieth {𝓁} : (text middle after : List ℕ) (one : RefValue (List ℕ)) (got it : Option (RefValue (List ℕ)))
+    → Finds text 1 (Some one) middle → Asked {𝓁} middle 17 got after → got ≡ it → Finds text 19 it after
+twentieth text middle after one got it before asked is =
+    skipped_on (YieldsFirstWord is_ascii_whitespace) text middle after 1 17 one it before
+      (skipped (YieldsFirstWord is_ascii_whitespace) middle 17 it after (subst (λ it. Asked middle 17 it after) is asked))
+
+-- `parse` and `ok`
+is_read : {A Error : Type 0} (Reads : A → Type 0) (result : Result A Error) (value : A)
+    → ((it : A) → result ≡ Ok it ↔ Reads it) → elim result as (λ _. Option A) [ Ok value ↦ Some value | Err _ ↦ None ] ≡ Some value → Reads value
+is_read Reads (Ok it) value says is = (says value).0 (ap Ok (grind only is))
+is_read Reads (Err _) value says is = absurd (grind only is)
+
+is_not_read : {A Error : Type 0} (Reads : A → Type 0) (result : Result A Error)
+    → ((it : A) → result ≡ Ok it ↔ Reads it) → elim result as (λ _. Option A) [ Ok value ↦ Some value | Err _ ↦ None ] ≡ None
+    → (it : A) → ¬ (Reads it)
+is_not_read Reads (Ok it) says is value reads = absurd (grind only is)
+is_not_read Reads (Err e) says is value reads = let same = (says value).1 reads in absurd (grind only same)
+
+pub parse_stat-returns-in_err-nth {𝓁} : parse_stat-returns-in_err-nth-goal {𝓁}
+parse_stat-returns-in_err-nth known =
+    let rest = known.in_ok-after_name.field-0.now in
+    let line = known.args.stat.now in
+    let name = subst (Named line) known.in_ok-after_name.is known.after_name.ensures.value in
+    let word = second rest _ _ _ None known.split_ascii_whitespace-fields.ensures.value known.nth.ensures.value known.in_err-nth.is in
+    inr (rest, name, inl (inl (known.borrow-nth.new, word)))
+
+pub parse_stat-returns-in_err-ppid {𝓁} : parse_stat-returns-in_err-ppid-goal {𝓁}
+parse_stat-returns-in_err-ppid known =
+    let rest = known.in_ok-after_name.field-0.now in
+    let line = known.args.stat.now in
+    let one = known.in_ok-nth.field-0 in
+    let name = subst (Named line) known.in_ok-after_name.is known.after_name.ensures.value in
+    let word = second rest _ _ _ (Some one) known.split_ascii_whitespace-fields.ensures.value known.nth.ensures.value known.in_ok-nth.is in
+    let none = is_not_read (ReadsAsInteger (2 ^ 31 - 1) one.now) known.parse.result known.parse.ensures.value
+      (sym known.ok-ppid.ensures.value ∙ known.in_err-ppid.is) in
+    inr (rest, name, inl (inr (one.now, (known.borrow-nth.new, word), none)))
+
+pub parse_stat-returns-in_err-nth-2 {𝓁} : parse_stat-returns-in_err-nth-2-goal {𝓁}
+parse_stat-returns-in_err-nth-2 known =
+    let rest = known.in_ok-after_name.field-0.now in
+    let line = known.args.stat.now in
+    let one = known.in_ok-nth.field-0 in
+    let name = subst (Named line) known.in_ok-after_name.is known.after_name.ensures.value in
+    let word = second rest _ _ _ (Some one) known.split_ascii_whitespace-fields.ensures.value known.nth.ensures.value known.in_ok-nth.is in
+    let last = twentieth rest _ _ one _ None word known.nth-2.ensures.value known.in_err-nth-2.is in
+    inr (rest, name, inr (inl (known.borrow-nth-2.new, last)))
+
+pub parse_stat-returns-in_err-start {𝓁} : parse_stat-returns-in_err-start-goal {𝓁}
+parse_stat-returns-in_err-start known =
+    let rest = known.in_ok-after_name.field-0.now in
+    let line = known.args.stat.now in
+    let one = known.in_ok-nth.field-0 in
+    let two = known.in_ok-nth-2.field-0 in
+    let name = subst (Named line) known.in_ok-after_name.is known.after_name.ensures.value in
+    let word = second rest _ _ _ (Some one) known.split_ascii_whitespace-fields.ensures.value known.nth.ensures.value known.in_ok-nth.is in
+    let last = twentieth rest _ _ one _ (Some two) word known.nth-2.ensures.value known.in_ok-nth-2.is in
+    let none = is_not_read (λ n. ReadsAs two.now n × n ≤ 2 ^ 64 - 1) known.parse-2.result known.parse-2.ensures.value
+      (sym known.ok-start.ensures.value ∙ known.in_err-start.is) in
+    inr (rest, name, inr (inr (two.now, (known.borrow-nth-2.new, last), none)))
+
+pub parse_stat-returns {𝓁} : parse_stat-returns-goal {𝓁}
+parse_stat-returns known =
+    let rest = known.in_ok-after_name.field-0.now in
+    let line = known.args.stat.now in
+    let one = known.in_ok-nth.field-0 in
+    let two = known.in_ok-nth-2.field-0 in
+    let name = subst (Named line) known.in_ok-after_name.is known.after_name.ensures.value in
+    let word = second rest _ _ _ (Some one) known.split_ascii_whitespace-fields.ensures.value known.nth.ensures.value known.in_ok-nth.is in
+    let last = twentieth rest _ _ one _ (Some two) word known.nth-2.ensures.value known.in_ok-nth-2.is in
+    let parent = is_read (ReadsAsInteger (2 ^ 31 - 1) one.now) known.parse.result known.in_ok-ppid.field-0 known.parse.ensures.value
+      (sym known.ok-ppid.ensures.value ∙ known.in_ok-ppid.is) in
+    let start = is_read (λ n. ReadsAs two.now n × n ≤ 2 ^ 64 - 1) known.parse-2.result known.in_ok-start.field-0
+      known.parse-2.ensures.value (sym known.ok-start.ensures.value ∙ known.in_ok-start.is) in
+    (rest, name, (one.now, (known.borrow-nth.new, word), parent), (two.now, (known.borrow-nth-2.new, last), start.0, start.1))

@@ -1,0 +1,88 @@
+-- What a table of processes says of the ones below a program, and what a line of `/proc/<pid>/stat` says.
+from Prim.Native.Nat use ℕ, ◌^◌, ◌-◌, ◌≤◌
+from Rattle.core.specs.Numbers.Decimal use ReadsAs, ReadsAsInteger
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.core.specs.Text.Char use is_ascii_whitespace
+from Rattle.core.specs.Text.Str.Whitespace use YieldsFirstWord
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.core.specs.Traits.Cmp use IsSorted, Perm, int_cmp
+from Rattle.core.specs.Traits.Iterator use SkipsThenYields
+from Rattle.procs.types use Proc
+from RattleGenerated.Prelude use List, None, Some, ◌++◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from RattleIntegers.Integer use ℤ
+from std.Logic use ◌≢◌
+
+-- ---- The table
+
+-- By the parents' numbers, as the search for one's children needs it.
+abbrev pub InOrder : List Proc → Type 0
+InOrder all = IsSorted (λ x y. int_cmp x.ppid y.ppid) all
+
+abbrev pub Same : (one other : List Proc) → Type 0
+Same one other = Perm one other
+
+abbrev pub Has : List Proc → Proc → Type 0
+Has all it = (i : ℕ) × HasAt all i it
+
+mod _ (root : ℤ) (all : List Proc) where
+  -- `root` has a child with this number, or one of those that it reached has. The table can be any: it can have circles, a
+  -- number twice, and nothing about `root`.
+  pub data Reached : ℤ → Type 0 where
+    child : (it : Proc) → Has all it → it.ppid ≡ root → Reached it.pid
+    deeper : (it : Proc) → Has all it → Reached it.ppid → Reached it.pid
+
+  -- What says so is this entry of the table.
+  abbrev pub Comes : Proc → Type 0
+  Comes it = Has all it × ((it.ppid ≡ root) ⊎ Reached it.ppid)
+
+  pub record IsBelow (result : List Proc) : Type 0 where
+    pub only : (it : Proc) → Has result it → Comes it × (it.pid ≢ root)
+    pub each : (it : Proc) → Comes it → it.pid ≢ root → (found : Proc) × Has result found × (found.pid ≡ it.pid)
+    pub once : (i j : ℕ) (x y : Proc) → HasAt result i x → HasAt result j y → x.pid ≡ y.pid → i ≡ j
+
+-- ---- A line of `/proc/<pid>/stat`
+
+-- `)`
+abbrev pub close : ℕ
+close = 41
+
+abbrev pub HasNoClose : List ℕ → Type 0
+HasNoClose bytes = (i : ℕ) → ¬ (HasAt bytes i close)
+
+-- `rest` is what follows the last `)`.
+abbrev pub FollowsLast : (stat rest : List ℕ) → Type 0
+FollowsLast stat rest = (before : List ℕ) × (stat ≡ before ++ close ∷ rest) × HasNoClose rest
+
+abbrev pub EndsName : (stat rest : List ℕ) → Type 0
+EndsName stat rest = FollowsLast stat rest × IsUtf8 rest
+
+abbrev pub HasNoName : List ℕ → Type 0
+HasNoName stat = HasNoClose stat ⊎ ((rest : List ℕ) × FollowsLast stat rest × ¬ (IsUtf8 rest))
+
+-- The words of a text, which whitespace keeps apart, as the library's `split_ascii_whitespace` gives them. From 0.
+abbrev pub IsWord : (text : List ℕ) (index : ℕ) (word : List ℕ) → Type 0
+IsWord text index word =
+    (after : List ℕ) × SkipsThenYields (YieldsFirstWord is_ascii_whitespace) text index (Some (record { now = word })) after
+
+abbrev pub HasFewer : (text : List ℕ) (index : ℕ) → Type 0
+HasFewer text index = (after : List ℕ) × SkipsThenYields (YieldsFirstWord is_ascii_whitespace) text index None after
+
+-- `state` is the first word after the name, `ppid` the second and `starttime` the twentieth.
+abbrev pub IsParent : (rest : List ℕ) → ℤ → Type 0
+IsParent rest ppid = (word : List ℕ) × IsWord rest 1 word × ReadsAsInteger (2 ^ 31 - 1) word ppid
+
+abbrev pub IsStart : (rest : List ℕ) → ℕ → Type 0
+IsStart rest start = (word : List ℕ) × IsWord rest 19 word × ReadsAs word start × start ≤ 2 ^ 64 - 1
+
+abbrev pub HasNoParent : List ℕ → Type 0
+HasNoParent rest = HasFewer rest 1 ⊎ ((word : List ℕ) × IsWord rest 1 word × ((n : ℤ) → ¬ (ReadsAsInteger (2 ^ 31 - 1) word n)))
+
+abbrev pub HasNoStart : List ℕ → Type 0
+HasNoStart rest =
+    HasFewer rest 19 ⊎ ((word : List ℕ) × IsWord rest 19 word × ((n : ℕ) → ¬ (ReadsAs word n × n ≤ 2 ^ 64 - 1)))
+
+abbrev pub Says : (stat : List ℕ) (ppid : ℤ) (start : ℕ) → Type 0
+Says stat ppid start = (rest : List ℕ) × EndsName stat rest × IsParent rest ppid × IsStart rest start
+
+abbrev pub SaysNothing : List ℕ → Type 0
+SaysNothing stat = HasNoName stat ⊎ ((rest : List ℕ) × EndsName stat rest × (HasNoParent rest ⊎ HasNoStart rest))

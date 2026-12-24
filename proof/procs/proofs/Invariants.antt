@@ -1,0 +1,21 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.procs.crate.given use below-given
+from Rattle.procs.crate.proofs.Table use Among, Settled, Sound, left
+from RattleGenerated.Prelude use drop, false, ◌≡◌
+
+abbrev pub below {𝓁} : below-given {𝓁, _}
+below = record {
+  loop-stack = λ now. (now.root ≡ now.args.root) × (now.all ≡ now.args.all)
+      × Sound now.args.root now.args.all.now now.out now.stack
+      × Settled now.args.root now.args.all.now (λ _. ⊥) now.out now.stack;
+  loop-stack-measure = λ now. left now.args.root now.args.all now.root 0 0 now.out now.stack;
+  loop-child = λ now. (next : ℕ)
+      × Among now.args.root now.args.all.now now.pid now.first
+          (left now.args.root now.args.all.now now.pid now.first 0 now.out-initial now.stack-initial + 1) now.out now.stack next
+      × (now.child-iterator.source ≡ drop next now.args.all.now)
+      × (now.child-iterator.function.pid.now ≡ now.pid)
+      × (now.child-iterator.is_done ≡ false);
+}

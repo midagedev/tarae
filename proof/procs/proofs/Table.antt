@@ -1,0 +1,390 @@
+-- What the walk through a table knows of the processes that it found so far.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_drop, at_end, at_front, at_take, same_or_not
+from Rattle.core.specs.Sequences.Search use Computes, IsPartitioned, SplitsAt
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.core.specs.Traits.Calls use Reaches, at_start, called
+from Rattle.core.specs.Traits.Iterator use Answers, AtRef, Lifted, Runs, TakesWhile, Testing, YieldsFirstRef, begins, turns
+from Rattle.core.specs.Traits.Iterator.Results use Checks
+from Rattle.procs.specs use Comes, Has, InOrder, IsBelow, Reached, child, deeper
+from Rattle.procs.types use Proc
+from RattleGenerated.Prelude use Bool, List, None, Some, [], cond, false, inl, inr, length, refl, true, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from RattleIntegers.Integer use eqb_ℤ, ltb_ℤ, ℤ
+from RattleOwnership.References use RefValue
+from native.List use drop, drop-drop, get_elem?, length-append, length-drop, length-take_of_le, take
+from std.Logic use ◌≢◌
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Whether one of these has the number
+
+abbrev pub is_in : ℤ → List Proc → Bool
+is_in _ [] = false
+is_in pid (it ∷ rest) = eqb_ℤ it.pid pid || is_in pid rest
+
+pub found : (pid : ℤ) (list : List Proc) → is_in pid list ≡ true → (it : Proc) × Has list it × (it.pid ≡ pid)
+found pid [] is = absurd (grind only is)
+found pid (it ∷ rest) is = elim (eqb_ℤ it.pid pid) as (λ b. eqb_ℤ it.pid pid ≡ b → (one : Proc) × Has (it ∷ rest) one × (one.pid ≡ pid)) [
+    | true ↦ λ same. (it, (0, refl), grind only same)
+    | false ↦ λ other.
+      let (one, (i, at), same) = found pid rest (grind only (is, other)) in
+      (one, (suc i, at), same)
+  ] refl
+
+pub is_there : (list : List Proc) (i : ℕ) (it : Proc) → HasAt list i it → is_in it.pid list ≡ true
+is_there [] i it at = absurd (grind only at)
+is_there (one ∷ rest) zero it at = let same : one ≡ it = grind only at in grind only same
+is_there (one ∷ rest) (suc i) it at = let later = is_there rest i it at in grind only later
+
+pub in_more : (pid : ℤ) (list : List Proc) (it : Proc) → is_in pid (list ++ it ∷ []) ≡ is_in pid list || eqb_ℤ it.pid pid
+in_more pid [] it = grind
+in_more pid (one ∷ rest) it = let later = in_more pid rest it in grind only later
+
+-- ---- How many entries have a number that wasn't found
+
+abbrev pub fresh : (all found : List Proc) → ℕ
+fresh [] _ = 0
+fresh (it ∷ rest) found = cond (is_in it.pid found) 0 1 + fresh rest found
+
+pub no_more : (all found : List Proc) (it : Proc) → fresh all (found ++ it ∷ []) ≤ fresh all found
+no_more [] found it = omega
+no_more (one ∷ rest) found it =
+    let later = no_more rest found it in
+    let same = in_more one.pid found it in
+    grind only (later, same)
+
+pub one_less : (all found : List Proc) (it : Proc) (i : ℕ) → HasAt all i it → is_in it.pid found ≡ false
+    → fresh all (found ++ it ∷ []) < fresh all found
+one_less [] found it i at new = absurd (grind only at)
+one_less (one ∷ rest) found it zero at new =
+    let is : one ≡ it = grind only at in
+    let later = no_more rest found it in
+    let same = in_more one.pid found it in
+    grind only (later, same, is, new)
+one_less (one ∷ rest) found it (suc i) at new =
+    let later = one_less rest found it i at new in
+    let same = in_more one.pid found it in
+    grind only (later, same)
+
+-- ---- `any`
+
+mod _ {ℓ} {F : Type 0} (post : F → RefValue Proc → Bool → F → Type ℓ) (pid_of : F → ℤ)
+    (says : (f : F) (it : RefValue Proc) (answer : Bool) (g : F) → post f it answer g
+      → (answer ≡ eqb_ℤ it.now.pid (pid_of f)) × (g ≡ f)) where
+  went_by : {source : List Proc} {function : F} {rest : List Proc} {f : F} {kept : Unit {0}}
+      → Runs (Lifted {ℓ} YieldsFirstRef) (Answers post false) source function tt rest f kept
+      → (f ≡ function) × (is_in (pid_of function) source ≡ is_in (pid_of function) rest)
+  went_by begins = (refl, refl)
+  went_by {function = function} (turns rest f kept x after g next earlier step turned) =
+      let (same, before) = went_by earlier in
+      let (answer, stays) = says f x false g turned in
+      let other : eqb_ℤ x.now.pid (pid_of function) ≡ false = sym (answer ∙ ap (λ f. eqb_ℤ x.now.pid (pid_of f)) same) in
+      (stays ∙ same, before ∙ ap (is_in (pid_of function)) step.lower ∙ ap (λ is. is || is_in (pid_of function) after) other)
+
+  pub any_has : (source : List Proc) (function : F) (result : Bool) (after : List Proc)
+      → Checks (Lifted {ℓ} YieldsFirstRef) post false source function result after
+      → result ≡ is_in (pid_of function) source
+  any_has source function result after (rest, f, kept, runs, inl (ends, same)) =
+      let (_, before) = went_by runs in
+      same.lower ∙ sym (before ∙ ap (is_in (pid_of function)) ends.lower.0)
+  any_has source function result after (rest, f, kept, runs, inr (x, step, (is, g, gave))) =
+      let (same, before) = went_by runs in
+      let (answer, _) = says f x result g gave in
+      let yes : eqb_ℤ x.now.pid (pid_of function) ≡ true = sym (ap (λ f. eqb_ℤ x.now.pid (pid_of f)) same) ∙ sym answer ∙ is in
+      is ∙ sym (before ∙ ap (is_in (pid_of function)) step.lower ∙ ap (λ is. is || is_in (pid_of function) after) yes)
+
+-- ---- The walk
+
+mod _ (root : ℤ) (all : List Proc) where
+  -- `root` or one that was found
+  abbrev pub is_known : List Proc → ℤ → Bool
+  is_known out pid = eqb_ℤ pid root || is_in pid out
+
+  abbrev pub Done : (out : List Proc) (pid : ℤ) → Type 0
+  Done out pid = (i : ℕ) (it : Proc) → HasAt all i it → it.ppid ≡ pid → is_known out it.pid ≡ true
+
+  pub record Sound (out : List Proc) (stack : List ℤ) : Type 0 where
+    pub only : (i : ℕ) (it : Proc) → HasAt out i it → Comes root all it × (it.pid ≢ root)
+    pub once : (i j : ℕ) (x y : Proc) → HasAt out i x → HasAt out j y → x.pid ≡ y.pid → i ≡ j
+    pub waits : (i : ℕ) (pid : ℤ) → get_elem? stack i ≡ Some pid → (pid ≡ root) ⊎ Reached root all pid
+
+  -- Of each known one, either its children are known too, or it is still to come, or `Now` holds of it.
+  abbrev pub Settled : (Now : ℤ → Type 0) (out : List Proc) (stack : List ℤ) → Type 0
+  Settled Now out stack = (pid : ℤ) → is_known out pid ≡ true
+      → Done out pid ⊎ ((i : ℕ) × (get_elem? stack i ≡ Some pid)) ⊎ Now pid
+
+  pub known_more : (out : List Proc) (it : Proc) (pid : ℤ) → is_known out pid ≡ true → is_known (out ++ it ∷ []) pid ≡ true
+  known_more out it pid is = let more = in_more pid out it in grind only (is, more)
+
+  pub known_itself : (out : List Proc) (it : Proc) → is_known (out ++ it ∷ []) it.pid ≡ true
+  known_itself out it = let more = in_more it.pid out it in grind only more
+
+  at_the_end : {A : Type 0} (list : List A) (x y : A) (i : ℕ) → get_elem? (list ++ x ∷ []) i ≡ Some y
+      → (get_elem? list i ≡ Some y) ⊎ ((i ≡ length list) × (x ≡ y))
+  at_the_end [] x y zero at = inr (refl, grind only at)
+  at_the_end [] x y (suc i) at = absurd (grind only at)
+  at_the_end (one ∷ list) x y zero at = inl at
+  at_the_end (one ∷ list) x y (suc i) at = elim (at_the_end list x y i at) [
+      | inl there ↦ inl there
+      | inr (last, same) ↦ inr (ap suc last, same)
+    ]
+
+  still_at : {A : Type 0} (list : List A) (x y : A) (i : ℕ) → get_elem? list i ≡ Some y → get_elem? (list ++ x ∷ []) i ≡ Some y
+  still_at list x y i at = at_front list (x ∷ []) i (at_bound list i at) ∙ at
+
+  -- One more is found, and waits.
+  pub sound_more : (out : List Proc) (stack : List ℤ) (it : Proc) → Sound out stack → Comes root all it → it.pid ≢ root
+      → is_in it.pid out ≡ false → Sound (out ++ it ∷ []) (stack ++ it.pid ∷ [])
+  sound_more out stack it sound comes other new = record {
+    only = λ i one at. elim (at_the_end out it one i at) [
+        | inl there ↦ sound.only i one there
+        | inr (_, same) ↦ subst (λ x. Comes root all x × (x.pid ≢ root)) same (comes, other)
+      ];
+    once = λ i j x y at_i at_j same. elim (at_the_end out it x i at_i) [
+        | inl one ↦ elim (at_the_end out it y j at_j) [
+            | inl two ↦ sound.once i j x y one two same
+            | inr (_, is) ↦ absurd (let there = is_there out i x one in grind only (there, new, same, is))
+          ]
+        | inr (last, is) ↦ elim (at_the_end out it y j at_j) [
+            | inl two ↦ absurd (let there = is_there out j y two in grind only (there, new, same, is))
+            | inr (last_too, _) ↦ last ∙ sym last_too
+          ]
+      ];
+    waits = λ i pid at. elim (at_the_end stack it.pid pid i at) [
+        | inl there ↦ sound.waits i pid there
+        | inr (_, same) ↦ inr (subst (Reached root all) same (elim comes.1 [
+            | inl is ↦ child it comes.0 is
+            | inr reached ↦ deeper it comes.0 reached
+          ]))
+      ];
+  }
+
+  pub settled_more : (Now : ℤ → Type 0) (out : List Proc) (stack : List ℤ) (it : Proc) → Settled Now out stack
+      → Settled Now (out ++ it ∷ []) (stack ++ it.pid ∷ [])
+  settled_more Now out stack it settled pid is = elim (is_known out pid) as (λ b. is_known out pid ≡ b
+      → Done (out ++ it ∷ []) pid ⊎ ((i : ℕ) × (get_elem? (stack ++ it.pid ∷ []) i ≡ Some pid)) ⊎ Now pid) [
+    | true ↦ λ before. elim (settled pid before) [
+        | inl done ↦ inl (λ i one at from. known_more out it one.pid (done i one at from))
+        | inr (inl (i, at)) ↦ inr (inl (i, still_at stack it.pid pid i at))
+        | inr (inr now) ↦ inr (inr now)
+      ]
+    | false ↦ λ before.
+      let same : it.pid ≡ pid = let more = in_more pid out it in grind only (is, before, more) in
+      inr (inl (length stack, at_end stack it.pid ∙ ap Some same))
+  ] refl
+
+  known_if_reached : (out : List Proc) → ((pid : ℤ) → is_known out pid ≡ true → Done out pid) → is_known out root ≡ true
+      → (pid : ℤ) → Reached root all pid → is_known out pid ≡ true
+  known_if_reached out done root_is _ (child it has is) = done root root_is has.0 it has.1 is
+  known_if_reached out done root_is _ (deeper it has reached) =
+      done it.ppid (known_if_reached out done root_is it.ppid reached) has.0 it has.1 refl
+
+  -- With nothing left to come, these are the ones below `root`.
+  pub all_below : (out : List Proc) (stack : List ℤ) → Sound out stack → Settled (λ _. ⊥) out stack → length stack ≡ 0
+      → IsBelow root all out
+  all_below out stack sound settled empty =
+      let done : (pid : ℤ) → is_known out pid ≡ true → Done out pid = λ pid is. elim (settled pid is) [
+          | inl it ↦ it
+          | inr (inl (i, at)) ↦ absurd (omega (at_bound stack i at, empty))
+          | inr (inr never) ↦ absurd never
+        ] in
+      let root_is : is_known out root ≡ true = grind in
+      record {
+        only = λ it (i, at). sound.only i it at;
+        each = λ it comes other.
+          let is : is_known out it.pid ≡ true = elim comes.1 [
+              | inl from ↦ done root root_is comes.0.0 it comes.0.1 from
+              | inr reached ↦ done it.ppid (known_if_reached out done root_is it.ppid reached) comes.0.0 it comes.0.1 refl
+            ] in
+          found it.pid out (grind only (is, other));
+        once = sound.once;
+      }
+
+-- ---- One taken from the stack, whose children are asked for one by one
+
+mod _ (root : ℤ) (all : List Proc) (pid : ℤ) (first : ℕ) (most : ℕ) where
+  abbrev pub left : (out : List Proc) (stack : List ℤ) → ℕ
+  left out stack = 2 * fresh all out + length stack
+
+  -- The entries before `next` were looked at.
+  pub record Among (out : List Proc) (stack : List ℤ) (next : ℕ) : Type 0 where
+    pub begun : first ≤ next
+    pub sound : Sound root all out stack
+    pub from : (pid ≡ root) ⊎ Reached root all pid
+    pub settled : Settled root all (λ other. other ≡ pid) out stack
+    pub so_far : (i : ℕ) (it : Proc) → HasAt all i it → i < next → it.ppid ≡ pid → is_known root all out it.pid ≡ true
+    pub less : left out stack < most
+
+  up_to : (out : List Proc) (next : ℕ) (it : Proc) → HasAt all next it → is_known root all out it.pid ≡ true
+      → ((i : ℕ) (it : Proc) → HasAt all i it → i < next → it.ppid ≡ pid → is_known root all out it.pid ≡ true)
+      → (i : ℕ) (it : Proc) → HasAt all i it → i < next + 1 → it.ppid ≡ pid → is_known root all out it.pid ≡ true
+  up_to out next it at known so_far i one at_i before from = elim (same_or_not i next) [
+      | inl same ↦
+        let is : one ≡ it = grind only (at, at_i, same) in
+        subst (λ x. is_known root all out x.pid ≡ true) (sym is) known
+      | inr other ↦ so_far i one at_i (omega only (before, other)) from
+    ]
+
+  pub known_already : (out : List Proc) (stack : List ℤ) (next : ℕ) (it : Proc) → Among out stack next → HasAt all next it
+      → is_known root all out it.pid ≡ true → Among out stack (next + 1)
+  known_already out stack next it now at known = record {
+    begun = omega only now.begun; sound = now.sound; from = now.from; settled = now.settled;
+    so_far = up_to out next it at known now.so_far; less = now.less;
+  }
+
+  pub new_one : (out : List Proc) (stack : List ℤ) (next : ℕ) (it : Proc) → Among out stack next → HasAt all next it
+      → it.ppid ≡ pid → it.pid ≢ root → is_in it.pid out ≡ false → Among (out ++ it ∷ []) (stack ++ it.pid ∷ []) (next + 1)
+  new_one out stack next it now at child_of other new =
+      let comes : Comes root all it = ((next, at), elim now.from [
+          | inl is ↦ inl (child_of ∙ is)
+          | inr reached ↦ inr (subst (Reached root all) (sym child_of) reached)
+        ]) in
+      record {
+        begun = omega only now.begun;
+        sound = sound_more root all out stack it now.sound comes other new;
+        from = now.from;
+        settled = settled_more root all (λ other. other ≡ pid) out stack it now.settled;
+        so_far = up_to (out ++ it ∷ []) next it at (known_itself root all out it)
+          (λ i one at_i before from. known_more root all out it one.pid (now.so_far i one at_i before from));
+        less = omega only (now.less, one_less all out it next at new, length-append stack (it.pid ∷ []));
+      }
+
+  -- The rest has no child of it.
+  pub all_asked : (out : List Proc) (stack : List ℤ) (next : ℕ) → Among out stack next
+      → ((i : ℕ) (it : Proc) → HasAt all i it → next ≤ i → it.ppid ≢ pid) → Settled root all (λ _. ⊥) out stack
+  all_asked out stack next now none other is = elim (now.settled other is) [
+      | inl done ↦ inl done
+      | inr (inl waits) ↦ inr (inl waits)
+      | inr (inr same) ↦ inl (λ i it at from.
+        let from_it : it.ppid ≡ pid = from ∙ same in
+        let cases : (i < next) ⊎ (next ≤ i) = omega in
+        elim cases [
+          | inl before ↦ now.so_far i it at before from_it
+          | inr after ↦ absurd (none i it at after from_it)
+        ])
+    ]
+
+  pub begins_with : (out : List Proc) (stack : List ℤ) → Sound root all out stack → Settled root all (λ _. ⊥) out stack
+      → get_elem? stack (length stack - 1) ≡ Some pid
+      → ((i : ℕ) (it : Proc) → HasAt all i it → i < first → it.ppid ≢ pid)
+      → left out stack ≡ most
+      → Among out (take (length stack - 1) stack) first
+  begins_with out stack sound settled last none same =
+      let count = length stack - 1 in
+      let some : length stack - 1 < length stack = at_bound stack count last in
+      let shorter : length (take count stack) ≡ count = length-take_of_le count stack (omega only some) in
+      record {
+        begun = omega;
+        sound = record {
+          only = sound.only; once = sound.once;
+          waits = λ i other at.
+            let inside : i < count = omega only (at_bound (take count stack) i at, shorter) in
+            sound.waits i other (sym (at_take stack count i inside) ∙ at);
+        };
+        from = sound.waits count pid last;
+        settled = λ other is. elim (settled other is) [
+            | inl done ↦ inl done
+            | inr (inl (i, at)) ↦ elim (same_or_not i count) [
+                | inl is_last ↦ inr (inr (grind only (is_last, at, last)))
+                | inr before ↦
+                  let inside : i < count = omega only (at_bound stack i at, before) in
+                  inr (inl (i, at_take stack count i inside ∙ at))
+              ]
+            | inr (inr never) ↦ absurd never
+          ];
+        so_far = λ i it at before from. absurd (none i it at before from);
+        less = omega only (same, shorter, some);
+      }
+
+-- ---- The part of the table with one's children
+
+pub ordered : (all : List Proc) → InOrder all → (i j : ℕ) (x y : Proc) → i < j → HasAt all i x → HasAt all j y
+    → ltb_ℤ y.ppid x.ppid ≡ false
+ordered all order i j x y before at_i at_j =
+    let most = order i j x y before at_i at_j in
+    elim (ltb_ℤ y.ppid x.ppid) as (λ b. ltb_ℤ y.ppid x.ppid ≡ b → b ≡ false) [
+      | true ↦ λ less. absurd (most (grind only less))
+      | false ↦ λ _. refl
+    ] refl
+
+pub parted : (all : List Proc) (pid : ℤ) → InOrder all → IsPartitioned (λ it. ltb_ℤ it.ppid pid) all
+parted all pid order i j x y before at_i at_j is =
+    let most = ordered all order i j x y before at_i at_j in
+    grind only (most, is)
+
+-- What the first one that isn't a child says of all later ones.
+pub none_later : (all : List Proc) (pid : ℤ) (first next : ℕ) (it : Proc) → InOrder all
+    → SplitsAt (λ it. ltb_ℤ it.ppid pid) all first → first ≤ next → HasAt all next it → eqb_ℤ it.ppid pid ≡ false
+    → (i : ℕ) (one : Proc) → HasAt all i one → next ≤ i → one.ppid ≢ pid
+none_later all pid first next it order (_, from) begun at other i one at_i after is =
+    let past : ltb_ℤ it.ppid pid ≡ false = from next it begun at in
+    elim (same_or_not i next) [
+      | inl same ↦ let equal : one ≡ it = grind only (same, at, at_i) in absurd (grind only (equal, is, other))
+      | inr more ↦
+        let most = ordered all order next i it one (omega only (after, more)) at at_i in
+        absurd (grind only (most, past, other, is))
+    ]
+
+pub none_before : (all : List Proc) (pid : ℤ) (first : ℕ) → SplitsAt (λ it. ltb_ℤ it.ppid pid) all first
+    → (i : ℕ) (it : Proc) → HasAt all i it → i < first → it.ppid ≢ pid
+none_before all pid first (before, _) i it at inside is = let less = before i it inside at in absurd (grind only (less, is))
+
+pub popped : (stack : List ℤ) (pid : ℤ) → get_elem? stack (length stack - 1) ≡ Some pid
+    → length stack ≡ length (take (length stack - 1) stack) + 1
+popped stack pid last =
+    let count = length stack - 1 in
+    let some : count < length stack = at_bound stack count last in
+    omega only (length-take_of_le count stack (omega only some), some)
+
+pub at_first : (root : ℤ) (all : List Proc) → Sound root all [] (root ∷ []) × Settled root all (λ _. ⊥) [] (root ∷ [])
+at_first root all = (
+    record {
+      only = λ i it at. absurd (grind only at);
+      once = λ i j x y at _ _. absurd (grind only at);
+      waits = λ i pid at. elim i as (λ i. get_elem? (root ∷ []) i ≡ Some pid → (pid ≡ root) ⊎ Reached root all pid) [
+          | zero ↦ λ at. inl (grind only at)
+          | suc i ↦ λ at. absurd (grind only at)
+        ] at;
+    },
+    λ pid is. let same : root ≡ pid = grind only is in inr (inl (0, ap Some same)))
+
+-- The closure stays as it is, so its answers are those of one test.
+mod _ {ℓ} {F : Type 0} (post : F → RefValue Proc → Bool → F → Type ℓ) (pid_of : F → ℤ)
+    (says : (f : F) (it : RefValue Proc) (answer : Bool) (g : F) → post f it answer g
+      → (answer ≡ ltb_ℤ it.now.ppid (pid_of f)) × (g ≡ f)) (start : F) where
+  stays_so : {f : F} → Reaches post start f → f ≡ start
+  stays_so at_start = refl
+  stays_so (called f it answer g earlier gave) = (says f it answer g gave).1 ∙ stays_so earlier
+
+  pub one_test : Computes post start (λ it. ltb_ℤ it.ppid (pid_of start))
+  one_test f it answer g reached gave =
+      (says f it answer g gave).0 ∙ ap (λ f. ltb_ℤ it.now.ppid (pid_of f)) (stays_so reached)
+
+-- ---- The children, one by one
+
+mod _ {ℓ} {F : Type 0} (post : F → RefValue (RefValue Proc) → Bool → F → Type ℓ) (pid_of : F → ℤ)
+    (says : (f : F) (it : RefValue (RefValue Proc)) (answer : Bool) (g : F) → post f it answer g
+      → (answer ≡ eqb_ℤ it.now.now.ppid (pid_of f)) × (g ≡ f)) where
+  pub one_taken : (before : Testing (List Proc) F) (it : RefValue Proc) (after : Testing (List Proc) F)
+      → TakesWhile (Lifted {ℓ} YieldsFirstRef) (AtRef post) before (Some it) after
+      → (before.source ≡ it.now ∷ after.source) × (eqb_ℤ it.now.ppid (pid_of before.function) ≡ true)
+        × (after.function ≡ before.function) × (after.is_done ≡ false)
+  one_taken before it after (_, step, gave, unfinished) =
+      let (answer, stays) = says before.function (record { now = it }) true after.function gave in
+      (step.lower, sym answer, stays, unfinished)
+
+  pub none_taken : (before after : Testing (List Proc) F)
+      → TakesWhile (Lifted {ℓ} YieldsFirstRef) (AtRef post) before None after → before.is_done ≡ false
+      → (before.source ≡ [])
+        ⊎ ((it : Proc) × (rest : List Proc) × (before.source ≡ it ∷ rest) × (eqb_ℤ it.ppid (pid_of before.function) ≡ false))
+  none_taken before after (inl (done, _)) unfinished = absurd (grind only (done, unfinished))
+  none_taken before after (inr (_, inl (ends, _, _))) unfinished = inl ends.lower.0
+  none_taken before after (inr (_, inr (x, step, gave, _))) unfinished =
+      inr (x.now, after.source, step.lower, sym (says before.function (record { now = x }) false after.function gave).0)
+
+pub first_of : (all rest : List Proc) (next : ℕ) (it : Proc) → drop next all ≡ it ∷ rest
+    → HasAt all next it × (rest ≡ drop (next + 1) all)
+first_of all rest next it is =
+    (sym (at_drop all next) ∙ ap (λ list. get_elem? list 0) is, sym (ap (drop 1) is) ∙ drop-drop 1 next all)
+
+pub past_all : (all : List Proc) (next : ℕ) → drop next all ≡ [] → (i : ℕ) (it : Proc) → HasAt all i it → next ≤ i → ⊥
+past_all all next none i it at after = omega (length-drop next all, ap length none, at_bound all i at, after)

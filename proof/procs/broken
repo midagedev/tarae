@@ -1,0 +1,14 @@
+# FUNCTION: FROM @@ TO, one place of the code and what comes instead. tools/prove.py --broken expects a refusal.
+below: p.ppid < pid @@ p.ppid <= pid
+below: p.ppid == pid @@ p.ppid >= pid
+below: child.pid != root @@ child.pid == root
+below: !out.iter() @@ out.iter()
+below: p.pid == child.pid @@ p.pid == child.ppid
+below: out.put(*child); @@ out.put(Proc { pid, ..*child });
+below: stack.put(child.pid); @@ stack.put(child.ppid);
+below: vec![root] @@ vec![0]
+of: |p| p.ppid @@ |p| p.pid
+after_name: b')' @@ b'('
+after_name: end + 1 @@ end
+parse_stat: nth(1) @@ nth(0)
+parse_stat: nth(17) @@ nth(18)

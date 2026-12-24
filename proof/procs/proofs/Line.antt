@@ -1,0 +1,89 @@
+-- The last `)` of a line, and the words after it.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.core.specs.Traits.Iterator use Lifted, Runs, SkipsThenYields, Steps, Yields, YieldsLastRef, begins, turns
+from Rattle.core.specs.Traits.Iterator.Results use IsOneLess, LocatesBack, Misses
+from Rattle.procs.specs use HasNoClose, close
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], drop, eqb, false, inl, inr, length, refl, true, ◌++◌, ◌∷◌, ◌≡◌
+from RattleOwnership.References use RefValue
+from native.List use length-append
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+none_in_one_more : (byte : ℕ) (rest : List ℕ) → eqb byte close ≡ false → HasNoClose rest → HasNoClose (byte ∷ rest)
+none_in_one_more byte rest other none zero at = grind only (other, at)
+none_in_one_more byte rest other none (suc i) at = none i at
+
+mod _ {ℓ} {F : Type 0} (post : F → RefValue ℕ → Bool → F → Type ℓ)
+    (says : (f : F) (it : RefValue ℕ) (answer : Bool) (g : F) → post f it answer g → answer ≡ eqb it.now close) where
+  went_by : {source : List ℕ} {function : F} {rest : List ℕ} {f : F} {left : ℕ}
+      → Runs (Lifted {ℓ} YieldsLastRef) (Misses post IsOneLess) source function (length source) rest f left
+      → (left ≡ length rest) × (later : List ℕ) × (source ≡ rest ++ later) × HasNoClose later
+  went_by {source = source} begins = (refl, [], sym (append-nil source), λ i at. grind only at)
+  went_by (turns rest f left x after g next earlier step (gave, one_less)) =
+      let (count, later, is, none) = went_by earlier in
+      let long : length rest ≡ length after + 1 = ap length step.lower ∙ length-append after (x.now ∷ []) in
+      (elim one_less [ | inl less ↦ omega only (less, count, long) | inr empty ↦ absurd (omega only (empty, count, long)) ],
+        x.now ∷ later, is ∙ ap (λ it. it ++ later) step.lower ∙ append_assoc after (x.now ∷ []) later,
+        none_in_one_more x.now later (sym (says f x false g gave)) none)
+
+  pub last_close : (line : List ℕ) (len : ℕ) (function : F) (result : Option ℕ) (after : List ℕ) → len ≡ length line
+      → LocatesBack (Lifted {ℓ} YieldsLastRef) post line len function result after
+      → elim result [ Some at ↦ (before rest : List ℕ) × (line ≡ before ++ close ∷ rest) × HasNoClose rest × (at ≡ length before)
+          | None ↦ HasNoClose line ]
+  last_close line len function result after long (rest, f, left, runs, ending) =
+      let from_length = subst (λ n. Runs (Lifted {ℓ} YieldsLastRef) (Misses post IsOneLess) line function n rest f left) long runs in
+      let (count, later, is, none) = went_by from_length in
+      elim ending [
+        | inl (ends, missing) ↦
+          let whole : line ≡ later = is ∙ ap (λ it. it ++ later) ends.lower.0 in
+          subst (λ it. elim it [ Some at ↦ (before rest : List ℕ) × (line ≡ before ++ close ∷ rest) × HasNoClose rest × (at ≡ length before)
+              | None ↦ HasNoClose line ]) (sym missing.lower) (subst HasNoClose (sym whole) none)
+        | inr (x, step, (at, one_less, found, g, gave)) ↦
+          let byte : x.now ≡ close = let yes = says f x true g gave in grind only yes in
+          let long_too : length rest ≡ length after + 1 = ap length step.lower ∙ length-append after (x.now ∷ []) in
+          let place : at ≡ length after = elim one_less [
+              | inl less ↦ omega only (less, count, long_too)
+              | inr empty ↦ absurd (omega only (empty, count, long_too))
+            ] in
+          subst (λ it. elim it [ Some at ↦ (before rest : List ℕ) × (line ≡ before ++ close ∷ rest) × HasNoClose rest × (at ≡ length before)
+              | None ↦ HasNoClose line ]) (sym found)
+            (after, later, is ∙ ap (λ it. it ++ later) step.lower ∙ append_assoc after (x.now ∷ []) later
+              ∙ ap (λ it. after ++ it ∷ later) byte, none, place)
+      ]
+
+pub after_it : (before rest : List ℕ) (at : ℕ) → at ≡ length before → drop (at + 1) (before ++ close ∷ rest) ≡ rest
+after_it [] rest at is = ap (λ n. drop (n + 1) (close ∷ rest)) is
+after_it (byte ∷ before) rest zero is = absurd (omega only is)
+after_it (byte ∷ before) rest (suc at) is =
+    let one_more : suc at + 1 ≡ suc (at + 1) = omega in
+    ap (λ n. drop n (byte ∷ (before ++ close ∷ rest))) one_more ∙ after_it before rest at (omega only is)
+
+-- ---- The words
+
+mod _ {ℓ} {S A : Type 0} (steps : Steps {0} S A) where
+  lowered : (before : S) (xs : List A) (after : S) → Yields (Lifted {ℓ} steps) before xs after → Yields steps before xs after
+  lowered before [] after same = record { lower = same.lower }
+  lowered before (x ∷ xs) after (next, step, others) = (next, step.lower, lowered next xs after others)
+
+  pub skipped : (before : S) (count : ℕ) (it : Option A) (after : S) → SkipsThenYields (Lifted {ℓ} steps) before count it after
+      → SkipsThenYields steps before count it after
+  skipped before count (Some x) after (xs, (next, passed, step), long) = (xs, (next, lowered before xs next passed, step.lower), long)
+  skipped before count None after (xs, (next, passed, step), long) = (xs, (next, lowered before xs next passed, step.lower), long)
+
+mod _ {S A : Type 0} (steps : Steps {0} S A) where
+  joined : (before : S) (xs ys : List A) (middle after : S) → Yields steps before xs middle → Yields steps middle ys after
+      → Yields steps before (xs ++ ys) after
+  joined before [] ys middle after same later = subst (λ it. Yields steps it ys after) (sym same.lower) later
+  joined before (x ∷ xs) ys middle after (next, step, others) later = (next, step, joined next xs ys middle after others later)
+
+  -- The word with number `more` after the one with number `count`.
+  pub skipped_on : (before middle after : S) (count more : ℕ) (one : A) (it : Option A)
+      → SkipsThenYields steps before count (Some one) middle → SkipsThenYields steps middle more it after
+      → SkipsThenYields steps before (count + 1 + more) it after
+  skipped_on before middle after count more one (Some x) (xs, (next, passed, step), long) (ys, (last, then, ends), long_too) =
+      (xs ++ one ∷ ys, (last, joined before xs (one ∷ ys) next last passed (middle, step, then), ends),
+        omega only (length-append xs (one ∷ ys), long, long_too))
+  skipped_on before middle after count more one None (xs, (next, passed, step), long) (ys, (last, then, ends), long_too) =
+      (xs ++ one ∷ ys, (last, joined before xs (one ∷ ys) next last passed (middle, step, then), ends),
+        omega only (length-append xs (one ∷ ys), long, long_too))

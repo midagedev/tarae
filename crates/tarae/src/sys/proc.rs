@@ -8,7 +8,7 @@
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 
-use tarae_vt::lists::{self, Grow};
+use tarae_vt::lists::Grow;
 
 use super::c;
 
@@ -32,7 +32,7 @@ impl Processes {
     }
 
     fn of(mut all: Vec<Proc>) -> Processes {
-        lists::sort_by_key(&mut all, |p| p.ppid);
+        all.sort_by_key(|p| p.ppid);
         Processes(all)
     }
 
@@ -105,7 +105,7 @@ pub fn parent(pid: i32) -> Option<i32> {
 /// The parent of a live process of this user.
 #[cfg(target_os = "linux")]
 pub fn parent(pid: i32) -> Option<i32> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
     parse_stat(&stat).map(|(ppid, _)| ppid)
 }
 
@@ -124,9 +124,9 @@ pub fn stamp(pid: i32) -> Option<u64> {
     if std::fs::metadata(&path).ok()?.uid() != unsafe { c::getuid() } {
         return None;
     }
-    let stat = std::fs::read_to_string(format!("{path}/stat")).ok()?;
+    let stat = std::fs::read(format!("{path}/stat")).ok()?;
     // One that has ended stays in the table until its parent asks about it.
-    let state = stat[stat.rfind(')')? + 1..].trim_start().bytes().next();
+    let state = after_name(&stat)?.trim_start().bytes().next();
     if matches!(state, Some(b'Z' | b'X')) {
         return None;
     }
@@ -198,7 +198,7 @@ fn table() -> Vec<Proc> {
         else {
             continue;
         };
-        let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {
+        let Ok(stat) = std::fs::read(entry.path().join("stat")) else {
             continue;
         };
         if let Some((ppid, start_ticks)) = parse_stat(&stat) {
@@ -212,12 +212,18 @@ fn table() -> Vec<Proc> {
     out
 }
 
-/// `ppid` and `starttime` from a `/proc/<pid>/stat` line. The command name sits in parentheses and may contain
-/// spaces and parentheses, so fields are counted from the last `)`.
+/// What a `/proc/<pid>/stat` line has after the program's name. That sits in parentheses and can be any bytes, also `)`,
+/// spaces and, as Linux cuts it, half a character. So it ends at the last `)`.
 #[cfg(any(target_os = "linux", test))]
-fn parse_stat(stat: &str) -> Option<(i32, u64)> {
-    let rest = &stat[stat.rfind(')')? + 1..];
-    let mut fields = rest.split_ascii_whitespace();
+fn after_name(stat: &[u8]) -> Option<&str> {
+    let end = stat.iter().rposition(|&byte| byte == b')')?;
+    std::str::from_utf8(&stat[end + 1..]).ok()
+}
+
+/// `ppid` and `starttime` from a `/proc/<pid>/stat` line.
+#[cfg(any(target_os = "linux", test))]
+fn parse_stat(stat: &[u8]) -> Option<(i32, u64)> {
+    let mut fields = after_name(stat)?.split_ascii_whitespace();
     // After the name: state(3) ppid(4) … starttime(22).
     let ppid = fields.nth(1)?.parse().ok()?;
     let start = fields.nth(17)?.parse().ok()?;
@@ -314,8 +320,16 @@ mod tests {
 
     #[test]
     fn a_stat_line_with_parentheses_in_the_name_parses() {
-        let line = "4242 (a b) c)) S 17 4242 4242 0 -1 4194304 1 2 3 4 5 6 7 8 20 0 1 0 987654 1 2";
+        let line =
+            b"4242 (a b) c)) S 17 4242 4242 0 -1 4194304 1 2 3 4 5 6 7 8 20 0 1 0 987654 1 2";
         assert_eq!(parse_stat(line), Some((17, 987_654)));
-        assert_eq!(parse_stat("garbage"), None);
+        assert_eq!(parse_stat(b"garbage"), None);
+    }
+
+    /// Linux keeps 15 bytes of a name, so it can end within a character.
+    #[test]
+    fn a_stat_line_with_half_a_character_in_the_name_parses() {
+        let line = b"4242 (a-\xea\xb0\x80\xea\xb0\x80\xea\xb0\x80\xea\xb0\x80\xea) S 17 4242 4242 0 -1 4194304 1 2 3 4 5 6 7 8 20 0 1 0 987654 1 2";
+        assert_eq!(parse_stat(line), Some((17, 987_654)));
     }
 }
