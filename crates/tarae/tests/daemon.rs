@@ -645,6 +645,22 @@ fn a_person_can_look_in_type_leave_and_come_back() {
     assert_eq!(home.json(&["get", &id])["exit"], Value::Null);
 }
 
+/// What came after the key would be typed into whatever runs next, such as a shell.
+#[test]
+fn a_long_paste_with_the_detach_key_in_it_reaches_the_program_whole() {
+    let home = Home::new();
+    let id = home.run("stty raw -echo; echo up; head -c 5013 | wc -c; echo all; cat");
+    let mut person = Person::attach(&home, &[&id], 80, 24);
+    person.sees("up");
+    // More than a terminal gives in one read.
+    let pasted = [&[b'a'; 4000][..], b"\x1d", &[b'b'; 1000]].concat();
+    person.types(&[b"\x1b[200~", &pasted[..], b"\x1b[201~"].concat());
+    person.sees("5013");
+    person.sees("all");
+    person.types(b"\x1d");
+    assert_eq!(person.leaves(), Some(0));
+}
+
 #[test]
 fn an_attached_person_gets_the_programs_exit_code() {
     let home = Home::new();

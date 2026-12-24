@@ -44,21 +44,44 @@ pub fn detach_key(name: &str) -> Option<u8> {
     }
 }
 
-/// Where in `input` the detach key is, in either spelling: the control byte, or the key as the kitty protocol
-/// and xterm's modifyOtherKeys write it once a program has asked for that.
-fn find_detach(input: &[u8], key: u8) -> Option<usize> {
+/// Whether the terminal is in the middle of a paste. A long paste takes many reads, and a read may end anywhere, also
+/// within `ESC [ 200 ~`, which begins it, or `ESC [ 201 ~`, which ends it.
+#[derive(Default)]
+struct Paste {
+    pasting: bool,
+    /// How many bytes of such a mark have come; 6 stands for the five of `ESC [ 201`.
+    mark: u8,
+}
+
+impl Paste {
+    fn heard(&mut self, b: u8) {
+        self.mark = match (self.mark, b) {
+            (_, 0x1b) => 1,
+            (1, b'[') => 2,
+            (2, b'2') => 3,
+            (3, b'0') => 4,
+            (4, b'0') => 5,
+            (4, b'1') => 6,
+            (5 | 6, b'~') => {
+                self.pasting = self.mark == 5;
+                0
+            }
+            _ => 0,
+        };
+    }
+}
+
+/// Where in `input` the detach key is, outside of a paste and in either spelling: the control byte, or the key as the
+/// kitty protocol and xterm's modifyOtherKeys write it once a program has asked for that. `paste` is what the reads
+/// before this one left.
+fn find_detach(input: &[u8], key: u8, paste: &mut Paste) -> Option<usize> {
     let code = u32::from(key) + if key <= 26 { 0x60 } else { 0x40 };
     let xterm = format!("\x1b[27;5;{code}~").into_bytes();
     let kitty = format!("\x1b[{code}").into_bytes();
-    let mut pasting = false;
     for at in 0..input.len() {
         let rest = &input[at..];
-        if rest.starts_with(b"\x1b[200~") {
-            pasting = true;
-        } else if rest.starts_with(b"\x1b[201~") {
-            pasting = false;
-        }
-        if pasting {
+        paste.heard(rest[0]);
+        if paste.pasting {
             continue;
         }
         if rest[0] == key || rest.starts_with(&xterm) {
@@ -263,6 +286,7 @@ pub fn run(options: Options) -> Result<ExitCode, String> {
 fn keyboard(shared: &Shared, detach: u8, read_only: bool, resize: bool) {
     let mut size = window_size();
     let mut buf = [0u8; 16 << 10];
+    let mut paste = Paste::default();
     let leave = || {
         shared.detached.store(true, Ordering::Release);
         let _ = shared
@@ -296,7 +320,7 @@ fn keyboard(shared: &Shared, detach: u8, read_only: bool, resize: bool) {
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(_) => return leave(),
         };
-        let cut = find_detach(&buf[..n], detach);
+        let cut = find_detach(&buf[..n], detach, &mut paste);
         let typed = &buf[..cut.unwrap_or(n)];
         if !read_only && !typed.is_empty() {
             shared.send(from_client::INPUT, typed);
@@ -326,17 +350,21 @@ pub fn read_frame(stream: &mut impl Read) -> io::Result<(u8, Vec<u8>)> {
 mod tests {
     use super::*;
 
+    fn find_in_one(input: &[u8], key: u8) -> Option<usize> {
+        find_detach(input, key, &mut Paste::default())
+    }
+
     #[test]
     fn the_detach_key_is_found_however_the_terminal_spells_it() {
         let key = detach_key("ctrl-]").unwrap();
         assert_eq!(key, 0x1d);
-        assert_eq!(find_detach(b"ab\x1dcd", key), Some(2));
-        assert_eq!(find_detach(b"\x1b[93;5u", key), Some(0));
-        assert_eq!(find_detach(b"x\x1b[93;5:1u", key), Some(1));
-        assert_eq!(find_detach(b"\x1b[93:125;5u", key), Some(0));
-        assert_eq!(find_detach(b"\x1b[27;5;93~", key), Some(0));
+        assert_eq!(find_in_one(b"ab\x1dcd", key), Some(2));
+        assert_eq!(find_in_one(b"\x1b[93;5u", key), Some(0));
+        assert_eq!(find_in_one(b"x\x1b[93;5:1u", key), Some(1));
+        assert_eq!(find_in_one(b"\x1b[93:125;5u", key), Some(0));
+        assert_eq!(find_in_one(b"\x1b[27;5;93~", key), Some(0));
         assert_eq!(
-            find_detach(b"\x1b[113;5u", detach_key("c-q").unwrap()),
+            find_in_one(b"\x1b[113;5u", detach_key("c-q").unwrap()),
             Some(0)
         );
     }
@@ -344,10 +372,26 @@ mod tests {
     #[test]
     fn nothing_else_detaches() {
         let key = detach_key("ctrl-]").unwrap();
-        assert_eq!(find_detach(b"]", key), None);
-        assert_eq!(find_detach(b"\x1b[93u\x1b[93;2u\x1b[935;5u", key), None);
-        assert_eq!(find_detach(b"\x1b[200~a\x1db\x1b[201~", key), None);
+        assert_eq!(find_in_one(b"]", key), None);
+        assert_eq!(find_in_one(b"\x1b[93u\x1b[93;2u\x1b[935;5u", key), None);
+        assert_eq!(find_in_one(b"\x1b[200~a\x1db\x1b[201~", key), None);
         assert!(detach_key("ctrl-m").is_none());
         assert!(detach_key("q").is_none());
+    }
+
+    #[test]
+    fn a_paste_that_takes_more_than_one_read_does_not_detach() {
+        let key = detach_key("ctrl-]").unwrap();
+        let input = b"\x1b[200~one\x1dtwo\x1b[201\x1b[201~\x1d";
+        let last = input.len() - 1;
+        for first in 0..=last {
+            for second in first..=last {
+                let mut paste = Paste::default();
+                assert_eq!(find_detach(&input[..first], key, &mut paste), None);
+                assert_eq!(find_detach(&input[first..second], key, &mut paste), None);
+                let found = find_detach(&input[second..], key, &mut paste);
+                assert_eq!(found, Some(last - second));
+            }
+        }
     }
 }
