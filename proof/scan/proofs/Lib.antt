@@ -1,0 +1,317 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Clones
+pub mod Effects
+pub mod Table
+pub mod Texts
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_drop, drop_at, take_next
+from Rattle.core.specs.Text.Str.Pattern use EndIs, NoneStarts
+from Rattle.core.specs.Text.Utf8 use IsFirst
+from Rattle.scan.crate.needs use
+    impl-Clone-for-Table-K-V-clone-invariant_of-result-goal,
+    hex_at-returns-in_err-get-goal, impl-ScanState-announce_status-returns-clause-out-goal,
+    impl-ScanState-color_query-loop-number-init-goal, impl-ScanState-color_query-loop-number-preserved-goal,
+    impl-ScanState-csi-returns-clause-out-goal, impl-ScanState-csi-returns-in_18-clause-out-goal,
+    impl-ScanState-csi-returns-then-eq112-2-clause-out-goal, impl-ScanState-csi-returns-then-eq112-clause-out-goal,
+    impl-ScanState-csi-returns-then-eq116-clause-out-goal, impl-ScanState-csi-returns-then-eq117-2-clause-out-goal,
+    impl-ScanState-csi-returns-then-eq117-clause-out-goal, impl-ScanState-csi-returns-then-first-eq6-clause-out-goal,
+    impl-ScanState-escape-returns-clause-out-goal, impl-ScanState-osc-returns-clause-out-goal, impl-ScanState-osc-returns-else-rest-clause-out-goal,
+    path_of-returns-goal,
+    impl-ScanState-prompt_mark-returns-2-clause-out-goal, impl-ScanState-prompt_mark-returns-clause-out-goal,
+    impl-ScanState-set_title-returns-clause-out-goal, impl-ScanState-token-returns-clause-out-goal,
+    impl-Sink-reply-returns-goal, percent_decoded-loop-at-preserved-goal, percent_decoded-returns-goal,
+    split-loop-at-preserved-goal, split-returns-goal, split-returns-then-text-eq59-goal
+from Rattle.scan.crate.proofs.Clones use clones_ascend
+from Rattle.scan.crate.proofs.Effects use
+    adds_live, adds_more, adds_none, adds_one, adds_quiet, heard, heard_more, heard_none
+from Rattle.scan.crate.proofs.Texts use
+    begins_so, decoded_pair, decoded_plain, hex_inside, hex_later, hex_outside, hex_small, if_so, is_in-last, no_slash, one_more, when_some, when_true
+from Rattle.scan.specs use IsPathOf, decoded, hex_at, is_in
+from Rattle.scan.types use Bell, Cwd, Notification, PromptMark, Reply, Resume, Status, Title
+from RattleGenerated.Prelude use
+    None, Some, [], cond, drop, false, inl, inr, length, refl, take, true, ⊤, ◌*◌, ◌+◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌<◌, ◌≤◌, ◌⊎◌
+from native.List use drop_left, drop_of_length-le, get_elem?, length-drop, take-append-drop, take_left, take_of_length-le
+from std.Bool use true≢false
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto)
+
+pub impl-Clone-for-Table-K-V-clone-invariant_of-result {𝓁} : impl-Clone-for-Table-K-V-clone-invariant_of-result-goal {𝓁}
+impl-Clone-for-Table-K-V-clone-invariant_of-result generics known = record {
+  sorted = record {
+    ascends = clones_ascend generics.K-Ord.cmp (generics.K-Clone-exact (Unit {𝓁})) (λ _ _ it. it.0) known.fields_of-self.all
+        known.clone.result known.clone.ensures.value known.invariant_of-self.sorted.ascends;
+  };
+}
+
+-- ---- Texts
+
+pub split-returns-then-text-eq59 {𝓁} : split-returns-then-text-eq59-goal {𝓁}
+split-returns-then-text-eq59 known =
+    let text = known.args.text.now in
+    let at = known.loop-at.at in
+    let cut : drop at text ≡ 59 ∷ drop (at + 1) text =
+      drop_at text at known.element-text.is ∙ grind only (known.if-text-eq59.is) in
+    (ap (is_in 59) known.index.ensures.value ∙ known.loop-at.invariant.1,
+      sym (take-append-drop at text) ∙ ap (λ rest. take at text ++ rest) cut
+        ∙ grind only (known.index.ensures.value, known.index-then-text-eq59.ensures.value))
+
+pub split-loop-at-preserved {𝓁} : split-loop-at-preserved-goal {𝓁}
+split-loop-at-preserved known =
+    let text = known.args.text.now in
+    let at = known.loop-at.at in
+    let more : take known.at.result text ≡ take at text ++ known.element-text.value ∷ [] =
+      ap (λ n. take n text) known.at.is ∙ take_next text at known.element-text.is in
+    (grind only (at_bound text at known.element-text.is, known.at.is),
+      ap (is_in 59) more ∙ is_in-last 59 (take at text) known.element-text.value known.loop-at.invariant.1 known.if-text-eq59.is)
+
+pub split-returns {𝓁} : split-returns-goal {𝓁}
+split-returns known =
+    let text = known.args.text.now in
+    let all : length text ≤ known.loop-at.at = omega only (known.loop-at-test.is, known.len.ensures.value) in
+    (ap (is_in 59) (sym (take_of_length-le text all)) ∙ known.loop-at.invariant.1, refl)
+
+pub hex_at-returns-in_err-get {𝓁} : hex_at-returns-in_err-get-goal {𝓁}
+hex_at-returns-in_err-get known =
+    let none : known.args.index < length known.args.bytes.now → ⊥ =
+      λ within. grind only (known.get.ensures.value, known.in_err-get.is, within) in
+    sym (hex_outside known.args.bytes.now known.args.index none)
+
+pub path_of-returns {𝓁} : path_of-returns-goal {𝓁}
+path_of-returns known =
+    let url = known.args.url.now in
+    let path = known.match-split_once.path in
+    subst (λ it. elim it [ Some path ↦ IsPathOf url path.now | None ↦ ⊤ ]) (sym known.then_some.ensures.value)
+      (if_so (λ path. IsPathOf url path.now) path known.starts_with.result λ starts.
+        let (len, begins) = when_true known.starts_with.result known.starts_with.ensures.value starts in
+        (begins_so path.now len begins, elim known.match-split_once.branch [
+          | inl way ↦
+              let parts = way.in-Some.field-0 in
+              let (sign, (url_is, (_, sign_is), _)) = when_some known.split_once.result parts known.split_once.ensures.value way.in-Some.is in
+              let (host, slash, after, (rest_is, _, none), at_is) =
+                when_some way.find.result way.in_ok-find.field-0 way.find.ensures.value way.in_ok-find.is in
+              let tail = slash ++ after in
+              let path_is : path.now ≡ tail =
+                ap (λ it. it.now) way.path-is ∙ way.index-path.ensures.value ∙ ap (λ n. drop n parts.1.now) at_is
+                  ∙ ap (drop (length host)) rest_is ∙ drop_left host tail in
+              let is : sign ≡ 58 ∷ 47 ∷ 47 ∷ [] = sym (take_left sign parts.1.now) ∙ sign_is in
+              inr (parts.0.now, host,
+                url_is ∙ ap (λ it. parts.0.now ++ (it ++ parts.1.now)) is
+                  ∙ ap (λ it. parts.0.now ++ 58 ∷ 47 ∷ 47 ∷ it) (rest_is ∙ ap (λ it. host ++ it) (sym path_is)),
+                no_slash host tail (subst (λ it. NoneStarts (EndIs IsFirst (λ it. it ≡ 47)) it 0 (length host)) rest_is none))
+          | inr way ↦ inl (sym (ap (λ it. it.now) way.path-is))
+        ]))
+
+pub percent_decoded-returns {𝓁} : percent_decoded-returns-goal {𝓁}
+percent_decoded-returns known =
+    let bytes = known.args.bytes.now in
+    let out = known.loop-at.out in
+    let none : drop known.loop-at.at bytes ≡ [] =
+      drop_of_length-le bytes (omega only (known.loop-at-test.is, known.len-2.ensures.value)) in
+    sym (append-nil out) ∙ ap (λ rest. out ++ decoded rest) (sym none) ∙ known.loop-at.invariant.1
+
+pub percent_decoded-loop-at-preserved {𝓁} : percent_decoded-loop-at-preserved-goal {𝓁}
+percent_decoded-loop-at-preserved known =
+    let bytes = known.args.bytes.now in
+    let at = known.loop-at.at in
+    let out = known.loop-at.out in
+    let left = drop at bytes in
+    let first : get_elem? left 0 ≡ Some known.element-bytes.value = at_drop bytes at ∙ known.element-bytes.is in
+    let one : hex_at left 1 ≡ known.hex_at.result = hex_later bytes at 1 ∙ sym known.hex_at.ensures.value in
+    let two : hex_at left 2 ≡ known.hex_at-2.result = hex_later bytes at 2 ∙ sym known.hex_at-2.ensures.value in
+    elim known.after-if-eq37.branch [
+      | inl way ↦
+          let high = way.in-Some.field-0 in
+          let low = way.in-Some-2.field-0 in
+          let is_high : hex_at left 1 ≡ Some high = one ∙ way.in-Some.is in
+          let is_low : hex_at left 2 ≡ Some low = two ∙ way.in-Some-2.is in
+          let small : high * 16 + low < 256 = omega only (hex_small left 1 high is_high, hex_small left 2 low is_low) in
+          let value : way.unwrap_or.result ≡ high * 16 + low =
+            grind (small, way.try_from.ensures.value, way.unwrap_or.ensures.value) in
+          (omega only (way.at-is, way.at.is, hex_inside left 2 low is_low, length-drop at bytes),
+            one_more bytes out known.after-if-eq37.out at known.after-if-eq37.at 3 (high * 16 + low) known.loop-at.invariant.1
+              (way.out-is ∙ way.push.ensures.value ∙ ap (λ it. out ++ it ∷ []) value) (way.at-is ∙ way.at.is)
+              (decoded_pair left high low (first ∙ ap Some way.if-eq37.is) is_high is_low))
+      | inr way ↦
+          let plain : (known.element-bytes.value ≢ 37) ⊎ ((hex_at left 1 ≡ None) ⊎ (hex_at left 2 ≡ None)) =
+            elim way.not-then-eq37.branch [
+              | inl other ↦ inl other.if-eq37.is
+              | inr (inl none) ↦ inr (inl (one ∙ none.in-None.is))
+              | inr (inr none) ↦ inr (inr (two ∙ none.in-None-2.is))
+            ] in
+          (omega only (way.at-is, way.at.is, at_bound bytes at known.element-bytes.is),
+            one_more bytes out known.after-if-eq37.out at known.after-if-eq37.at 1 known.element-bytes.value
+              known.loop-at.invariant.1 (way.out-is ∙ way.push-else-eq37.ensures.value) (way.at-is ∙ way.at.is)
+              (decoded_plain left known.element-bytes.value first plain))
+    ]
+
+-- ---- Effects
+
+pub impl-Sink-reply-returns {𝓁} : impl-Sink-reply-returns-goal {𝓁}
+impl-Sink-reply-returns known = elim known.if-live.branch [
+  | inl way ↦
+      (heard known.args.self.old known.args.self.new known.if-live.self-out (ap (λ it. it.live) known.end-self)
+        (ap (λ it. it.out.old) known.end-self)
+        (adds_live (Reply known.args.bytes) way.if-live.is (way.self-out-is ∙ way.push.ensures.value)),
+        λ dead. absurd (true≢false (sym way.if-live.is ∙ dead)))
+  | inr way ↦
+      let same = ap (λ it. it.out.old) known.end-self ∙ way.self-out-is in
+      (heard known.args.self.old known.args.self.new known.if-live.self-out (ap (λ it. it.live) known.end-self)
+        (ap (λ it. it.out.old) known.end-self) (adds_none way.self-out-is),
+        λ _. same)
+]
+
+pub impl-ScanState-announce_status-returns-clause-out {𝓁} : impl-ScanState-announce_status-returns-clause-out-goal {𝓁}
+impl-ScanState-announce_status-returns-clause-out known = elim known.if-not-eq.branch [
+  | inl way ↦ adds_one (Status known.aggregate-status.result) refl way.push.ensures.value
+  | inr way ↦ adds_none way.end-out
+]
+
+pub impl-ScanState-set_title-returns-clause-out {𝓁} : impl-ScanState-set_title-returns-clause-out-goal {𝓁}
+impl-ScanState-set_title-returns-clause-out known = elim known.if-not-eq.branch [
+  | inl way ↦ adds_one (Title known.args.title) refl way.push.ensures.value
+  | inr way ↦ adds_none way.end-out
+]
+
+pub impl-ScanState-prompt_mark-returns-clause-out {𝓁} : impl-ScanState-prompt_mark-returns-clause-out-goal {𝓁}
+impl-ScanState-prompt_mark-returns-clause-out known = heard_none known.end-sink
+
+pub impl-ScanState-prompt_mark-returns-2-clause-out {𝓁} : impl-ScanState-prompt_mark-returns-2-clause-out-goal {𝓁}
+impl-ScanState-prompt_mark-returns-2-clause-out known =
+    heard known.args.sink.old known.args.sink.new known.borrow-announce_status.new (ap (λ it. it.live) known.end-sink) (ap (λ it. it.out.old) known.end-sink)
+      (adds_more (adds_one (PromptMark known.after-match-first.mark) refl known.push.ensures.value)
+        (adds_quiet known.announce_status.ensures.out))
+
+pub impl-ScanState-escape-returns-clause-out {𝓁} : impl-ScanState-escape-returns-clause-out-goal {𝓁}
+impl-ScanState-escape-returns-clause-out known =
+    heard known.args.sink.old known.args.sink.new known.match-last.sink-out (ap (λ it. it.live) known.end-sink) (ap (λ it. it.out.old) known.end-sink)
+      (elim known.match-last.branch [
+        | inl way ↦
+            adds_more (adds_quiet way.set_title.ensures.out)
+              (adds_more (adds_quiet way.announce_status.ensures.out) (adds_none way.sink-out-is))
+        | inr (inl way) ↦ adds_none way.sink-out-is
+        | inr (inr way) ↦ adds_none way.sink-out-is
+      ])
+
+pub impl-ScanState-color_query-loop-number-init {𝓁} : impl-ScanState-color_query-loop-number-init-goal {𝓁}
+impl-ScanState-color_query-loop-number-init known = 
+    let from = known.args.sink.old in heard_none {old = from} {new = from} refl
+
+pub impl-ScanState-color_query-loop-number-preserved {𝓁} : impl-ScanState-color_query-loop-number-preserved-goal {𝓁}
+impl-ScanState-color_query-loop-number-preserved known =
+    let before = known.loop-number.sink in
+    let after = known.if-eq.sink in
+    heard_more known.args.sink.old before after known.loop-number.invariant (elim known.if-eq.branch [
+      | inl way ↦ heard_more before way.borrow-reply_osc.new after way.reply_osc.ensures.value.0 (heard_none way.sink-is)
+      | inr way ↦ heard_none way.sink-is
+    ])
+
+pub impl-ScanState-csi-returns-then-first-eq6-clause-out {𝓁} : impl-ScanState-csi-returns-then-first-eq6-clause-out-goal {𝓁}
+impl-ScanState-csi-returns-then-first-eq6-clause-out known = heard_none known.end-sink
+
+pub impl-ScanState-csi-returns-then-eq112-clause-out {𝓁} : impl-ScanState-csi-returns-then-eq112-clause-out-goal {𝓁}
+impl-ScanState-csi-returns-then-eq112-clause-out known = heard_none known.end-sink
+
+pub impl-ScanState-csi-returns-then-eq117-clause-out {𝓁} : impl-ScanState-csi-returns-then-eq117-clause-out-goal {𝓁}
+impl-ScanState-csi-returns-then-eq117-clause-out known = heard_none known.end-sink
+
+pub impl-ScanState-csi-returns-then-eq117-2-clause-out {𝓁} : impl-ScanState-csi-returns-then-eq117-2-clause-out-goal {𝓁}
+impl-ScanState-csi-returns-then-eq117-2-clause-out known = heard_none known.end-sink
+
+pub impl-ScanState-csi-returns-then-eq112-2-clause-out {𝓁} : impl-ScanState-csi-returns-then-eq112-2-clause-out-goal {𝓁}
+impl-ScanState-csi-returns-then-eq112-2-clause-out known = heard_none known.end-sink
+
+pub impl-ScanState-csi-returns-in_18-clause-out {𝓁} : impl-ScanState-csi-returns-in_18-clause-out-goal {𝓁}
+impl-ScanState-csi-returns-in_18-clause-out known = heard_none known.end-sink
+
+pub impl-ScanState-csi-returns-then-eq116-clause-out {𝓁} : impl-ScanState-csi-returns-then-eq116-clause-out-goal {𝓁}
+impl-ScanState-csi-returns-then-eq116-clause-out known = heard_none known.end-sink
+
+pub impl-ScanState-csi-returns-clause-out {𝓁} : impl-ScanState-csi-returns-clause-out-goal {𝓁}
+impl-ScanState-csi-returns-clause-out known = elim known.after-match.branch [
+  | inl way ↦ way.reply.ensures.value.0
+  | inr (inl way) ↦ way.reply-then-first-eq0.ensures.value.0
+  | inr (inr (inl way)) ↦ way.reply-then-first-eq5.ensures.value.0
+  | inr (inr (inr (inl way))) ↦ way.reply-then-first-eq0-2.ensures.value.0
+  | inr (inr (inr (inr (inl way)))) ↦ elim way.after-match-dark.branch [
+      | inl one ↦ one.reply-in-Some.ensures.value.0
+      | inr none ↦ heard_none none.end-sink
+    ]
+  | inr (inr (inr (inr (inr (inl way))))) ↦ way.reply-then-matches.ensures.value.0
+  | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ way.reply-then-first-eq0-3.ensures.value.0
+  | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦
+      heard known.args.sink.old known.args.sink.new way.after-match-first.sink-out (ap (λ it. it.live) way.end-sink)
+        (ap (λ it. it.out.old) way.end-sink) (elim way.after-match-first.branch [
+          | inl save ↦ adds_none save.sink-out-is
+          | inr (inl back) ↦ elim back.after-match-pop.branch [
+              | inl one ↦
+                  adds_more (adds_quiet one.set_title.ensures.out) (adds_none (back.sink-out-is ∙ one.sink-out-is))
+              | inr none ↦ adds_none (back.sink-out-is ∙ none.sink-out-is)
+            ]
+          | inr (inr other) ↦ adds_none other.sink-out-is
+        ])
+  | inr (inr (inr (inr (inr (inr (inr (inr way))))))) ↦ heard_none way.end-sink
+]
+
+pub impl-ScanState-osc-returns-else-rest-clause-out {𝓁} : impl-ScanState-osc-returns-else-rest-clause-out-goal {𝓁}
+impl-ScanState-osc-returns-else-rest-clause-out known = heard_none known.end-sink
+
+pub impl-ScanState-token-returns-clause-out {𝓁} : impl-ScanState-token-returns-clause-out-goal {𝓁}
+impl-ScanState-token-returns-clause-out known = elim known.match-token.branch [
+  | inl way ↦
+      heard known.args.sink.old known.args.sink.new way.borrow-push.new (ap (λ it. it.live) way.end-sink) (ap (λ it. it.out.old) way.end-sink)
+        (adds_one Bell refl way.push.ensures.value)
+  | inr (inl way) ↦ heard_none way.end-sink
+  | inr (inr (inl way)) ↦ way.osc.ensures.out
+  | inr (inr (inr (inl way))) ↦ heard_more known.args.sink.old way.borrow-csi.new known.args.sink.new way.csi-deferred.ensures.out (heard_none way.end-sink)
+  | inr (inr (inr (inr way))) ↦ elim way.if-len-ge1.branch [
+      | inl none ↦ heard_none none.end-sink
+      | inr one ↦ one.escape.ensures.out
+    ]
+]
+
+pub impl-ScanState-osc-returns-clause-out {𝓁} : impl-ScanState-osc-returns-clause-out-goal {𝓁}
+impl-ScanState-osc-returns-clause-out known =
+    let from = known.args.sink.old in
+    let to = known.args.sink.new in
+    elim known.after-if-len-eq1.branch [
+      | inl way ↦
+          heard from to way.borrow-set_title.new (ap (λ it. it.live) way.end-sink) (ap (λ it. it.out.old) way.end-sink)
+            (adds_quiet way.set_title.ensures.out)
+      | inr (inl way) ↦
+          heard from to way.after-match-cwd_from_url.sink-out (ap (λ it. it.live) way.end-sink)
+            (ap (λ it. it.out.old) way.end-sink) (elim way.after-match-cwd_from_url.branch [
+              | inl one ↦ adds_one (Cwd one.in-Some-cwd_from_url.field-0) refl (one.sink-out-is ∙ one.push.ensures.value)
+              | inr none ↦ adds_none none.sink-out-is
+            ])
+      | inr (inr (inl way)) ↦
+          heard from to way.borrow-push-then-not-eq.new (ap (λ it. it.live) way.end-sink) (ap (λ it. it.out.old) way.end-sink)
+            (adds_one (Notification None way.text-then-not-eq.result) refl way.push-then-not-eq.ensures.value)
+      | inr (inr (inr (inl way))) ↦
+          heard from to way.after-if-len-eq6.sink-out (ap (λ it. it.live) way.end-sink) (ap (λ it. it.out.old) way.end-sink)
+            (elim way.after-if-len-eq6.branch [
+              | inl one ↦
+                  adds_one (Notification one.match-split-in-Some.value-field-0 one.match-split-in-Some.value-field-1) refl
+                    (one.sink-out-is ∙ one.push-in-Some.ensures.value)
+              | inr none ↦ adds_none none.sink-out-is
+            ])
+      | inr (inr (inr (inr (inl way)))) ↦ way.prompt_mark.ensures.out
+      | inr (inr (inr (inr (inr (inl way))))) ↦ elim way.match-osc_7501.branch [
+          | inl asked ↦ asked.reply_osc.ensures.value.0
+          | inr (inl said) ↦
+              heard from to said.borrow-announce_status.new (ap (λ it. it.live) said.end-sink)
+                (ap (λ it. it.out.old) said.end-sink) (adds_quiet said.announce_status.ensures.out)
+          | inr (inr none) ↦ heard_none none.end-sink
+        ]
+      | inr (inr (inr (inr (inr (inr (inl way)))))) ↦
+          heard from to way.borrow-push-then-live.new (ap (λ it. it.live) way.end-sink) (ap (λ it. it.out.old) way.end-sink)
+            (adds_live (Resume way.to_vec.result) way.if-live.is way.push-then-live.ensures.value)
+      | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦ way.color_query.ensures.value
+      | inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))) ↦ way.color_query-then-number-eq49.ensures.value
+      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))) ↦ way.color_query-then-number-eq50.ensures.value
+      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr way))))))))) ↦ heard_none way.end-sink
+    ]

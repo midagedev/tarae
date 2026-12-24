@@ -1,0 +1,48 @@
+-- What is added step by step is added altogether.
+from Rattle.scan.specs use Adds, Effect, Heard, Sink, any_live, is_live
+from RattleGenerated.Prelude use Bool, List, [], cond, false, refl, true, ◌++◌, ◌∷◌, ◌≡◌
+from std.List use append-nil, append_assoc
+from std.Bool use true≢false
+from std.Path use ap, subst, sym, ◌∙◌
+
+any_live-append : (one other : List Effect) → any_live one ≡ false → any_live other ≡ false → any_live (one ++ other) ≡ false
+any_live-append [] other _ none = none
+any_live-append (effect ∷ rest) other first none =
+    split (is_live effect) first (λ first. any_live-append rest other first none)
+  where
+    split : (is : Bool) → cond is true (any_live rest) ≡ false
+        → (any_live rest ≡ false → any_live (rest ++ other) ≡ false) → cond is true (any_live (rest ++ other)) ≡ false
+    split true is _ = is
+    split false is later = later is
+
+pub adds_none : {live : Bool} {old new : List Effect} → new ≡ old → Adds live old new
+adds_none {old} same = ([], same ∙ sym (append-nil old), λ _. refl)
+
+-- An effect that also replayed bytes have.
+pub adds_one : {live : Bool} {old new : List Effect} (effect : Effect) → is_live effect ≡ false → new ≡ old ++ effect ∷ []
+    → Adds live old new
+adds_one effect quiet is = (effect ∷ [], is, λ _. ap (λ it. cond it true false) quiet)
+
+pub adds_live : {live : Bool} {old new : List Effect} (effect : Effect) → live ≡ true → new ≡ old ++ effect ∷ []
+    → Adds live old new
+adds_live effect is_true is = (effect ∷ [], is, λ is_false. absurd (true≢false (sym is_true ∙ is_false)))
+
+pub adds_more : {live : Bool} {old mid new : List Effect} → Adds live old mid → Adds live mid new → Adds live old new
+adds_more {old} (one, is, quiet) (other, is_too, quiet_too) =
+    (one ++ other, is_too ∙ ap (λ list. list ++ other) is ∙ append_assoc old one other,
+      λ dead. any_live-append one other (quiet dead) (quiet_too dead))
+
+-- What replayed bytes may add, all may.
+pub adds_quiet : {live : Bool} {old new : List Effect} → Adds false old new → Adds live old new
+adds_quiet (more, is, quiet) = (more, is, λ _. quiet refl)
+
+pub heard : (old new : Sink) (out : List Effect) → new.live ≡ old.live → new.out.old ≡ out → Adds old.live old.out.old out
+    → Heard old new
+heard old new out live is adds = (live, adds_more adds (adds_none is))
+
+pub heard_none : {old new : Sink} → new ≡ old → Heard old new
+heard_none is = (ap (λ it. it.live) is, adds_none (ap (λ it. it.out.old) is))
+
+pub heard_more : (old mid new : Sink) → Heard old mid → Heard mid new → Heard old new
+heard_more old mid new (live, adds) (live_too, adds_too) =
+    (live_too ∙ live, adds_more adds (subst (λ it. Adds it mid.out.old new.out.old) live adds_too))

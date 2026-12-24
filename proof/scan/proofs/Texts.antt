@@ -1,0 +1,138 @@
+-- What the scanner's texts are cut and decoded by.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_drop
+from Rattle.core.specs.Text.Str.Pattern use EndIs, NoneStarts
+from Rattle.core.specs.Text.Utf8 use IsFirst
+from Rattle.scan.specs use decoded, hex_at, hex_digit, hex_pair, is_in
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, refl, true, ⊤, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from native.List use drop-append_of_le, drop-drop, get_elem?
+from std.Bool use true≢false
+from std.List use append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub is_in-last : (byte : ℕ) (front : List ℕ) (last : ℕ) → is_in byte front ≡ false → last ≢ byte
+    → is_in byte (front ++ last ∷ []) ≡ false
+is_in-last byte [] last _ other = grind only other
+is_in-last byte (first ∷ rest) last none other = split (eqb first byte) none (λ none. is_in-last byte rest last none other)
+  where
+    split : (is : Bool) → cond is true (is_in byte rest) ≡ false
+        → (is_in byte rest ≡ false → is_in byte (rest ++ last ∷ []) ≡ false)
+        → cond is true (is_in byte (rest ++ last ∷ [])) ≡ false
+    split true is _ = is
+    split false is later = later is
+
+pub at_later : (list : List ℕ) (n i : ℕ) → get_elem? (drop n list) i ≡ get_elem? list (n + i)
+at_later list zero i = ap (get_elem? list) omega
+at_later [] (suc n) i = refl
+at_later (first ∷ rest) (suc n) i = at_later rest n i ∙ ap (get_elem? (first ∷ rest)) {x = suc (n + i)} omega
+
+-- ---- `%` and two digits
+
+pub decoded_pair : (list : List ℕ) (high low : ℕ) → get_elem? list 0 ≡ Some 37 → hex_at list 1 ≡ Some high
+    → hex_at list 2 ≡ Some low → decoded list ≡ (high * 16 + low) ∷ decoded (drop 3 list)
+decoded_pair [] _ _ is _ _ = grind only is
+decoded_pair (_ ∷ []) _ _ _ is _ = grind only is
+decoded_pair (_ ∷ _ ∷ []) _ _ _ _ is = grind only is
+decoded_pair (byte ∷ one ∷ two ∷ rest) high low is is_high is_low = grind only (is, is_high, is_low)
+
+pub decoded_plain : (list : List ℕ) (byte : ℕ) → get_elem? list 0 ≡ Some byte
+    → (byte ≢ 37) ⊎ ((hex_at list 1 ≡ None) ⊎ (hex_at list 2 ≡ None)) → decoded list ≡ byte ∷ decoded (drop 1 list)
+decoded_plain [] _ is _ = grind only is
+decoded_plain (_ ∷ []) byte is _ = grind only is
+decoded_plain (_ ∷ _ ∷ []) byte is _ = grind only is
+decoded_plain (first ∷ one ∷ two ∷ rest) byte is (inl other) = grind only (is, other)
+decoded_plain (first ∷ one ∷ two ∷ rest) byte is (inr (inl none)) = grind only (is, none)
+decoded_plain (first ∷ one ∷ two ∷ rest) byte is (inr (inr none)) =
+    split (hex_digit one) (hex_digit two) none
+  where
+    split : (high low : Option ℕ) → low ≡ None
+        → elim (cond (eqb first 37) (hex_pair high low) None) [
+            | Some value ↦ value ∷ decoded rest
+            | None ↦ first ∷ decoded (one ∷ two ∷ rest)
+          ] ≡ byte ∷ decoded (one ∷ two ∷ rest)
+    split high low none = grind (is, none)
+
+-- So what is decoded of a path begins with a slash too.
+pub stays_a_path : (rest : List ℕ) → decoded (47 ∷ rest) ≡ 47 ∷ decoded rest
+stays_a_path [] = refl
+stays_a_path (_ ∷ []) = refl
+stays_a_path (_ ∷ _ ∷ _) = refl
+
+pub hex_later : (list : List ℕ) (n i : ℕ) → hex_at (drop n list) i ≡ hex_at list (n + i)
+hex_later list n i = ap (λ it. elim it [ Some byte ↦ hex_digit byte | None ↦ None ]) (at_later list n i)
+
+pub hex_inside : (list : List ℕ) (i value : ℕ) → hex_at list i ≡ Some value → i < length list
+hex_inside [] _ _ is = grind only is
+hex_inside (_ ∷ _) zero _ _ = omega
+hex_inside (_ ∷ rest) (suc i) value is = omega only (hex_inside rest i value is)
+
+pub hex_small : (list : List ℕ) (i value : ℕ) → hex_at list i ≡ Some value → value < 16
+hex_small [] _ _ is = grind only is
+hex_small (byte ∷ _) zero value is = grind only is
+hex_small (_ ∷ rest) (suc i) value is = hex_small rest i value is
+
+pub hex_outside : (list : List ℕ) (i : ℕ) → (i < length list → ⊥) → hex_at list i ≡ None
+hex_outside [] _ _ = refl
+hex_outside (_ ∷ _) zero none = absurd (none omega)
+hex_outside (_ ∷ rest) (suc i) none = hex_outside rest i λ within. none (omega only within)
+
+pub one_more : (bytes out more : List ℕ) (at next count value : ℕ) → out ++ decoded (drop at bytes) ≡ decoded bytes
+    → more ≡ out ++ value ∷ [] → next ≡ at + count
+    → decoded (drop at bytes) ≡ value ∷ decoded (drop count (drop at bytes)) → more ++ decoded (drop next bytes) ≡ decoded bytes
+one_more bytes out more at next count value so_far more_is next_is step =
+    ap (λ it. it ++ decoded (drop next bytes)) more_is ∙ append_assoc out (value ∷ []) (decoded (drop next bytes))
+      ∙ ap (λ n. out ++ value ∷ decoded (drop n bytes)) next_is
+      ∙ ap (λ list. out ++ value ∷ decoded list) (sym (drop-drop count at bytes))
+      ∙ ap (λ list. out ++ list) (sym step) ∙ so_far
+
+-- ---- Slashes
+
+pub begins_so : (text : List ℕ) (len : ℕ) → EndIs IsFirst (λ it. it ≡ 47) text (Some len)
+    → (rest : List ℕ) × (text ≡ 47 ∷ rest)
+begins_so text len (c, rest, (_, is), sought, _) = (rest, grind only (is, sought))
+
+found : (list : List ℕ) → is_in 47 list ≡ true → (i : ℕ) × (after : List ℕ) × (i < length list) × (drop i list ≡ 47 ∷ after)
+found [] is = grind only is
+found (first ∷ rest) is = split (eqb first 47) refl is (found rest)
+  where
+    split : (it : Bool) → eqb first 47 ≡ it → cond it true (is_in 47 rest) ≡ true
+        → (is_in 47 rest ≡ true → (i : ℕ) × (after : List ℕ) × (i < length rest) × (drop i rest ≡ 47 ∷ after))
+        → (i : ℕ) × (after : List ℕ) × (i < length (first ∷ rest)) × (drop i (first ∷ rest) ≡ 47 ∷ after)
+    split true same _ _ = (0, rest, omega, grind only same)
+    split false _ is later = 
+        let (i, after, within, there) = later is in (suc i, after, omega only within, there)
+
+none_at : (host tail : List ℕ) → NoneStarts (EndIs IsFirst (λ it. it ≡ 47)) (host ++ tail) 0 (length host)
+    → is_in 47 host ≡ true → ⊥
+none_at host tail none is =
+    let text = host ++ tail in
+    let (i, after, within, there) = found host is in
+    let cut : drop i text ≡ 47 ∷ after ++ tail = drop-append_of_le i host tail (omega only within) ∙ ap (λ it. it ++ tail) there in
+    let here : get_elem? text i ≡ Some 47 = sym (at_drop text i) ∙ ap (λ it. get_elem? it 0) cut in
+    let inside : i ≤ length text = omega only (at_bound text i here) in
+    none i omega within (inside, λ byte _ is. grind only (here, is)) 47 (after ++ tail) (inl omega, cut) refl
+
+pub no_slash : (host tail : List ℕ) → NoneStarts (EndIs IsFirst (λ it. it ≡ 47)) (host ++ tail) 0 (length host)
+    → is_in 47 host ≡ false
+no_slash host tail none = split (is_in 47 host) refl
+  where
+    split : (it : Bool) → is_in 47 host ≡ it → it ≡ false
+    split true is = absurd (none_at host tail none is)
+    split false _ = refl
+
+-- ---- What a value's shape says
+
+pub when_true : {A B : Type 0} (is : Bool) → elim is [ true ↦ A | false ↦ B ] → is ≡ true → A
+when_true true it _ = it
+when_true false _ is = absurd (true≢false (sym is))
+
+pub when_some : {A : Type 0} {P : A → Type 0} {Q : Type 0} (it : Option A) (value : A)
+    → elim it [ Some value ↦ P value | None ↦ Q ] → it ≡ Some value → P value
+when_some {P} (Some one) value holds is = subst P (grind only is) holds
+when_some None _ _ is = grind only is
+
+pub if_so : {A : Type 0} (P : A → Type 0) (value : A) (is : Bool) → (is ≡ true → P value)
+    → elim (elim is as (λ _. Option A) [ true ↦ Some value | false ↦ None ]) [ Some value ↦ P value | None ↦ ⊤ ]
+if_so P value true holds = holds refl
+if_so P value false _ = tt

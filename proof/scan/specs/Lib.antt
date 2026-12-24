@@ -1,0 +1,101 @@
+-- What the scanner may add to the effects, and what it may ask the core for.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌
+use Rattle.scan.types as types
+from Rattle.scan.types use
+    CursorPosition, Deferred, Graphics, KittyKeyboard, KittyPush, ModeReport, ModesMayHaveChanged, PixelSize, Reply,
+    Resume, TextAreaSize
+from Rattle.std.specs.Collections.BTree use BTreeMap
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, true, ◌&&◌, ◌++◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from RattleOwnership.References use RefValue
+from native.List use get_elem?
+
+-- An effect may hold a state with a table, which is seen as the library's map: the list of its entries.
+abbrev pub Effect : Type 0
+Effect = types.Effect BTreeMap
+
+abbrev pub Sink : Type 0
+Sink = types.Sink BTreeMap
+
+abbrev pub is_in : ℕ → List ℕ → Bool
+is_in _ [] = false
+is_in byte (first ∷ rest) = cond (eqb first byte) true (is_in byte rest)
+
+-- ---- Texts
+
+abbrev pub seen : Option (RefValue (List ℕ)) → Option (List ℕ)
+seen (Some it) = Some it.now
+seen None = None
+
+-- Cut at the first `;`, which is in neither part. Without one it is all in the first.
+abbrev pub IsSplit : List ℕ → List ℕ → Option (List ℕ) → Type 0
+IsSplit text before (Some after) = (is_in 59 before ≡ false) × (text ≡ before ++ 59 ∷ after)
+IsSplit text before None = (is_in 59 before ≡ false) × (text ≡ before)
+
+-- The path begins with a slash. It is the whole text, or what follows `://` and a host, in which there is no slash.
+abbrev pub IsPathOf : (url path : List ℕ) → Type 0
+IsPathOf url path =
+    ((rest : List ℕ) × (path ≡ 47 ∷ rest))
+      × ((url ≡ path)
+        ⊎ ((scheme host : List ℕ) × (url ≡ scheme ++ 58 ∷ 47 ∷ 47 ∷ (host ++ path)) × (is_in 47 host ≡ false)))
+
+abbrev pub between : ℕ → ℕ → ℕ → Bool
+between low high it = leb low it && leb it high
+
+abbrev pub hex_digit : ℕ → Option ℕ
+hex_digit byte =
+    cond (between 0x30 0x39 byte) (Some (byte - 0x30))
+      (cond (between 0x41 0x46 byte) (Some (byte - 0x37))
+        (cond (between 0x61 0x66 byte) (Some (byte - 0x57)) None))
+
+abbrev pub hex_at : List ℕ → ℕ → Option ℕ
+hex_at bytes index = elim (get_elem? bytes index) [ Some byte ↦ hex_digit byte | None ↦ None ]
+
+abbrev pub hex_pair : Option ℕ → Option ℕ → Option ℕ
+hex_pair (Some high) (Some low) = Some (high * 16 + low)
+hex_pair _ _ = None
+
+-- `%` and two hex digits are one byte, and any other byte is itself, from the left on.
+abbrev pub decoded : List ℕ → List ℕ
+decoded [] = []
+decoded (byte ∷ []) = byte ∷ []
+decoded (byte ∷ next ∷ []) = byte ∷ next ∷ []
+decoded (byte ∷ high ∷ low ∷ rest) =
+    elim (cond (eqb byte 37) (hex_pair (hex_digit high) (hex_digit low)) None) [
+      | Some value ↦ value ∷ decoded rest
+      | None ↦ byte ∷ decoded (high ∷ low ∷ rest)
+    ]
+
+-- ---- Effects
+
+-- The effects that only bytes just produced may have.
+abbrev pub is_live : Effect → Bool
+is_live (Reply _) = true
+is_live (Resume _) = true
+is_live _ = false
+
+abbrev pub any_live : List Effect → Bool
+any_live [] = false
+any_live (effect ∷ rest) = cond (is_live effect) true (any_live rest)
+
+-- What was there stays, and what comes after it has no such effect unless the bytes are live.
+abbrev pub Adds : (live : Bool) → List Effect → List Effect → Type 0
+Adds live old new = (more : List Effect) × (new ≡ old ++ more) × (live ≡ false → any_live more ≡ false)
+
+abbrev pub Heard : Sink → Sink → Type 0
+Heard old new = (new.live ≡ old.live) × Adds old.live old.out.old new.out.old
+
+abbrev pub Replies : Sink → Sink → Type 0
+Replies old new = Heard old new × (old.live ≡ false → new.out.old ≡ old.out.old)
+
+-- What the core is asked for so that a program gets an answer.
+abbrev pub asks : Option Deferred → Bool
+asks (Some (CursorPosition _)) = true
+asks (Some (ModeReport _ _)) = true
+asks (Some KittyKeyboard) = true
+asks (Some TextAreaSize) = true
+asks (Some (PixelSize _)) = true
+asks (Some Graphics) = true
+asks (Some KittyPush) = false
+asks (Some ModesMayHaveChanged) = false
+asks None = false

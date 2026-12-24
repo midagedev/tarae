@@ -10,6 +10,7 @@ use crate::token::{Params, Token};
 use crate::{DefaultColors, Effect, ProgramStatus};
 
 const MAX_TITLE_STACK: usize = 64;
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Work that needs the core to have consumed everything up to and including the sequence that asked for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,31 +83,36 @@ fn text(bytes: &[u8]) -> String {
 
 /// `text` up to the first semicolon, and what comes after it if there is one.
 fn split(text: &[u8]) -> (&[u8], Option<&[u8]>) {
-    match text.iter().position(|byte| *byte == b';') {
-        Some(at) => (&text[..at], Some(&text[at + 1..])),
-        None => (text, None),
+    let mut at = 0;
+    while at < text.len() {
+        if text[at] == b';' {
+            return (&text[..at], Some(&text[at + 1..]));
+        }
+        at += 1;
     }
+    (text, None)
 }
 
 /// `file://host/path%20with` → `/path with`. Anything that is not a path stays unreported.
 fn cwd_from_url(url: &str) -> Option<String> {
-    let rest = match url.split_once("://") {
+    Some(text(&percent_decoded(path_of(url)?.as_bytes())))
+}
+
+/// The path of a URL, or all of a text that is no URL, if it begins with a slash.
+fn path_of(url: &str) -> Option<&str> {
+    let path = match url.split_once("://") {
         Some((_scheme, rest)) => &rest[rest.find('/')?..],
         None => url,
     };
-    if !rest.starts_with('/') {
-        return None;
-    }
-    let bytes = rest.as_bytes();
+    path.starts_with('/').then_some(path)
+}
+
+/// Each `%` with two hex digits is the byte that they give. Any other stays as it is.
+fn percent_decoded(bytes: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(bytes.len());
     let mut at = 0;
     while at < bytes.len() {
-        let hex = |index: usize| {
-            bytes
-                .get(index)
-                .and_then(|byte| char::from(*byte).to_digit(16))
-        };
-        match (bytes[at], hex(at + 1), hex(at + 2)) {
+        match (bytes[at], hex_at(bytes, at + 1), hex_at(bytes, at + 2)) {
             (b'%', Some(high), Some(low)) => {
                 out.push(u8::try_from(high * 16 + low).unwrap_or(b'?'));
                 at += 3;
@@ -117,7 +123,12 @@ fn cwd_from_url(url: &str) -> Option<String> {
             }
         }
     }
-    Some(String::from_utf8_lossy(&out).into_owned())
+    out
+}
+
+/// The value of the hex digit at `index`, if one is there.
+fn hex_at(bytes: &[u8], index: usize) -> Option<u32> {
+    char::from(*bytes.get(index)?).to_digit(16)
 }
 
 /// Where the effects of a token go.
@@ -298,9 +309,7 @@ impl ScanState {
                 });
             }
             (b'>', [], b'q') if first == 0 => {
-                sink.reply(
-                    format!("\x1bP>|tarae {}\x1b\\", env!("CARGO_PKG_VERSION")).into_bytes(),
-                );
+                sink.reply(format!("\x1bP>|tarae {VERSION}\x1b\\").into_bytes());
             }
             (b'?', [], b'u') => return Some(Deferred::KittyKeyboard),
             (b'>', [], b'u') => return Some(Deferred::KittyPush),

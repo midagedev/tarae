@@ -1,0 +1,197 @@
+//! What the scanner makes of the tokens, and above all what it answers.
+
+#![total]
+#![targets("aarch64-macos", "x86_64-linux")]
+
+use std::clone::ExactClone;
+
+// item tarae-vt/src/scan.rs MAX_TITLE_STACK
+// Cargo gives the real one. No contract speaks of it.
+const VERSION: &str = "0.0.0";
+// item tarae-vt/src/status.rs QUERY_REPLY
+
+#[derive(Drop)]
+// item tarae-vt/src/token.rs Token
+
+#[derive(Clone, Copy)]
+// item tarae-vt/src/token.rs Params
+
+impl Params<'_> {
+    pub(crate) fn get(self, index: usize) -> u16
+    // body tarae-vt/src/token.rs
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+// item tarae-vt/src/status.rs TaskState
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+// item tarae-vt/src/status.rs BlockedKind
+
+#[derive(Clone, PartialEq, Eq, Drop)]
+// item tarae-vt/src/status.rs TaskStatus
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+// item tarae-vt/src/status.rs SessionState
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+// item tarae-vt/src/status.rs StatusSource
+
+#[derive(Clone, Default, PartialEq, Eq, Drop)]
+// item tarae-vt/src/status.rs ProgramStatus
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+// item tarae-vt/src/status.rs PromptMark
+
+#[derive(Drop)]
+// item tarae-vt/src/status.rs Osc7501
+
+#[derive(Clone, Drop)]
+// item tarae-vt/src/status.rs Record
+
+#[derive(Default, Drop)]
+// item tarae-vt/src/status.rs StatusTable
+
+// Stand-ins, not the code: what a table makes of a report is proved in proof/status or not at all. They promise
+// nothing, so what is proved here holds for whatever these four do, as long as they end and don't panic.
+impl StatusTable {
+    fn osc_7501(&mut self, _body: &[u8]) -> Osc7501 {
+        Osc7501::Ignored
+    }
+
+    fn prompt_mark(&mut self, _mark: PromptMark) {}
+
+    fn reset(&mut self) {}
+
+    fn aggregate(&self) -> ProgramStatus {
+        ProgramStatus::default()
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+// item tarae-vt/src/lib.rs MouseMode
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+// item tarae-vt/src/lib.rs Modes
+
+#[derive(Drop)]
+// item tarae-vt/src/lib.rs Effect
+
+#[derive(Clone, Copy)]
+// item tarae-vt/src/lib.rs DefaultColors
+
+impl Default for DefaultColors {
+    fn default() -> DefaultColors
+    // body tarae-vt/src/lib.rs
+}
+
+pub fn dark_report(dark: bool) -> &'static [u8]
+// body tarae-vt/src/lib.rs
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+// item tarae-vt/src/scan.rs Deferred
+
+#[derive(Drop)]
+// item tarae-vt/src/scan.rs ScanState
+
+// item tarae-vt/src/scan.rs Sink
+
+fn text(bytes: &[u8]) -> String
+// body tarae-vt/src/scan.rs
+
+fn split(text: &[u8]) -> (&[u8], Option<&[u8]>)
+    ensures { specs.IsSplit text.now result.0.now (specs.seen result.1) }
+// body tarae-vt/src/scan.rs
+
+fn cwd_from_url(url: &str) -> Option<String>
+// body tarae-vt/src/scan.rs
+
+fn path_of(url: &str) -> Option<&str>
+    ensures { elim result [ Some path ↦ specs.IsPathOf url.now path.now | None ↦ ⊤ ] }
+// body tarae-vt/src/scan.rs
+
+fn percent_decoded(bytes: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.decoded bytes.now }
+// body tarae-vt/src/scan.rs
+
+fn hex_at(bytes: &[u8], index: usize) -> Option<u32>
+    ensures { result ≡ specs.hex_at bytes.now index }
+// body tarae-vt/src/scan.rs
+
+impl Sink<'_> {
+    fn reply(&mut self, bytes: Vec<u8>)
+        ensures { specs.Replies self.old self.new }
+    // body tarae-vt/src/scan.rs
+
+    fn reply_osc(&mut self, text: &str, bell: bool)
+        ensures { specs.Replies self.old self.new }
+    // body tarae-vt/src/scan.rs
+}
+
+impl ScanState {
+    pub(crate) fn new() -> ScanState
+        ensures { result.title_stack ≡ [] }
+    // body tarae-vt/src/scan.rs
+
+    pub(crate) fn announce_status(&mut self, out: &mut Vec<Effect>)
+        ensures out { specs.Adds false out.old out.new }
+        ensures stack { self.new.title_stack ≡ self.old.title_stack }
+    // body tarae-vt/src/scan.rs
+
+    fn set_title(&mut self, title: String, out: &mut Vec<Effect>)
+        ensures out { specs.Adds false out.old out.new }
+        ensures stack { self.new.title_stack ≡ self.old.title_stack }
+    // body tarae-vt/src/scan.rs
+
+    pub(crate) fn token(&mut self, token: Token<'_>, sink: &mut Sink<'_>) -> Option<Deferred>
+        requires { length self.old.title_stack ≤ types.MAX_TITLE_STACK }
+        ensures out { specs.Heard sink.old sink.new }
+        ensures asks { sink.old.live ≡ false → specs.asks result ≡ false }
+        ensures stack { length self.new.title_stack ≤ types.MAX_TITLE_STACK }
+    // body tarae-vt/src/scan.rs
+
+    fn color_query(&self, first: u16, params: &[u8], bell: bool, sink: &mut Sink<'_>)
+        ensures { specs.Heard sink.old sink.new }
+    // body tarae-vt/src/scan.rs
+
+    fn prompt_mark(&mut self, params: &[u8], sink: &mut Sink<'_>)
+        ensures out { specs.Heard sink.old sink.new }
+        ensures stack { self.new.title_stack ≡ self.old.title_stack }
+    // body tarae-vt/src/scan.rs
+
+    fn osc(&mut self, whole: &[u8], bell: bool, sink: &mut Sink<'_>)
+        ensures out { specs.Heard sink.old sink.new }
+        ensures stack { self.new.title_stack ≡ self.old.title_stack }
+    // body tarae-vt/src/scan.rs
+
+    fn csi(
+        &mut self,
+        private: u8,
+        params: Params<'_>,
+        intermediates: &[u8],
+        last: u8,
+        sink: &mut Sink<'_>,
+    ) -> Option<Deferred>
+        requires { length self.old.title_stack ≤ types.MAX_TITLE_STACK }
+        ensures out { specs.Heard sink.old sink.new }
+        ensures stack { length self.new.title_stack ≤ types.MAX_TITLE_STACK }
+        ensures graphics { result ≢ Some types.Graphics }
+    // body tarae-vt/src/scan.rs
+
+    fn escape(&mut self, last: u8, sink: &mut Sink<'_>) -> Option<Deferred>
+        requires { length self.old.title_stack ≤ types.MAX_TITLE_STACK }
+        ensures out { specs.Heard sink.old sink.new }
+        ensures asks { specs.asks result ≡ false }
+        ensures reset { last ≡ 99 → self.new.title_stack ≡ [] }
+        ensures stack { length self.new.title_stack ≤ types.MAX_TITLE_STACK }
+    // body tarae-vt/src/scan.rs
+}
+
+// shared table
+
+// As `#[derive(Clone)]` makes it. Here it has to say that a clone's keys are in order too, which only holds if a clone of a
+// key is equal to it.
+impl<K: Ord + Clone + ExactClone, V: Clone> Clone for Table<K, V> {
+    fn clone(&self) -> Table<K, V> {
+        Table { all: self.all.clone() }
+    }
+}

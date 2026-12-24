@@ -42,6 +42,8 @@ A proof of a function also means that it doesn't panic: no index out of range, n
 | `Tokenizer::next` and what it calls, in tarae-vt | no output of a program makes it panic, and it keeps at most 16 KiB of an OSC. It gives the first token of the table in `proof/token/specs/Lib.antt`, applied byte by byte, and says how many bytes that took: so it makes no difference where the output is cut into pieces |
 | `unheard` and what it calls, in tarae-vt | what is passed over before the tokenizer is only text and whole sequences `ESC [ [0-9:;]* m`, and as much of that as there is. By the table of the tokenizer nothing else is lost: `nothing_is_lost` in `proof/token/proofs/Colours.antt` says that whatever comes after it gives the same tokens as if it had been read. That `feed` calls it only outside of a sequence was read, not proved |
 | `StatusTable`, all of it but `osc_7501`, in tarae-vt | what a hook reported counts before what the program says, and that before the shell's marks. Of the program's tasks the first that is blocked decides, then the first that works, then the first that failed, then the root, then the first that is done. `aggregate` gives that state, what the deciding record says with it, the app of its nearest ancestor that named one, and every task. `clear` removes exactly a record and those beneath it, a new prompt exactly what was working or blocked, and a reset all but what was reported. What `aggregate` gave comes back whole after `restore`: `comes_back` in `proof/status/proofs/Checkpoints.antt`. |
+| `ScanState::token` and what it calls, in tarae-vt | bytes that are only replayed are never answered: for them it adds no reply and no report of OSC 7577 to the effects, and asks the core for nothing that would be answered. Effects are only added, never taken back, and at most 64 titles are kept. What the replies say, and that live bytes get one, is tested, not proved. That `Terminal::feed` adds no reply to what is replayed was read and is tested. What the status table does with a report is left open here, but for what is assumed below |
+| `scan::split`, `path_of`, `percent_decoded` | a text is cut at its first `;`. What is taken for the path of a URL begins with a slash and is all of the text, or what follows `://` and the host. Each `%` with two hex digits is one byte, and all else stays. That a path is refused only if it is none is not proved |
 | `Table`, all of it but `keys`, `values`, `iter_mut` and the conversions, in tarae-vt | its keys are always in order, each once, whatever type they have. `get`, `get_mut` and `contains_key` find a key exactly if it is there; `insert`, `remove` and `of` change the entry of that key and no other; `retain` keeps exactly what it is told to, in order; `iter` gives every entry in the order of the keys. All of this ends and never panics, but for a panic of what `retain` calls |
 | `lists::keep`, in tarae-vt | it does what the library's `Vec::retain` promises: the closure is asked about each item once, in order, and exactly those stay for which it said yes, in the order they had. The crates that use it have a stand-in with the same contract |
 | `to_base64`, `base64`, `text_field`, in tarae-vt | what is written is the base64 of the bytes as RFC 4648 has it, and what is read is what the letters stand for: nothing if a byte is no letter, a letter is left over or there are more than two `=`. What was written is read back as it was: `comes_back` in `proof/base64/proofs/Back.antt`. A field gives a text exactly if it is UTF-8, not too long and without control characters. That a checkpoint puts the message in and takes it out at the right places is tested, not proved |
@@ -54,7 +56,7 @@ A proof of a function also means that it doesn't panic: no index out of range, n
 | `Parser::number` and what it calls | what it accepts is a number of JSON, and what it gives is worth what the text says: an integer from -2^63 to 2^64 - 1 is exact, but for -0, and anything else is the finite `f64` that is nearest. That it refuses only what is none is tested, not proved |
 | `resume::read` and what it calls | no report of OSC 7577 makes it panic, and it always ends. What it accepts ends in the SHA-256 of what stands before it and the token, is at most a minute old or ahead, and names one process, once. A command from it has at most `MAX_ARGUMENTS` words without control characters, and starts with an absolute path or a name that is no option; a report never both sets and clears one. `sha256` is the hash of FIPS 180-4, as `proof/shared/Sha256.antt` writes it down. That nothing is refused that the protocol allows, and that unknown needs are, is tested, not proved |
 
-Each of them was also broken on purpose, in 490 places altogether that `proof/*/broken` lists, and the proof of the
+Each of them was also broken on purpose, in 519 places altogether that `proof/*/broken` lists, and the proof of the
 broken code was refused each time: a contract that says nothing would have let it pass.
 
 ## Assumed
@@ -70,6 +72,7 @@ broken code was refused each time: a contract that says nothing would have let i
   establishes), the two checkpoints' sequence numbers differ and are below 2^63,
   no frame that is pushed is empty, fewer than 2^64 - 1 clients join in the life of a daemon, a mouse button is below 96, the key that leaves is below 32 (which `detach_key` establishes), and a socket or a
   terminal says that it took no more than it was given, what a keeper holds stays below 4 GiB, and no program writes 2^63 bytes.
+- **That the status table's `osc_7501` ends** and doesn't panic. `proof/scan` has a stand-in for it.
 - **That the newest complete checkpoint is also intact.** Which slot to write is decided by the sequence numbers alone,
   while a reader also checks a checksum. If a machine that lost power left the newest slot with a complete number and
   wrong contents, the next checkpoint goes over the older, good one.
@@ -83,8 +86,8 @@ broken code was refused each time: a contract that says nothing would have let i
 
 ## Tested, not proved
 
-What the JSON parser makes of arrays and objects, and what the writer gives (against `serde_json`, with random and broken input), what the scanner makes of
-the tokens, how a report of OSC 7501 is taken apart and kept, that a checkpoint brings back what a program and its shell had said (random reports), the snapshots, and the decisions of the keeper, the daemon and the link between them.
+What the JSON parser makes of arrays and objects, and what the writer gives (against `serde_json`, with random and broken input), what the scanner's
+replies say and which titles, folders and notifications it gives, how a report of OSC 7501 is taken apart and kept, that a checkpoint brings back what a program and its shell had said (random reports), the snapshots, and the decisions of the keeper, the daemon and the link between them.
 
 ## What stands in the way
 
@@ -104,7 +107,7 @@ the tokens, how a report of OSC 7501 is taken apart and kept, that a checkpoint 
 
 ```sh
 python3 tools/prove.py              # everything in proof/
-python3 tools/prove.py ring         # one of wire, ring, modes, json, token, resume, status, queue, held, filter, draft, paste, behind, talk, loan, attach, keys, base64, lists, table
+python3 tools/prove.py ring         # one of wire, ring, modes, json, token, resume, status, queue, held, filter, draft, paste, behind, talk, loan, attach, keys, base64, lists, table, scan
 python3 tools/prove.py --broken     # breaks the code and expects a refusal
 ```
 

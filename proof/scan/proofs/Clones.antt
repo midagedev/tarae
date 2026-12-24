@@ -1,0 +1,27 @@
+-- A clone of a table whose keys are cloned as they are has them in the same order.
+from Rattle.core.specs.Traits.Clone use AreClones, IsEquality, Relation
+from Rattle.core.specs.Traits.Cmp use Less, Ordering
+from Rattle.std.specs.Collections.BTree use Ascends, Each
+from RattleGenerated.Prelude use List, [], ◌∷◌, ◌≡◌
+from std.Path use subst, sym
+
+mod _ {K V : Type 0} (cmp : K → K → Ordering) {R : Relation K} {Whole : Relation (K × V)} (equal : IsEquality R)
+    (key : (x y : K × V) → Whole x y → R x.0 y.0) where
+  each_clone : (first other : K) (list clone : List (K × V)) → other ≡ first
+      → AreClones Whole list clone
+      → Each (λ (it : K × V). cmp first it.0 ≡ Less) list
+      → Each (λ (it : K × V). cmp other it.0 ≡ Less) clone
+  each_clone _ _ [] [] _ _ _ = tt
+  each_clone _ _ [] (_ ∷ _) _ never _ = absurd never
+  each_clone _ _ (_ ∷ _) [] _ never _ = absurd never
+  each_clone first other (x ∷ rest) (y ∷ clones) same (one, others) (less, above) =
+      (subst (λ it. cmp it y.0 ≡ Less) (sym same)
+          (subst (λ it. cmp first it ≡ Less) (sym (equal x.0 y.0 (key x y one))) less),
+        each_clone first other rest clones same others above)
+
+  pub clones_ascend : (list clone : List (K × V)) → AreClones Whole list clone → Ascends cmp list → Ascends cmp clone
+  clones_ascend [] [] _ _ = tt
+  clones_ascend [] (_ ∷ _) never _ = absurd never
+  clones_ascend (_ ∷ _) [] never _ = absurd never
+  clones_ascend (x ∷ rest) (y ∷ clones) (one, others) (each, ascends) =
+      (each_clone x.0 y.0 rest clones (equal x.0 y.0 (key x y one)) others each, clones_ascend rest clones others ascends)

@@ -1,0 +1,24 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.scan.crate.given use impl-ScanState-color_query-given, percent_decoded-given, split-given
+from Rattle.scan.specs use Heard, decoded, is_in
+from RattleGenerated.Prelude use drop, false, length, take, ◌++◌, ◌-◌, ◌≡◌, ◌≤◌
+
+abbrev pub split {𝓁} : split-given {𝓁, _}
+split = record {
+  loop-at = λ now. (now.at ≤ length now.args.text.now) × (is_in 59 (take now.at now.args.text.now) ≡ false);
+  loop-at-measure = λ now. length now.text - now.at;
+}
+
+abbrev pub percent_decoded {𝓁} : percent_decoded-given {𝓁, _}
+percent_decoded = record {
+  loop-at = λ now. (now.at ≤ length now.args.bytes.now)
+      × (now.out ++ decoded (drop now.at now.args.bytes.now) ≡ decoded now.args.bytes.now);
+  loop-at-measure = λ now. length now.bytes - now.at;
+}
+
+abbrev pub impl-ScanState-color_query {𝓁} : impl-ScanState-color_query-given {𝓁, _}
+impl-ScanState-color_query = record {
+  loop-number = λ now. Heard now.args.sink.old now.sink.old;
+}

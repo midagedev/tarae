@@ -1,0 +1,30 @@
+# FUNCTION: FROM @@ TO, one place of the code and what comes instead. tools/prove.py --broken expects a refusal.
+split: text[at] == b';' @@ text[at] == b':'
+split: &text[at + 1..] @@ &text[at..]
+path_of: "://" @@ ":/"
+path_of: rest.find('/') @@ rest.find('.')
+path_of: path.starts_with('/') @@ path.starts_with('.')
+percent_decoded: high * 16 + low @@ low * 16 + high
+percent_decoded: at += 3; @@ at += 2;
+percent_decoded: hex_at(bytes, at + 2) @@ hex_at(bytes, at + 1)
+percent_decoded: at += 1; @@ at += 2;
+hex_at: to_digit(16) @@ to_digit(10)
+reply: if self.live { @@ self.out.push(Effect::Reply(Vec::new())); if self.live {
+reply_osc: self.reply(format!("\x1b]{text}{end}").into_bytes()); @@ self.out.push(Effect::Reply(format!("\x1b]{text}{end}").into_bytes()));
+new: title_stack: Vec::new() @@ title_stack: vec![String::new()]
+announce_status: Effect::Status(status) @@ Effect::Reply(Vec::new())
+announce_status: out.push( @@ out.insert(0, 
+set_title: out.push( @@ out.insert(0, 
+token: sink.live && self.images @@ self.images
+token: sink.live || !query @@ sink.live || query
+token: | Deferred::KittyKeyboard @@
+token: Token::Escape { .. } => None @@ Token::Escape { .. } => Some(Deferred::Graphics)
+color_query: if param == b"?" { @@ if param == b"?" { sink.out.push(Effect::Reply(param.to_vec()));
+prompt_mark: sink.out.push(Effect::PromptMark(mark)); @@ sink.out.clear(); sink.out.push(Effect::PromptMark(mark));
+osc: if sink.live @@ if !sink.live
+osc: Osc7501::Report => self.announce_status(sink.out) @@ Osc7501::Report => { sink.out.clear(); self.announce_status(sink.out) }
+csi: self.title_stack.len() == MAX_TITLE_STACK @@ self.title_stack.len() > MAX_TITLE_STACK
+csi: Some(Deferred::KittyKeyboard) @@ Some(Deferred::Graphics)
+csi: sink.reply(b"\x1b[0n".to_vec()) @@ { sink.out.push(Effect::Resume(Vec::new())); sink.reply(b"\x1b[0n".to_vec()) }
+escape: self.title_stack.clear(); @@
+escape: b'8' => Some(Deferred::ModesMayHaveChanged) @@ b'8' => Some(Deferred::KittyKeyboard)
