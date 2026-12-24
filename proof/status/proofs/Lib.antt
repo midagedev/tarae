@@ -2,7 +2,6 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Answers
-pub mod Beneath
 pub mod Checkpoints
 pub mod Keys
 pub mod Nearest
@@ -15,32 +14,28 @@ pub mod TableInsert
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.status.crate.needs use
     impl-StatusTable-aggregate-loop-id-preserved-goal, impl-StatusTable-aggregate-returns-goal,
-    impl-StatusTable-clear-returns-goal, impl-StatusTable-decider-loop-id-preserved-goal,
+    impl-StatusTable-decider-loop-id-preserved-goal,
     impl-StatusTable-decider-returns-goal, impl-StatusTable-inherited_app-loop-self-init-goal,
     impl-StatusTable-inherited_app-loop-self-preserved-goal, impl-StatusTable-prompt_mark-returns-goal,
-    impl-StatusTable-restore-loop-id-preserved-goal, impl-StatusTable-restore-returns-goal, is_beneath-returns-goal
+    impl-StatusTable-restore-loop-id-preserved-goal, impl-StatusTable-restore-returns-goal
 from Rattle.status.crate.closures use
     impl-StatusTable-aggregate-closure-1-FnOnce-members, impl-StatusTable-aggregate-closure-2-FnOnce-members,
     impl-StatusTable-aggregate-closure-3-FnOnce-members, impl-StatusTable-aggregate-closure-4-FnOnce-members,
-    impl-StatusTable-clear-closure-1-FnMut-members, impl-StatusTable-inherited_app-closure-2-FnOnce-members,
+    impl-StatusTable-inherited_app-closure-2-FnOnce-members,
     impl-StatusTable-prompt_mark-closure-1-FnMut-members
 from Rattle.status.crate.proofs.Answers use answered, as_report, reported_first
-from Rattle.status.crate.proofs.Beneath use next_byte, starts_not, starts_otherwise, starts_so, too_short
 from Rattle.status.crate.proofs.Keys use next_put, records_ascend, sifted, tasks_ascend
-from Rattle.core.specs.Lemmas.Unsafe.Elements use is_nil
 from Rattle.core.specs.Traits.Iterator use YieldsFirstBy
 from Rattle.status.crate.proofs.Nearest use at_first, walked
 from Rattle.status.crate.proofs.Options use chained, mapped
 from Rattle.status.crate.proofs.Ranks use better, found, nothing_left, skipped
 from Rattle.core.specs.Traits.Clone use same
-from Rattle.core.specs.Traits.Cmp use text_eq
 from Rattle.status.specs use
-    Entry, Task, answer, decides, inherited_app, is_beneath, is_going, named, only, rank, rank_of, recorded, seen,
+    Entry, Task, answer, decides, inherited_app, is_going, named, only, rank, rank_of, recorded, seen,
     seen as decider_seen, state_of, stated, taken_back, task_state,
     tasks_of, told, new_table
 from Rattle.std.specs.Collections.BTree use both_now, entries, seen as seen_one
-from RattleGenerated.Prelude use
-    Some, [], cond, eqb, false, inl, inr, length, not, refl, take, true, ℕ, ◌++◌, ◌+◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌
+from RattleGenerated.Prelude use Some, [], cond, inl, inr, length, not, refl, ◌++◌, ◌+◌, ◌∷◌, ◌≡◌
 from std.List use append-nil
 from std.Option use none
 from std.Path use ap, subst, sym, ◌∙◌
@@ -90,51 +85,6 @@ impl-StatusTable-decider-returns known =
     sym (nothing_left known.loop-id.lowest (seen known.loop-id.best))
       ∙ ap (λ list. found known.loop-id.lowest list (seen known.loop-id.best)) (sym nothing)
       ∙ known.loop-id.invariant
-
-pub is_beneath-returns {𝓁} : is_beneath-returns-goal {𝓁}
-is_beneath-returns known = elim known.after-if-len-len.branch [
-  | inl way ↦
-      let starts = starts_so known.args.key.now known.args.id.now way.starts_with.result way.starts_with.ensures.value
-        way.if-starts_with.is in
-      let below = next_byte known.args.key.now known.args.id.now way.element-value.value starts
-        (grind only (way.element-value.is, way.as_bytes.ensures.same, way.len-then-starts_with.ensures.value)) in
-      grind only (below, way.value-is, way.if-as_bytes-eq47.is)
-  | inr way ↦ elim way.not-then-len-len.branch [
-    | inl short ↦
-        way.value-is ∙ sym (too_short known.args.key.now known.args.id.now
-          (omega only (short.if-len-len.is, known.len.ensures.value, known.len-2.ensures.value)))
-    | inr (inl other) ↦
-        way.value-is ∙ sym (starts_otherwise known.args.key.now known.args.id.now
-          (starts_not known.args.key.now known.args.id.now other.starts_with.result other.starts_with.ensures.value other.if-starts_with.is))
-    | inr (inr other) ↦
-        let starts = starts_so known.args.key.now known.args.id.now other.starts_with.result other.starts_with.ensures.value
-          other.if-starts_with.is in
-        let below = next_byte known.args.key.now known.args.id.now other.element-value.value starts
-          (grind only (other.element-value.is, other.as_bytes.ensures.same, other.len-then-starts_with.ensures.value)) in
-        grind only (below, way.value-is, other.if-as_bytes-eq47.is)
-  ]
-]
-
-pub impl-StatusTable-clear-returns {𝓁} : impl-StatusTable-clear-returns-goal {𝓁}
-impl-StatusTable-clear-returns known = elim known.if-is_empty.branch [
-  | inl way ↦
-      let empty : eqb (length known.args.id.now) 0 ≡ true = sym known.is_empty.ensures.value ∙ way.if-is_empty.is in
-      let none_left = way.self-records-is ∙ way.clear.ensures.value in
-      known.end-self ∙ (λ i. record known.args.self.old {
-        records = (none_left ∙ ap (λ it. cond it [] (only (λ entry.
-          not (text_eq entry.0 known.args.id.now || is_beneath entry.0 known.args.id.now)) known.args.self.old.records)) (sym empty)) i
-      })
-  | inr way ↦
-      let left = sifted (λ state it. (impl-StatusTable-clear-closure-1-FnMut-members {𝓁} (record {})).post state (record { now = it.now.0 }, record { now = it.now.1 }))
-        (λ entry. not (text_eq entry.0 known.args.id.now || is_beneath entry.0 known.args.id.now))
-        (record { id = record { now = known.args.id } })
-        (λ entry is_kept next given. grind_qf only given.lower) known.args.self.old.records way.borrow-retain.new way.retain.ensures.value in
-      let some : eqb (length known.args.id.now) 0 ≡ false = sym known.is_empty.ensures.value ∙ way.if-is_empty.is in
-      known.end-self ∙ (λ i. record known.args.self.old {
-        records = (way.self-records-is ∙ left ∙ ap (λ it. cond it [] (only (λ entry.
-          not (text_eq entry.0 known.args.id.now || is_beneath entry.0 known.args.id.now)) known.args.self.old.records)) (sym some)) i
-      })
-]
 
 pub impl-StatusTable-prompt_mark-returns {𝓁} : impl-StatusTable-prompt_mark-returns-goal {𝓁}
 impl-StatusTable-prompt_mark-returns known = elim known.match-mark.branch [

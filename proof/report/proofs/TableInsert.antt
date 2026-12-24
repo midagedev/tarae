@@ -1,0 +1,58 @@
+-- Finding a key and putting one in. The same in each crate that has `// shared table_insert`, but for the crate's name.
+from RattleGenerated.Prelude use ThisTarget
+from Rattle.core.specs.Lemmas.Traits.Calls use each_call
+from Rattle.core.specs.Sequences.Search use Finds
+from Rattle.core.specs.Traits.Cmp use reversed
+from Rattle.std.specs.Collections.BTree use Alters, Ascends, lookup
+from Rattle.report.crate.needs use
+    impl-Table-K-V-2-place-returns-clause-finds-goal, impl-Table-K-V-3-insert-invariant_of-self-goal,
+    impl-Table-K-V-3-insert-known-8, impl-Table-K-V-3-insert-returns-clause-old-goal,
+    impl-Table-K-V-3-insert-returns-clause-puts-goal
+from Rattle.report.crate.proofs.Table use in_order, inserts, replaces
+from RattleGenerated.Prelude use Some, inl, inr, refl, ◌≡◌
+from std.Path use ap, subst, sym, ◌∙◌
+
+mod _ ⦃this_target : ThisTarget⦄ where
+
+  pub impl-Table-K-V-2-place-returns-clause-finds {𝓁} : impl-Table-K-V-2-place-returns-clause-finds-goal {𝓁}
+  impl-Table-K-V-2-place-returns-clause-finds generics known =
+      let asks = generics.impl-Sought-Sought.asks known.args.key in
+      subst (λ list. Finds (λ it. reversed (asks it.0)) list known.binary_search_by.result) (known.deref.ensures.value ∙ sym known.fields_of-self.is)
+        (known.binary_search_by.ensures.finds (λ it. reversed (asks it.0))
+          (each_call _ (λ it. it ≡ record { key = record { now = known.args.key } }) _
+            (λ before argument result after same given.
+              (given.lower.end-value ∙ same,
+                given.lower.self-returns ∙ given.lower.reverse.ensures ∙ ap reversed given.lower.order.ensures
+                  ∙ ap (λ it. reversed (generics.impl-Sought-Sought.asks it.key.now argument.now.0)) same)) refl)
+          (in_order generics.K-Ord.cmp asks (generics.impl-Sought-Sought.agrees known.args.key) known.deref.result.now
+            (subst (Ascends generics.K-Ord.cmp) (sym known.deref.ensures.value) known.invariant_of-self.sorted.ascends)))
+
+  -- `insert` puts the entry into the list that its table then has.
+  filled {𝓁} : (generics : _) (known : impl-Table-K-V-3-insert-known-8 {𝓁} generics)
+      → (known.match-place.value ≡ lookup (generics.K-Ord.cmp known.args.key) known.args.self.old)
+        × Alters generics.K-Ord.cmp known.args.self.old known.match-place.self-all (generics.K-Ord.cmp known.args.key)
+            (Some (known.args.key, known.args.value)) (Some known.args.value)
+  filled generics known = elim known.match-place.branch [
+    | inl way ↦
+        let (found, puts) = replaces generics.K-Ord.total known.args.key known.place.ensures.valid.ascends known.place.ensures.finds
+          way.element-value.value known.args.value way.in-Ok.is
+          (grind_qf only (known.fields_of-self.is, way.deref_mut.ensures.before, way.element-value.is))
+          (grind_qf only (known.fields_of-self.is, way.self-all-is, way.deref_mut.ensures, way.end-value, way.replace.ensures)) in
+        (way.value-is ∙ ap Some way.replace.ensures.value ∙ sym found, puts)
+    | inr way ↦
+        let (missing, puts) = inserts generics.K-Ord.total known.args.key known.place.ensures.valid.ascends known.place.ensures.finds
+          known.args.value way.in-Err.is
+          (grind_qf only (known.fields_of-self.is, way.self-all-is, way.insert.ensures.value)) in
+        (way.value-is ∙ sym missing, puts)
+  ]
+
+  pub impl-Table-K-V-3-insert-invariant_of-self {𝓁} : impl-Table-K-V-3-insert-invariant_of-self-goal {𝓁}
+  impl-Table-K-V-3-insert-invariant_of-self generics known = record { sorted = (filled generics known.before).1.0.1 }
+
+  pub impl-Table-K-V-3-insert-returns-clause-old {𝓁} : impl-Table-K-V-3-insert-returns-clause-old-goal {𝓁}
+  impl-Table-K-V-3-insert-returns-clause-old generics known = (filled generics known.before).0
+
+  pub impl-Table-K-V-3-insert-returns-clause-puts {𝓁} : impl-Table-K-V-3-insert-returns-clause-puts-goal {𝓁}
+  impl-Table-K-V-3-insert-returns-clause-puts generics known =
+      subst (λ new. Alters generics.K-Ord.cmp known.args.self.old new (generics.K-Ord.cmp known.args.key)
+          (Some (known.args.key, known.args.value)) (Some known.args.value)) (sym known.end-self) (filled generics known.before).1

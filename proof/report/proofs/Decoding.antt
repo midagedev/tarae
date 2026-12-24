@@ -1,7 +1,7 @@
 -- What the decoder still gives, of the bits that it holds and the letters that are left.
 from Prim.Native.Nat use suc, zero
-from Rattle.base64.specs use trimmed
-from Rattle.base64.specs.Base64 use decoded, joined, six, sixes
+from Rattle.report.specs use trimmed
+from Rattle.report.specs.Base64 use decoded, joined, six, sixes
 from Rattle.core.specs.Text.Str.Pattern use EndIs, Matcher, Strips, StripsAll, another, drop_last, nothing
 from Rattle.core.specs.Text.Utf8 use IsLast
 from RattleGenerated.Prelude use

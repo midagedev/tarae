@@ -244,7 +244,15 @@ fn is_name(text: &str) -> bool {
 }
 
 fn is_id(text: &str) -> bool {
-    text.len() <= MAX_ID && text.split('/').count() <= MAX_DEPTH && text.split('/').all(is_name)
+    if text.len() > MAX_ID {
+        return false;
+    }
+    for (depth, name) in text.split('/').enumerate() {
+        if depth == MAX_DEPTH || !is_name(name) {
+            return false;
+        }
+    }
+    true
 }
 
 fn is_beneath(key: &str, id: &str) -> bool {
@@ -330,81 +338,111 @@ fn text_field(value: &str, max_encoded: usize, max_decoded: usize) -> Result<Str
     Ok(text)
 }
 
+/// What the body of one `OSC 7501 ; body ST` says.
+enum Said<'a> {
+    /// The `?` feature query.
+    Query,
+    /// `state=clear`, for this id.
+    Clear(&'a str),
+    /// The state of the task with this id.
+    Task(&'a str, TaskStatus),
+    /// Not a valid report.
+    Nothing,
+}
+
+/// A pair that is not `key=value` in the protocol's alphabet is skipped and the rest of the report still counts.
+fn read_pairs(body: &str) -> Vec<(&str, &str)> {
+    let mut pairs: Vec<(&str, &str)> = Vec::new();
+    for pair in body.split(':') {
+        let Some((key, value)) = pair.split_once('=') else {
+            continue;
+        };
+        let (key, value) = (key.trim(), value.trim());
+        let key_ok =
+            (1..=MAX_KEY).contains(&key.len()) && key.bytes().all(|byte| byte.is_ascii_lowercase());
+        if key_ok && value.bytes().all(is_value_byte) {
+            pairs.push((key, value));
+        }
+    }
+    pairs
+}
+
+/// Later pairs replace earlier ones.
+fn field<'a>(pairs: &[(&'a str, &'a str)], name: &str) -> Option<&'a str> {
+    pairs.iter().rev().find(|it| it.0 == name).map(|it| it.1)
+}
+
+/// Reads a report whole before the table is touched: a discarded report changes nothing.
+fn read_report(body: &[u8]) -> Said<'_> {
+    if body.len() > MAX_BODY {
+        return Said::Nothing;
+    }
+    let Ok(body) = std::str::from_utf8(body) else {
+        return Said::Nothing;
+    };
+    if body.trim() == "?" {
+        return Said::Query;
+    }
+    let pairs = read_pairs(body);
+    let id = field(&pairs, "id").unwrap_or("");
+    if !id.is_empty() && !is_id(id) {
+        return Said::Nothing;
+    }
+    let state = match field(&pairs, "state") {
+        Some("idle") => TaskState::Idle,
+        Some("working") => TaskState::Working,
+        Some("done") => TaskState::Done,
+        Some("blocked") => TaskState::Blocked,
+        Some("error") => TaskState::Error,
+        Some("clear") => return Said::Clear(id),
+        _ => return Said::Nothing,
+    };
+    let Ok(title) = field(&pairs, "title")
+        .map(|value| text_field(value, MAX_TITLE_ENCODED, MAX_TITLE))
+        .transpose()
+    else {
+        return Said::Nothing;
+    };
+    let Ok(message) = field(&pairs, "msg")
+        .map(|value| text_field(value, MAX_MSG_ENCODED, MAX_MSG))
+        .transpose()
+    else {
+        return Said::Nothing;
+    };
+    let kind = match field(&pairs, "kind") {
+        Some("permission") => Some(BlockedKind::Permission),
+        Some("question") => Some(BlockedKind::Question),
+        Some("auth") => Some(BlockedKind::Auth),
+        _ => None,
+    };
+    let progress = field(&pairs, "progress")
+        .and_then(|value| value.parse::<u8>().ok())
+        .filter(|value| *value <= 100);
+    let status = TaskStatus {
+        state,
+        kind: kind.filter(|_| state == TaskState::Blocked),
+        progress: progress.filter(|_| matches!(state, TaskState::Working | TaskState::Blocked)),
+        app: field(&pairs, "app")
+            .filter(|value| is_name(value))
+            .map(String::from),
+        title,
+        message,
+    };
+    Said::Task(id, status)
+}
+
 impl StatusTable {
     /// Applies the body of one `OSC 7501 ; body ST`.
     pub(crate) fn osc_7501(&mut self, body: &[u8]) -> Osc7501 {
-        if body.len() > MAX_BODY {
-            return Osc7501::Ignored;
-        }
-        let Ok(body) = std::str::from_utf8(body) else {
-            return Osc7501::Ignored;
-        };
-        if body.trim() == "?" {
-            return Osc7501::Query;
-        }
-        // Later pairs replace earlier ones; a pair that is not `key=value` in the protocol's alphabet is skipped
-        // and the rest of the report still counts.
-        let mut pairs: Vec<(&str, &str)> = Vec::new();
-        for pair in body.split(':') {
-            let Some((key, value)) = pair.split_once('=') else {
-                continue;
-            };
-            let (key, value) = (key.trim(), value.trim());
-            let key_ok = (1..=MAX_KEY).contains(&key.len())
-                && key.bytes().all(|byte| byte.is_ascii_lowercase());
-            if key_ok && value.bytes().all(is_value_byte) {
-                pairs.push((key, value));
-            }
-        }
-        let field = |name: &str| pairs.iter().rev().find(|it| it.0 == name).map(|it| it.1);
-        let id = field("id").unwrap_or("");
-        if !id.is_empty() && !is_id(id) {
-            return Osc7501::Ignored;
-        }
-        let state = match field("state") {
-            Some("idle") => TaskState::Idle,
-            Some("working") => TaskState::Working,
-            Some("done") => TaskState::Done,
-            Some("blocked") => TaskState::Blocked,
-            Some("error") => TaskState::Error,
-            Some("clear") => {
+        let (id, status) = match read_report(body) {
+            Said::Nothing => return Osc7501::Ignored,
+            Said::Query => return Osc7501::Query,
+            Said::Clear(id) => {
                 self.seen_7501 = true;
                 self.clear(id);
                 return Osc7501::Report;
             }
-            _ => return Osc7501::Ignored,
-        };
-        // Every field is checked before the table is touched: a discarded report changes nothing.
-        let Ok(title) = field("title")
-            .map(|value| text_field(value, MAX_TITLE_ENCODED, MAX_TITLE))
-            .transpose()
-        else {
-            return Osc7501::Ignored;
-        };
-        let Ok(message) = field("msg")
-            .map(|value| text_field(value, MAX_MSG_ENCODED, MAX_MSG))
-            .transpose()
-        else {
-            return Osc7501::Ignored;
-        };
-        let kind = match field("kind") {
-            Some("permission") => Some(BlockedKind::Permission),
-            Some("question") => Some(BlockedKind::Question),
-            Some("auth") => Some(BlockedKind::Auth),
-            _ => None,
-        };
-        let progress = field("progress")
-            .and_then(|value| value.parse::<u8>().ok())
-            .filter(|value| *value <= 100);
-        let status = TaskStatus {
-            state,
-            kind: kind.filter(|_| state == TaskState::Blocked),
-            progress: progress.filter(|_| matches!(state, TaskState::Working | TaskState::Blocked)),
-            app: field("app")
-                .filter(|value| is_name(value))
-                .map(str::to_owned),
-            title,
-            message,
+            Said::Task(id, status) => (id, status),
         };
         self.seen_7501 = true;
         self.clock += 1;
@@ -416,17 +454,25 @@ impl StatusTable {
                 updated: self.clock,
             },
         );
-        if self.records.len() > MAX_RECORDS {
-            let oldest = self
-                .records
-                .iter()
-                .min_by_key(|(_, record)| record.updated)
-                .map(|(id, _)| id.clone());
-            if let Some(oldest) = oldest {
-                self.records.remove(&oldest);
-            }
+        if self.records.len() > MAX_RECORDS
+            && let Some(oldest) = self.oldest()
+        {
+            self.records.remove(&oldest);
         }
         Osc7501::Report
+    }
+
+    /// The id of the record that was updated the longest ago.
+    fn oldest(&self) -> Option<String> {
+        let mut best = None;
+        let mut lowest = u64::MAX;
+        for (id, record) in self.records.iter() {
+            if best.is_none() || record.updated < lowest {
+                lowest = record.updated;
+                best = Some(id);
+            }
+        }
+        best.cloned()
     }
 
     /// `clear` removes the record and every record beneath it; on the root, every record.

@@ -1,16 +1,13 @@
 -- What the walks over a table's records come to: what `retain` leaves, and a map that is made in the order of the keys.
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Prim.Native.Nat use ℕ, ◌+◌
 from Rattle.alloc.specs.Vec use Retains
-from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
 from Rattle.core.specs.Lemmas.Traits.Cmp use flipped, text_total
-from Rattle.core.specs.Traits.Cmp use Less, Ordering, text_cmp, text_eq
-from Rattle.status.specs use Entry, Task, is_beneath, only, recorded, tasks_of
-from Rattle.status.types use Record, TaskStatus
+from Rattle.core.specs.Traits.Cmp use Less, text_cmp
+from Rattle.status.specs use Entry, Task, only, recorded, tasks_of
 from Rattle.std.specs.Collections.BTree use Ascends, Each, altered, pick
-from RattleGenerated.Prelude use Bool, List, Option, Some, [], cond, false, refl, true, ◌++◌, ◌∷◌, ◌≡◌
+from RattleGenerated.Prelude use Bool, List, Some, [], cond, refl, ◌++◌, ◌∷◌, ◌≡◌
 from RattleOwnership.References use RefValue
 from std.List use append_assoc
-from std.Option use none
 from std.Path use ap, subst, sym, ◌∙◌
 
 -- A closure that only looks at each entry leaves those that it keeps, as they were and in order.

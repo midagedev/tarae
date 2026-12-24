@@ -51,8 +51,9 @@ impl Params<'_> {
 #[derive(Default, Drop)]
 // item tarae-vt/src/status.rs StatusTable
 
-// Stand-ins, not the code: what a table makes of a report is proved in proof/status or not at all. They promise
-// nothing, so what is proved here holds for whatever these four do, as long as they end and don't panic.
+// Stand-ins, not the code: what these do is proved in proof/report, the first, and in proof/status, the others. They promise
+// nothing, so what is proved here holds for whatever these four do, as long as they end and don't panic. That they do is
+// proved there too, of `osc_7501` for a table that took fewer than 2^64 - 1 reports.
 impl StatusTable {
     fn osc_7501(&mut self, _body: &[u8]) -> Osc7501 {
         Osc7501::Ignored

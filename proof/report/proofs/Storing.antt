@@ -1,0 +1,197 @@
+-- What storing a record, dropping the oldest and clearing do to the list of the records.
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
+from Rattle.core.specs.Lemmas.Traits.Cmp use by_ordering, equals_itself, list_total, nat_total
+from Rattle.core.specs.Traits.Cmp use Equal, IsTotalOrder, is_eq, text_cmp, text_eq
+from Rattle.report.specs use StatusTable, Entry, IsEntrySound, IsSound, IsStatusSound, IsTaskId, Stores, find
+from Rattle.report.types use Record, TaskStatus
+from Rattle.std.specs.Collections.BTree use Ascends, Each, altered, lookup
+from Rattle.std.specs.Lemmas.Ordered use lookup-inserted, lookup-removed
+from RattleGenerated.Prelude use
+    Bool, List, None, Some, [], cond, false, inl, inr, length, refl, true, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub order : IsTotalOrder text_cmp
+order = list_total nat_total
+
+pub same_key : (x y : List ℕ) → text_cmp x y ≡ Equal → x ≡ y
+same_key x y tie = (text_eq-eq x y).0 (ap is_eq tie)
+
+differs : (x y : List ℕ) → x ≢ y → text_eq x y ≡ false
+differs x y not_same = by_test (text_eq x y) refl
+  where
+    by_test : (is : Bool) → text_eq x y ≡ is → text_eq x y ≡ false
+    by_test false is = is
+    by_test true is = absurd (not_same ((text_eq-eq x y).0 is))
+
+pub weaker : {P Q : Entry → Type 0} (list : List Entry) → ((it : Entry) → P it → Q it) → Each P list → Each Q list
+weaker [] _ _ = tt
+weaker (first ∷ rest) so all = (so first all.0, weaker rest so all.1)
+
+abbrev pub stored : List ℕ → Record → List Entry → List Entry
+stored id said list = altered (text_cmp id) (Some (id, said)) (Some said) list
+
+abbrev pub dropped : List ℕ → List Entry → List Entry
+dropped id list = altered (text_cmp id) None None list
+
+pub each_stored : {P : Entry → Type 0} (id : List ℕ) (said : Record) (list : List Entry)
+    → P (id, said) → Each P list → Each P (stored id said list)
+each_stored id said [] new _ = (new, tt)
+each_stored {P} id said (first ∷ rest) new all =
+    by_ordering (text_cmp id first.0)
+      (λ is. rw is ((new, (all.0, all.1))))
+      (λ is. rw is ((subst (λ key. P (key, said)) (same_key id first.0 is) new, all.1)))
+      (λ is. rw is ((all.0, each_stored id said rest new all.1)))
+
+pub each_dropped : {P : Entry → Type 0} (id : List ℕ) (list : List Entry) → Each P list → Each P (dropped id list)
+each_dropped id [] _ = tt
+each_dropped id (first ∷ rest) all =
+    by_ordering (text_cmp id first.0)
+      (λ is. rw is all)
+      (λ is. rw is all.1)
+      (λ is. rw is ((all.0, each_dropped id rest all.1)))
+
+pub each_before : {P : Entry → Type 0} (id : List ℕ) (said : Record) (list : List Entry)
+    → lookup (text_cmp id) list ≡ None → Each P (stored id said list) → Each P list
+each_before id said [] _ _ = tt
+each_before {P} id said (first ∷ rest) absent all =
+    by_ordering (text_cmp id first.0)
+      (λ is. (subst (Each P) (put_first is) all).1)
+      (λ is. absurd (grind only (is, absent)))
+      (λ is. let later : Each P (first ∷ stored id said rest) = subst (Each P) (put_later is) all in
+        (later.0, each_before id said rest (grind only (is, absent)) later.1))
+  where
+    put_first : text_cmp id first.0 ≡ Rattle.core.specs.Traits.Cmp.Less
+        → stored id said (first ∷ rest) ≡ (id, said) ∷ (first ∷ rest)
+    put_first is = rw is refl
+    put_later : text_cmp id first.0 ≡ Rattle.core.specs.Traits.Cmp.Greater
+        → stored id said (first ∷ rest) ≡ first ∷ stored id said rest
+    put_later is = rw is refl
+
+pub new_length : (id : List ℕ) (said : Record) (list : List Entry)
+    → (length (stored id said list) ≡ length list)
+      ⊎ ((lookup (text_cmp id) list ≡ None) × (length (stored id said list) ≡ length list + 1))
+new_length id said [] = inr (refl, refl)
+new_length id said (first ∷ rest) =
+    by_ordering (text_cmp id first.0)
+      (λ is. inr (rw is refl, rw is grind))
+      (λ is. inl (rw is refl))
+      (λ is. elim (new_length id said rest) [
+        | inl same ↦ inl (rw is (grind only same))
+        | inr more ↦ inr (rw is more.0, rw is (grind only more.1))
+      ])
+
+pub less_length : (id : List ℕ) (said : Record) (list : List Entry)
+    → lookup (text_cmp id) list ≡ Some said → length (dropped id list) + 1 ≡ length list
+less_length id said [] found = absurd (cc only found)
+less_length id said (first ∷ rest) found =
+    by_ordering (text_cmp id first.0)
+      (λ is. absurd (grind only (is, found)))
+      (λ is. rw is grind)
+      (λ is. let before = less_length id said rest (grind only (is, found)) in rw is (grind only before))
+
+-- ---- What a report's state does to the list
+
+pub itself : (id : List ℕ) (said : Record) (list : List Entry) → Ascends text_cmp list
+    → lookup (text_cmp id) (stored id said list) ≡ Some said
+itself id said list ascends =
+    lookup-inserted order id said id list ascends
+      ∙ ap (λ is. cond is (Some said) (lookup (text_cmp id) list)) (ap is_eq (equals_itself order id))
+
+pub others : (id : List ℕ) (said : Record) (other : List ℕ) (list : List Entry) → Ascends text_cmp list → other ≢ id
+    → lookup (text_cmp other) (stored id said list) ≡ lookup (text_cmp other) list
+others id said other list ascends apart =
+    lookup-inserted order id said other list ascends
+      ∙ ap (λ is. cond is (Some said) (lookup (text_cmp other) list)) (differs other id apart)
+
+pub others_stay : (id other : List ℕ) (list : List Entry) → Ascends text_cmp list → other ≢ id
+    → lookup (text_cmp other) (dropped id list) ≡ lookup (text_cmp other) list
+others_stay id other list ascends apart =
+    lookup-removed order id other list ascends
+      ∙ ap (λ is. cond is None (lookup (text_cmp other) list)) (differs other id apart)
+
+pub is_gone : (id : List ℕ) (list : List Entry) → Ascends text_cmp list → lookup (text_cmp id) (dropped id list) ≡ None
+is_gone id list ascends =
+    lookup-removed order id id list ascends
+      ∙ ap (λ is. cond is None (lookup (text_cmp id) list)) (ap is_eq (equals_itself order id))
+
+abbrev Older : ℕ → Entry → Type 0
+Older clock entry = entry.1.updated ≤ clock
+
+-- The new record is never the oldest one.
+not_new : (list : List Entry) (clock : ℕ) → length list ≡ 256
+    → Each (IsEntrySound clock) list → Each (λ (it : Entry). clock + 1 ≤ it.1.updated) list → ⊥
+not_new [] _ full _ _ = absurd (grind only full)
+not_new (first ∷ _) clock _ sound newer = absurd (omega only (sound.0.1, newer.0))
+
+-- A record is stored in a table that is sound.
+mod _ (old new : StatusTable) (id : List ℕ) (status : TaskStatus) (list : List Entry)
+    (is : list ≡ stored id (record { status = status; updated = old.clock + 1 }) old.records)
+    (valid : Ascends text_cmp old.records) (still : Ascends text_cmp list)
+    (sound : IsSound old) where
+  abbrev said : Record
+  said = record { status = status; updated = old.clock + 1 }
+
+  found_new : lookup (text_cmp id) list ≡ Some said
+  found_new = ap (lookup (text_cmp id)) is ∙ itself id said old.records valid
+
+  found_others : (other : List ℕ) → other ≢ id → lookup (text_cmp other) list ≡ find other old
+  found_others other apart = ap (lookup (text_cmp other)) is ∙ others id said other old.records valid apart
+
+  all_sound : IsTaskId id → IsStatusSound status → Each (IsEntrySound (old.clock + 1)) list
+  all_sound good fits =
+      subst (Each (IsEntrySound (old.clock + 1))) (sym is)
+        (each_stored id said old.records (good, (omega), fits)
+          (weaker old.records (λ it one. (one.0, (omega only one.1), one.2)) sound.1))
+
+  mod _ (clock : new.clock ≡ old.clock + 1) where
+    pub stores_with_room : new.records ≡ list → Stores id status old new
+    stores_with_room same =
+        (ap (lookup (text_cmp id)) same ∙ found_new
+            ∙ ap (λ n. Some (record { status = status; updated = n })) (sym clock),
+          inl (λ other apart. ap (lookup (text_cmp other)) same ∙ found_others other apart))
+
+    pub sound_with_room : new.records ≡ list → length list ≤ 256 → IsTaskId id → IsStatusSound status → IsSound new
+    sound_with_room same few good fits =
+        (subst (λ it. length it ≤ 256) (sym same) few,
+          subst (λ n. Each (IsEntrySound n) new.records) (sym clock)
+            (subst (Each (IsEntrySound (old.clock + 1))) (sym same) (all_sound good fits)))
+
+    mod _ (gone : List ℕ) (oldest : Record) (many : 256 < length list)
+        (has : lookup (text_cmp gone) list ≡ Some oldest)
+        (least : Each (λ (it : Entry). oldest.updated ≤ it.1.updated) list)
+        (same : new.records ≡ dropped gone list) where
+      is_new : (lookup (text_cmp id) old.records ≡ None) × (length old.records ≡ 256) × (length list ≡ 257)
+      is_new = elim (new_length id said old.records) [
+        | inl stays ↦ absurd (omega only (stays, ap length is, many, sound.0))
+        | inr more ↦ (more.0, (omega only (more.1, ap length is, many, sound.0)),
+            (omega only (more.1, ap length is, many, sound.0)))
+      ]
+
+      least_before : Each (λ (it : Entry). oldest.updated ≤ it.1.updated) old.records
+      least_before = each_before id said old.records is_new.0
+        (subst (Each (λ (it : Entry). oldest.updated ≤ it.1.updated)) is least)
+
+      apart : gone ≢ id
+      apart one =
+          let both : Some oldest ≡ Some said = sym has ∙ ap (λ key. lookup (text_cmp key) list) one ∙ found_new in
+          let when : oldest.updated ≡ old.clock + 1 =
+            ap (λ it. elim it [ Some record_ ↦ record_.updated | None ↦ 0 ]) both in
+          not_new old.records old.clock is_new.1 sound.1
+            (subst (λ n. Each (λ (it : Entry). n ≤ it.1.updated) old.records) when least_before)
+
+      pub stores_when_full : Stores id status old new
+      stores_when_full =
+          (ap (lookup (text_cmp id)) same ∙ others_stay gone id list still (λ one. apart (sym one)) ∙ found_new
+              ∙ ap (λ n. Some (record { status = status; updated = n })) (sym clock),
+            inr (gone, oldest, apart, sym (found_others gone apart) ∙ has, least_before, is_new.1, is_new.0,
+              ap (lookup (text_cmp gone)) same ∙ is_gone gone list still,
+              λ other neither. ap (lookup (text_cmp other)) same
+                ∙ others_stay gone other list still (λ one. neither (inr one))
+                ∙ found_others other (λ one. neither (inl one))))
+
+      pub sound_when_full : IsTaskId id → IsStatusSound status → IsSound new
+      sound_when_full good fits =
+          (subst (λ it. length it ≤ 256) (sym same) (omega only (less_length gone oldest list has, is_new.2)),
+            subst (λ n. Each (IsEntrySound n) new.records) (sym clock)
+              (subst (Each (IsEntrySound (old.clock + 1))) (sym same) (each_dropped gone list (all_sound good fits))))

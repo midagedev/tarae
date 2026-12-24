@@ -1,0 +1,105 @@
+//! What a program's report of OSC 7501 makes of the table of its tasks: any program can write anything there.
+
+#![total]
+#![targets("aarch64-macos", "x86_64-linux")]
+
+// shared keep
+
+// shared Base64
+// shared Field
+// shared only
+
+// item tarae-vt/src/status.rs MAX_BODY
+// item tarae-vt/src/status.rs MAX_KEY
+// item tarae-vt/src/status.rs MAX_ID
+// item tarae-vt/src/status.rs MAX_SEGMENT
+// item tarae-vt/src/status.rs MAX_DEPTH
+// item tarae-vt/src/status.rs MAX_TITLE_ENCODED
+// item tarae-vt/src/status.rs MAX_TITLE
+// item tarae-vt/src/status.rs MAX_MSG_ENCODED
+// item tarae-vt/src/status.rs MAX_MSG
+// item tarae-vt/src/status.rs MAX_RECORDS
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+// item tarae-vt/src/status.rs TaskState
+
+#[derive(Clone, Copy)]
+// item tarae-vt/src/status.rs BlockedKind
+
+#[derive(Drop)]
+// item tarae-vt/src/status.rs TaskStatus
+
+#[derive(Drop)]
+// item tarae-vt/src/status.rs Record
+
+#[derive(Drop)]
+// item tarae-vt/src/status.rs StatusTable
+
+#[derive(Drop)]
+// item tarae-vt/src/status.rs Osc7501
+
+#[derive(Drop)]
+// item tarae-vt/src/status.rs Said
+
+fn is_name_byte(byte: u8) -> bool
+    ensures { result ≡ specs.is_name_byte byte }
+// body tarae-vt/src/status.rs
+
+fn is_name(text: &str) -> bool
+    ensures { result ≡ specs.is_name text.now }
+// body tarae-vt/src/status.rs
+
+fn is_id(text: &str) -> bool
+    ensures { result ≡ specs.is_id text.now }
+// body tarae-vt/src/status.rs
+
+fn is_value_byte(byte: u8) -> bool
+    ensures { result ≡ specs.is_value_byte byte }
+// body tarae-vt/src/status.rs
+
+fn base64(text: &str) -> Option<Vec<u8>>
+    ensures { result ≡ specs.read text.now }
+// body tarae-vt/src/status.rs
+
+fn text_field(value: &str, max_encoded: usize, max_decoded: usize) -> Result<String, ()>
+    ensures { result ≡ specs.field value.now max_encoded max_decoded }
+// body tarae-vt/src/status.rs
+
+fn read_pairs(body: &str) -> Vec<(&str, &str)>
+    ensures { specs.Collects (specs.cut 0x3a body.now) result }
+// body tarae-vt/src/status.rs
+
+fn field<'a>(pairs: &[(&'a str, &'a str)], name: &str) -> Option<&'a str>
+    ensures { specs.text_of result ≡ specs.last_of name.now pairs.now }
+// body tarae-vt/src/status.rs
+
+fn read_report(body: &[u8]) -> Said<'_>
+    ensures { specs.IsReport body.now result }
+// body tarae-vt/src/status.rs
+
+fn is_beneath(key: &str, id: &str) -> bool
+    ensures { result ≡ specs.is_beneath key.now id.now }
+// body tarae-vt/src/status.rs
+
+impl StatusTable {
+    pub(crate) fn osc_7501(&mut self, body: &[u8]) -> Osc7501
+        requires { self.old.clock + 1 < 2 ^ 64 }
+        ensures applies {
+            (said : _) × specs.IsReport body.now said × specs.Applies said self.old self.new result
+        }
+        ensures sound { specs.IsSound self.old → specs.IsSound self.new }
+    // body tarae-vt/src/status.rs
+
+    fn oldest(&self) -> Option<String>
+        ensures { specs.IsOldest self.now result }
+    // body tarae-vt/src/status.rs
+
+    fn clear(&mut self, id: &str)
+        ensures { self.new ≡ specs.cleared id.now self.old }
+    // body tarae-vt/src/status.rs
+}
+
+// shared table
+// shared table_insert
+// shared table_get
+// shared table_remove

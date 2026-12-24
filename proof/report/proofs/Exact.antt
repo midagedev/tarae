@@ -1,0 +1,286 @@
+-- A body is one report only: what `IsReport` says of it leaves nothing open.
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Lemmas.Text.Utf8 use encode_length, first_once, last_once
+from Rattle.core.specs.Text.Char use is_whitespace
+from Rattle.core.specs.Text.Str.Pattern use EndIs, Matcher, Strips, StripsAll, Trims, another, drop_last, nothing
+from Rattle.core.specs.Text.Utf8 use IsFirst, IsLast, encode
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.report.specs use
+    Collects, HasNo, IsApp, IsBadText, IsFor, IsKind, IsProgress, IsReport, IsStatus, IsTaskId, IsText, IsWrong,
+    Pairs, Reads, Splits, app_key, clear_word, cut, is_pair, kind_key, kind_word, last_of, msg_key, progress_key,
+    state_key, title_key, word
+from Rattle.report.types use
+    Auth, Blocked, BlockedKind, Clear, Done, Error, Idle, Nothing, Permission, Query, Question, Said, Task,
+    TaskState, TaskStatus, Working
+from RattleGenerated.Prelude use
+    List, None, Option, Some, [], cond, drop, inl, inr, length, refl, true, ◌++◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from RattleOwnership.References use RefValue
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Trimming leaves one text
+
+mod _ (matches : Matcher) (cut_off : ℕ → List ℕ → List ℕ)
+    (once : (text : List ℕ) (one two : ℕ) → matches text (Some one) → matches text (Some two) → one ≡ two)
+    (stuck : (text : List ℕ) (len : ℕ) → matches text None ⊎ matches text (Some 0) → matches text (Some len) → ⊥) where
+  -- The first step of a way, if it has one.
+  opened : (whole rest : List ℕ) → Strips matches cut_off whole rest
+      → (rest ≡ whole)
+        ⊎ ((len : ℕ) × matches whole (Some len) × Strips matches cut_off (cut_off len whole) rest)
+  opened whole _ nothing = inl refl
+  opened whole _ (another text len strips found) = elim (opened whole text strips) [
+    | inl same ↦ inr (len, subst (λ it. matches it (Some len)) same found,
+        subst (λ it. Strips matches cut_off (cut_off len whole) (cut_off len it)) (sym same) nothing)
+    | inr (first, begun, later) ↦ inr (first, begun, another text len later found)
+  ]
+
+  -- Of two ways from the same text one goes on where the other stops.
+  in_line : (whole one two : List ℕ) → Strips matches cut_off whole one → Strips matches cut_off whole two
+      → Strips matches cut_off one two ⊎ Strips matches cut_off two one
+  in_line whole _ two nothing other = inl other
+  in_line whole _ two (another text len strips found) other = elim (in_line whole text two strips other) [
+    | inl on ↦ elim (opened text two on) [
+      | inl same ↦ inr (subst (λ it. Strips matches cut_off two (cut_off len it)) same
+          (another two len nothing (subst (λ it. matches it (Some len)) (sym same) found)))
+      | inr (first, begun, later) ↦
+          inl (subst (λ n. Strips matches cut_off (cut_off n text) two) (once text first len begun found) later)
+    ]
+    | inr back ↦ inr (another text len back found)
+  ]
+
+  one_rest : (whole one two : List ℕ) → StripsAll matches cut_off whole one → StripsAll matches cut_off whole two → one ≡ two
+  one_rest whole one two (first, ends) (second, also) = elim (in_line whole one two first second) [
+    | inl on ↦ elim (opened one two on) [
+      | inl same ↦ sym same
+      | inr (len, found, _) ↦ absurd (stuck one len ends found)
+    ]
+    | inr back ↦ elim (opened two one back) [
+      | inl same ↦ same
+      | inr (len, found, _) ↦ absurd (stuck two len also found)
+    ]
+  ]
+
+mod _ (IsSought : ℕ → Type 0) where
+  first_len : (text : List ℕ) (one two : ℕ) → EndIs IsFirst IsSought text (Some one) → EndIs IsFirst IsSought text (Some two)
+      → one ≡ two
+  first_len text one two (c, rest, first, _, is) (other, others, second, _, also) =
+      is ∙ ap (λ c. length (encode c)) (first_once c other rest others first second).0 ∙ sym also
+
+  first_stuck : (text : List ℕ) (len : ℕ) → EndIs IsFirst IsSought text None ⊎ EndIs IsFirst IsSought text (Some 0)
+      → EndIs IsFirst IsSought text (Some len) → ⊥
+  first_stuck text len (inl none) (c, rest, first, sought, _) = none c rest first sought
+  first_stuck text len (inr (c, _, _, _, is)) _ = omega only (is, (encode_length c).0)
+
+  last_len : (text : List ℕ) (one two : ℕ) → EndIs IsLast IsSought text (Some one) → EndIs IsLast IsSought text (Some two)
+      → one ≡ two
+  last_len text one two (c, rest, first, _, is) (other, others, second, _, also) =
+      is ∙ ap (λ c. length (encode c)) (last_once c other rest others first second).0 ∙ sym also
+
+  last_stuck : (text : List ℕ) (len : ℕ) → EndIs IsLast IsSought text None ⊎ EndIs IsLast IsSought text (Some 0)
+      → EndIs IsLast IsSought text (Some len) → ⊥
+  last_stuck text len (inl none) (c, rest, first, sought, _) = none c rest first sought
+  last_stuck text len (inr (c, _, _, _, is)) _ = omega only (is, (encode_length c).0)
+
+pub one_trim : (whole one two : List ℕ) → Trims is_whitespace whole one → Trims is_whitespace whole two → one ≡ two
+one_trim whole one two (middle, first, second) (other, third, fourth) =
+    let IsSpace : ℕ → Type 0 = λ c. is_whitespace c ≡ true in
+    let same : middle ≡ other =
+      one_rest (EndIs IsFirst IsSpace) drop (first_len IsSpace) (first_stuck IsSpace) whole middle other first third in
+    one_rest (EndIs IsLast IsSpace) drop_last (last_len IsSpace) (last_stuck IsSpace) other one two
+      (subst (λ it. StripsAll (EndIs IsLast IsSpace) drop_last it one) same second) fourth
+
+-- ---- The pairs
+
+itself : (left right : List ℕ) → HasNo 0x3d (left ++ (0x3d ∷ right)) → ⊥
+itself [] right none = grind_qf only none
+itself (x ∷ left) right none = itself left right (grind_qf only none)
+
+one_split : (left right other after : List ℕ) → HasNo 0x3d left → HasNo 0x3d other
+    → left ++ (0x3d ∷ right) ≡ other ++ (0x3d ∷ after) → (left ≡ other) × (right ≡ after)
+one_split [] right [] after _ _ is = (refl, cc only is)
+one_split [] right (y ∷ other) after _ none is =
+    let same : y ≡ 0x3d = cc only is in absurd (grind_qf only (none, same))
+one_split (x ∷ left) right [] after none _ is =
+    let same : x ≡ 0x3d = cc only is in absurd (grind_qf only (none, same))
+one_split (x ∷ left) right (y ∷ other) after none also is =
+    let same : x ≡ y = cc only is in
+    let (lefts, rights) = one_split left right other after (grind_qf only none) (grind_qf only also) (cc only is) in
+    ((λ i. same i ∷ lefts i), rights)
+
+one_pair : (part name value other also : List ℕ) → Splits part name value → Splits part other also
+    → (name ≡ other) × (value ≡ also)
+one_pair part name value other also (left, right, is, none, first, second) (before, after, so, neither, third, fourth) =
+    let (lefts, rights) = one_split left right before after none neither (sym is ∙ so) in
+    (one_trim before name other (subst (λ it. Trims is_whitespace it name) lefts first) third,
+      one_trim after value also (subst (λ it. Trims is_whitespace it value) rights second) fourth)
+
+one_list : (parts : List (List ℕ)) (one two : Pairs) → Collects parts one → Collects parts two → one ≡ two
+one_list [] one two is also = is ∙ sym also
+one_list (part ∷ parts) one two (inl (_, first)) (inl (_, second)) = one_list parts one two first second
+one_list (part ∷ parts) one two (inl (none, _)) (inr (_, _, _, (left, right, is, _, _, _), _, _)) =
+    absurd (itself left right (subst (HasNo 0x3d) is none))
+one_list (part ∷ parts) one two (inr (_, _, _, (left, right, is, _, _, _), _, _)) (inl (none, _)) =
+    absurd (itself left right (subst (HasNo 0x3d) is none))
+one_list (part ∷ parts) one two (inr (name, value, later, splits, first, is)) (inr (other, also, rest, parted, second, so)) =
+    let (names, values) = one_pair part name value other also splits parted in
+    let laters = one_list parts later rest first second in
+    is ∙ (λ i. cond (is_pair (names i) (values i)) ((record { now = names i }, record { now = values i }) ∷ laters i) (laters i))
+      ∙ sym so
+
+-- ---- The fields
+
+abbrev state_named : List ℕ → Option TaskState
+state_named text =
+    cond (text_eq text (word Idle)) (Some Idle) (cond (text_eq text (word Working)) (Some Working)
+      (cond (text_eq text (word Done)) (Some Done) (cond (text_eq text (word Blocked)) (Some Blocked)
+        (cond (text_eq text (word Error)) (Some Error) None))))
+
+names_state : (state : TaskState) → state_named (word state) ≡ Some state
+names_state Idle = refl
+names_state Working = refl
+names_state Done = refl
+names_state Blocked = refl
+names_state Error = refl
+
+abbrev named : {A : Type 0} (name : List ℕ → Option A) → Option (List ℕ) → Option A
+named name None = None
+named name (Some text) = name text
+
+one_state : (one two : TaskState) → Some (word one) ≡ Some (word two) → one ≡ two
+one_state one two is =
+    let same : Some one ≡ Some two = sym (names_state one) ∙ ap (named state_named) is ∙ names_state two in cc only same
+
+pub not_clear : (state : TaskState) → Some (word state) ≡ Some clear_word → ⊥
+not_clear state is =
+    let none : Some state ≡ None = sym (names_state state) ∙ ap (named state_named) is in cc only none
+
+abbrev kind_named : List ℕ → Option BlockedKind
+kind_named text =
+    cond (text_eq text (kind_word Permission)) (Some Permission) (cond (text_eq text (kind_word Question)) (Some Question)
+      (cond (text_eq text (kind_word Auth)) (Some Auth) None))
+
+names_kind : (kind : BlockedKind) → kind_named (kind_word kind) ≡ Some kind
+names_kind Permission = refl
+names_kind Question = refl
+names_kind Auth = refl
+
+one_kind : (state : TaskState) (value : Option (List ℕ)) (one two : Option BlockedKind) → IsKind state value one
+    → IsKind state value two → one ≡ two
+one_kind state value None None _ _ = refl
+one_kind state value (Some one) (Some two) (_, is) (_, also) =
+    sym (names_kind one) ∙ ap (named kind_named) (sym is ∙ also) ∙ names_kind two
+one_kind state value (Some one) None (when, _) (inl other) = absurd (other when)
+one_kind state value (Some one) None (_, is) (inr none) = absurd (none one is)
+one_kind state value None (Some two) (inl other) (when, _) = absurd (other when)
+one_kind state value None (Some two) (inr none) (_, is) = absurd (none two is)
+
+one_progress : (state : TaskState) (value : Option (List ℕ)) (one two : Option ℕ) → IsProgress state value one
+    → IsProgress state value two → one ≡ two
+one_progress state value None None _ _ = refl
+one_progress state value (Some n) two is also = sym ((also n).1 ((is n).0 refl))
+one_progress state value None (Some n) is also = (is n).1 ((also n).0 refl)
+
+one_app : (value one two : Option (List ℕ)) → IsApp value one → IsApp value two → one ≡ two
+one_app value None None _ _ = refl
+one_app value (Some one) (Some two) (is, _) (also, _) = sym is ∙ also
+one_app value (Some one) None (is, good) none = absurd (cc only (none one is, good))
+one_app value None (Some two) none (is, good) = absurd (cc only (none two is, good))
+
+one_text : (max_encoded max_decoded : ℕ) (value one two : Option (List ℕ)) → IsText max_encoded max_decoded value one
+    → IsText max_encoded max_decoded value two → one ≡ two
+one_text _ _ None one two is also = is ∙ sym also
+one_text _ _ (Some value) one two (read, good, is) (other, right, also) =
+    let same : read ≡ other = cc only (good, right) in is ∙ ap Some same ∙ sym also
+
+not_both : (max_encoded max_decoded : ℕ) (value text : Option (List ℕ)) → IsText max_encoded max_decoded value text
+    → IsBadText max_encoded max_decoded value → ⊥
+not_both _ _ None _ _ bad = bad
+not_both _ _ (Some value) _ (read, good, _) bad = cc only (good, bad)
+
+one_status : (said : List ℕ → Option (List ℕ)) (one two : TaskStatus) → IsStatus said one → IsStatus said two → one ≡ two
+one_status said one two (state, kind, progress, app, title, message) (state', kind', progress', app', title', message') =
+    let states = one_state one.state two.state (sym state ∙ state') in
+    let kinds = one_kind two.state (said kind_key) one.kind two.kind
+      (subst (λ it. IsKind it (said kind_key) one.kind) states kind) kind' in
+    let percents = one_progress two.state (said progress_key) one.progress two.progress
+      (subst (λ it. IsProgress it (said progress_key) one.progress) states progress) progress' in
+    let apps = one_app (said app_key) one.app two.app app app' in
+    let titles = one_text 256 192 (said title_key) one.title two.title title title' in
+    let messages = one_text 2732 2048 (said msg_key) one.message two.message message message' in
+    λ i. record {
+      state = states i; kind = kinds i; progress = percents i; app = apps i; title = titles i; message = messages i
+    }
+
+-- ---- The report
+
+both_read : (body : List ℕ) (Holds Also : (List ℕ → Option (List ℕ)) → Type 0) → Reads body Holds → Reads body Also
+    → (said : List ℕ → Option (List ℕ)) × Holds said × Also said
+both_read body Holds Also (_, _, _, (pairs, collects, holds)) (_, _, _, (other, also, so)) =
+    let same = one_list (cut 0x3a body) other pairs also collects in
+    ((λ key. last_of key pairs), holds, subst (λ it. Also (λ key. last_of key it)) same so)
+
+clear_right : (said : List ℕ → Option (List ℕ)) (id : RefValue (List ℕ))
+    → (said state_key ≡ Some clear_word) × IsFor said id.now → IsWrong said → ⊥
+clear_right said id (_, (is, good)) (inl bad) = bad (subst IsTaskId is good)
+clear_right said id (is, _) (inr (inl (_, none))) = none is
+clear_right said id (is, _) (inr (inr (other, _))) = other is
+
+task_right : (said : List ℕ → Option (List ℕ)) (id : RefValue (List ℕ)) (status : TaskStatus)
+    → IsStatus said status × IsFor said id.now → IsWrong said → ⊥
+task_right said id status (_, (is, good)) (inl bad) = bad (subst IsTaskId is good)
+task_right said id status (is, _) (inr (inl (none, _))) = none status.state is.0
+task_right said id status ((_, _, _, _, title, _), _) (inr (inr (_, inl bad))) =
+    not_both 256 192 (said title_key) status.title title bad
+task_right said id status ((_, _, _, _, _, message), _) (inr (inr (_, inr bad))) =
+    not_both 2732 2048 (said msg_key) status.message message bad
+
+right : (body : List ℕ) (Holds : (List ℕ → Option (List ℕ)) → Type 0)
+    → ((said : List ℕ → Option (List ℕ)) → Holds said → IsWrong said → ⊥)
+    → Reads body Holds → IsReport body Nothing → ⊥
+right body Holds never reads (inl long) = omega only (reads.0, long)
+right body Holds never (_, utf8, _, _) (inr (inl other)) = other utf8
+right body Holds never reads (inr (inr wrong)) =
+    let (said, holds, is) = both_read body Holds IsWrong reads wrong in never said holds is
+
+not_query : (body : List ℕ) → IsReport body Query → IsReport body Nothing → ⊥
+not_query body (few, _, _) (inl long) = omega only (few, long)
+not_query body (_, utf8, _) (inr (inl other)) = other utf8
+not_query body (_, _, is) (inr (inr (_, _, other, _))) = other is
+
+both_id : (one two : RefValue (List ℕ)) (said : List ℕ → Option (List ℕ)) → IsFor said one.now → IsFor said two.now → one ≡ two
+both_id one two said (is, _) (also, _) = λ i. record { now = (is ∙ sym also) i }
+
+abbrev Says : Type 1
+Says = (List ℕ → Option (List ℕ)) → Type 0
+
+abbrev IsClear : List ℕ → Says
+IsClear id said = (said state_key ≡ Some clear_word) × IsFor said id
+
+abbrev IsTask : List ℕ → TaskStatus → Says
+IsTask id status said = IsStatus said status × IsFor said id
+
+pub one_report : (body : List ℕ) (one two : Said) → IsReport body one → IsReport body two → one ≡ two
+one_report body Query Query _ _ = refl
+one_report body Nothing Nothing _ _ = refl
+one_report body Query (Clear id) (_, _, is) (_, _, other, _) = absurd (other is)
+one_report body Query (Task id status) (_, _, is) (_, _, other, _) = absurd (other is)
+one_report body (Clear id) Query (_, _, other, _) (_, _, is) = absurd (other is)
+one_report body (Task id status) Query (_, _, other, _) (_, _, is) = absurd (other is)
+one_report body Query Nothing is other = absurd (not_query body is other)
+one_report body Nothing Query other is = absurd (not_query body is other)
+one_report body (Clear id) Nothing is other = absurd (right body (IsClear id.now) (λ said. clear_right said id) is other)
+one_report body Nothing (Clear id) other is = absurd (right body (IsClear id.now) (λ said. clear_right said id) is other)
+one_report body (Task id status) Nothing is other = absurd (right body (IsTask id.now status) (λ said. task_right said id status) is other)
+one_report body Nothing (Task id status) other is = absurd (right body (IsTask id.now status) (λ said. task_right said id status) is other)
+one_report body (Clear id) (Clear other) is also =
+    let (said, first, second) = both_read body (IsClear id.now) (IsClear other.now) is also in ap Clear (both_id id other said first.1 second.1)
+one_report body (Clear id) (Task other status) is also =
+    let (said, first, second) = both_read body (IsClear id.now) (IsTask other.now status) is also in
+    absurd (not_clear status.state (sym second.0.0 ∙ first.0))
+one_report body (Task id status) (Clear other) is also =
+    let (said, first, second) = both_read body (IsTask id.now status) (IsClear other.now) is also in
+    absurd (not_clear status.state (sym first.0.0 ∙ second.0))
+one_report body (Task id status) (Task other also_status) is also =
+    let (said, first, second) = both_read body (IsTask id.now status) (IsTask other.now also_status) is also in
+    let ids = both_id id other said first.1 second.1 in
+    let statuses = one_status said status also_status first.0 second.0 in
+    λ i. Task (ids i) (statuses i)

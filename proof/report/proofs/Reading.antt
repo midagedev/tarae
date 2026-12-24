@@ -1,0 +1,288 @@
+-- What was read out of the pairs of a report.
+from Prim.Native.Nat use ℕ, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
+from Rattle.core.specs.Numbers.Decimal use ParsesNatural, ReadsAs
+from Rattle.core.specs.Text.Char use is_whitespace
+from Rattle.core.specs.Text.Str.Pattern use Trims
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.report.crate.proofs.Exact use one_trim
+from Rattle.report.specs use
+    Collects, IsApp, IsBadText, IsKind, IsNoState, IsProgress, IsReport, IsStatus, IsStatusSound, IsTaskId, IsText,
+    Pairs, Reads, clear_word, cut, field, is_name, kind_key, kind_word, last_of, or_root, text_of, word
+from Rattle.report.types use
+    Auth, Blocked, BlockedKind, Done, Error, Idle, Permission, Question, Task, TaskState, TaskStatus, Working
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], eqb, false, inl, inr, leb, length, refl, true, ⊤, ◌∷◌, ◌≡◌,
+    ◌≢◌, ◌⊎◌
+from RattleOwnership.References use RefValue
+from std.Logic use ◌↔◌
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev pub Text : Type 0
+Text = RefValue (List ℕ)
+
+pub same_text : (x y : List ℕ) (is : Bool) → is ≡ text_eq x y → is ≡ true → x ≡ y
+same_text x y is by so = (text_eq-eq x y).0 (sym by ∙ so)
+
+pub other_text : (x y : List ℕ) (is : Bool) → is ≡ text_eq x y → is ≡ false → x ≢ y
+other_text x y is by not_so same = let so = (text_eq-eq x y).1 same in absurd (cc only (by, not_so, so))
+
+pub sound_status : (said : List ℕ → Option (List ℕ)) (status : TaskStatus) → IsStatus said status → IsStatusSound status
+sound_status said status (_, kind, progress, _, _, _) =
+    (of_kind status.kind kind, λ percent is. let (when, few, _) = (progress percent).0 is in (few, when))
+  where
+    of_kind : (it : Option BlockedKind) → IsKind status.state (said kind_key) it → (it ≡ None) ⊎ (status.state ≡ Blocked)
+    of_kind None _ = inl refl
+    of_kind (Some _) is = inr is.0
+
+pub root_or : (copied : Option Text) (id : Text) (otherwise : Text) → otherwise.now ≡ []
+    → id ≡ elim copied [ Some it ↦ it | None ↦ otherwise ] → id.now ≡ or_root (text_of copied)
+root_or None id otherwise empty is = ap (λ (it : Text). it.now) is ∙ empty
+root_or (Some it) id otherwise _ is = ap (λ (it : Text). it.now) is
+
+-- What `filter`, `map` and `and_then` make of an option.
+mod _ {ℓ} {A : Type 0} where
+  abbrev pub Filtered : (post : A → Bool → Type ℓ) → (whole left : Option A) → Type ℓ
+  Filtered post whole left =
+      ((it : A) × post it true × (whole ≡ Some it) × (left ≡ Some it))
+      ⊎ ((left ≡ None) × ((it : A) → whole ≡ Some it → post it false))
+
+  pub filtered : (post : A → Bool → Type ℓ) {Drops : A → Bool → Type ℓ} {Never : Type ℓ} (whole left : Option A)
+      → elim whole [
+        | Some it ↦ (is : Bool) × post it is × (left ≡ elim is [ true ↦ Some it | false ↦ None ]) × Drops it is
+        | None ↦ (left ≡ None) × Never
+      ]
+      → Filtered post whole left
+  filtered post None left (is, _) = inr (is, λ _ same. absurd (cc only same))
+  filtered post (Some it) left (true, gave, is, _) = inl (it, gave, refl, is)
+  filtered post (Some it) left (false, gave, is, _) =
+      inr (is, λ other same. let one : it ≡ other = cc only same in subst (λ x. post x false) one gave)
+
+  abbrev pub Mapped : {B : Type 0} (post : A → B → Type ℓ) → Option A → Option B → Type ℓ
+  Mapped {B = B} post whole result =
+      ((it : A) × (to : B) × post it to × (whole ≡ Some it) × (result ≡ Some to))
+      ⊎ ((whole ≡ None) × (result ≡ None))
+
+  pub mapped : {B : Type 0} (post : A → B → Type ℓ) {Never : Type ℓ} (whole : Option A) (result : Option B)
+      → elim whole [ Some it ↦ (to : B) × (result ≡ Some to) × post it to | None ↦ (result ≡ None) × Never ]
+      → Mapped post whole result
+  mapped post None result (is, _) = inr (refl, is)
+  mapped post (Some it) result (to, is, gave) = inl (it, to, gave, refl, is)
+
+-- "permission", "question" and "auth" are the kinds.
+abbrev pub IsWord : Option (List ℕ) → Option BlockedKind → Type 0
+IsWord value (Some kind) = value ≡ Some (kind_word kind)
+IsWord value None = (kind : BlockedKind) → value ≢ Some (kind_word kind)
+
+pub no_word : (value : Option (List ℕ)) (text : List ℕ) → value ≡ Some text
+    → text ≢ kind_word Permission → text ≢ kind_word Question → text ≢ kind_word Auth → IsWord value None
+no_word value text is one _ _ Permission same = one (cc only (is, same))
+no_word value text is _ two _ Question same = two (cc only (is, same))
+no_word value text is _ _ three Auth same = three (cc only (is, same))
+
+abbrev pub is_blocked : TaskState → Bool
+is_blocked Blocked = true
+is_blocked Idle = false
+is_blocked Working = false
+is_blocked Done = false
+is_blocked Error = false
+
+blocked : (state : TaskState) → true ≡ is_blocked state → state ≡ Blocked
+blocked Blocked _ = refl
+blocked Idle is = absurd (cc only is)
+blocked Working is = absurd (cc only is)
+blocked Done is = absurd (cc only is)
+blocked Error is = absurd (cc only is)
+
+pub kinds {ℓ} : (post : BlockedKind → Bool → Type ℓ) (state : TaskState) (value : Option (List ℕ))
+    (whole left : Option BlockedKind)
+    → ((it : BlockedKind) (is : Bool) → post it is → is ≡ is_blocked state)
+    → IsWord value whole → Filtered post whole left → IsKind state value left
+kinds post state value whole left says word (inl (it, gave, has, is)) =
+    subst (IsKind state value) (sym is) (blocked state (says it true gave), subst (IsWord value) has word)
+kinds post state value whole left says word (inr (is, never)) = subst (IsKind state value) (sym is) (none whole word never)
+  where
+    none : (whole : Option BlockedKind) → IsWord value whole → ((it : BlockedKind) → whole ≡ Some it → post it false)
+        → IsKind state value None
+    none None word _ = inr word
+    none (Some it) _ never = inl λ same.
+      let no = says it false (never it refl) ∙ ap is_blocked same in absurd (cc only no)
+
+mod _ {ℓ} (post : Text → Result (List ℕ) ⊤ → Type ℓ) (max_encoded max_decoded : ℕ)
+    (says : (it : Text) (to : Result (List ℕ) ⊤) → post it to → to ≡ field it.now max_encoded max_decoded)
+    (value : Option Text) (result : Option (Result (List ℕ) ⊤)) (whole : Result (Option (List ℕ)) ⊤)
+    (is_turned : whole ≡ elim result [
+        | Some inner ↦ elim inner [ Ok it ↦ Ok (Some it) | Err error ↦ Err error ]
+        | None ↦ Ok None
+      ]) where
+  pub texts : (text : Option (List ℕ)) → Mapped post value result → whole ≡ Ok text
+      → IsText max_encoded max_decoded (text_of value) text
+  texts text (inr (none, is)) good =
+      subst (λ it. IsText max_encoded max_decoded (text_of it) text) (sym none)
+        (cc only (is_turned, is, good))
+  texts text (inl (it, to, gave, some_, is)) good =
+      subst (λ it. IsText max_encoded max_decoded (text_of it) text) (sym some_)
+        (by_to to (says it to gave) (sym good ∙ is_turned
+          ∙ ap (λ it. elim it [ Some inner ↦ elim inner [ Ok it ↦ Ok (Some it) | Err error ↦ Err error ] | None ↦ Ok None ]) is))
+    where
+      by_to : (to : Result (List ℕ) ⊤) → to ≡ field it.now max_encoded max_decoded
+          → Ok text ≡ elim to [ Ok it ↦ Ok (Some it) | Err error ↦ Err error ]
+          → IsText max_encoded max_decoded (Some it.now) text
+      by_to (Ok read) same so = (read, sym same, (cc only so))
+      by_to (Err _) _ so = absurd (cc only so)
+
+  pub bad_texts : (error : ⊤) → Mapped post value result → whole ≡ Err error → IsBadText max_encoded max_decoded (text_of value)
+  bad_texts error (inr (none, is)) bad = absurd (cc only (is_turned, is, bad))
+  bad_texts error (inl (it, to, gave, some_, is)) bad =
+      subst (λ it. IsBadText max_encoded max_decoded (text_of it)) (sym some_)
+        (by_to to (says it to gave) (sym bad ∙ is_turned
+          ∙ ap (λ it. elim it [ Some inner ↦ elim inner [ Ok it ↦ Ok (Some it) | Err error ↦ Err error ] | None ↦ Ok None ]) is))
+    where
+      by_to : (to : Result (List ℕ) ⊤) → to ≡ field it.now max_encoded max_decoded
+          → Err error ≡ elim to [ Ok it ↦ Ok (Some it) | Err error ↦ Err error ]
+          → field it.now max_encoded max_decoded ≡ Err tt
+      by_to (Err _) same _ = sym same
+      by_to (Ok _) _ so = absurd (cc only so)
+
+pub apps {ℓ} : (post : Text → Bool → Type ℓ) (become : Text → List ℕ → Type ℓ) (whole left : Option Text) (app : Option (List ℕ))
+    → ((it : Text) (is : Bool) → post it is → is ≡ is_name it.now)
+    → ((it : Text) (to : List ℕ) → become it to → to ≡ it.now)
+    → Filtered post whole left → Mapped become left app → IsApp (text_of whole) app
+apps post become whole left app says owned (inl (it, gave, has, is)) (inl (from, to, made, some, result)) =
+    let same : from ≡ it = cc only (is, some) in
+    let name : to ≡ it.now = owned from to made ∙ ap (λ (x : Text). x.now) same in
+    subst (IsApp (text_of whole)) (sym (result ∙ ap Some name)) (ap text_of has, sym (says it true gave))
+apps post become whole left app says owned (inl (it, _, _, is)) (inr (none, _)) = absurd (cc only (is, none))
+apps post become whole left app says owned (inr (none, _)) (inl (_, _, _, some, _)) = absurd (cc only (none, some))
+apps post become whole left app says owned (inr (_, never)) (inr (_, is)) =
+    subst (IsApp (text_of whole)) (sym is) (each whole never)
+  where
+    each : (whole : Option Text) → ((it : Text) → whole ≡ Some it → post it false) → IsApp (text_of whole) None
+    each None _ name same = absurd (cc only same)
+    each (Some it) never name same =
+        let is : it.now ≡ name = cc only same in ap is_name (sym is) ∙ sym (says it false (never it refl))
+
+-- What was asked of the pairs, wherever they were read from.
+pub asked : (pairs seen : Pairs) (key : List ℕ) (result : Option Text) → seen ≡ pairs → text_of result ≡ last_of key seen
+    → text_of result ≡ last_of key pairs
+asked pairs seen key result same is = is ∙ ap (last_of key) same
+
+abbrev Pair : Type 0
+Pair = Text × Text
+
+pub picked {ℓ} : (post : RefValue Pair → Text → Type ℓ) (whole : Option (RefValue Pair)) (result : Option Text)
+    → ((it : RefValue Pair) (to : Text) → post it to → to ≡ it.now.1)
+    → Mapped post whole result
+    → text_of result ≡ elim whole [ Some it ↦ Some it.now.1.now | None ↦ None ]
+picked post whole result says (inl (it, to, gave, has, is)) =
+    ap text_of is ∙ ap (λ (x : Text). Some x.now) (says it to gave)
+      ∙ ap (λ it. elim it [ Some it ↦ Some it.now.1.now | None ↦ None ]) (sym has)
+picked post whole result says (inr (none, is)) =
+    ap text_of is ∙ ap (λ it. elim it [ Some it ↦ Some it.now.1.now | None ↦ None ]) (sym none)
+
+-- ---- The progress
+
+pub parsed : {E : Type 0} (text : List ℕ) (result : Result ℕ E) (out : Option ℕ)
+    → out ≡ elim result [ Ok value ↦ Some value | Err _ ↦ None ] → ParsesNatural 255 text result
+    → (n : ℕ) → out ≡ Some n ↔ (ReadsAs text n × n ≤ 255)
+parsed text (Ok value) out is says n =
+    ((λ so. (says n).0 (cc only (is, so))), λ reads. let same = (says n).1 reads in cc only (is, same))
+parsed text (Err _) out is says n =
+    ((λ so. absurd (cc only (is, so))), λ reads. let same = (says n).1 reads in absurd (cc only same))
+
+kept_ones {ℓ} : (post : ℕ → Bool → Type ℓ) (test : ℕ → Bool) (whole left : Option ℕ)
+    → ((it : ℕ) (is : Bool) → post it is → is ≡ test it)
+    → Filtered post whole left → (n : ℕ) → left ≡ Some n ↔ ((whole ≡ Some n) × (test n ≡ true))
+kept_ones post test whole left says (inl (it, gave, has, is)) n =
+    ((λ so. let same : it ≡ n = cc only (is, so) in (has ∙ ap Some same, ap test (sym same) ∙ sym (says it true gave))),
+      λ both. is ∙ sym has ∙ both.0)
+kept_ones post test whole left says (inr (is, never)) n =
+    ((λ so. absurd (cc only (is, so))),
+      λ both. absurd (cc only (says n false (never n both.0), both.1)))
+
+abbrev pub is_going : TaskState → Bool
+is_going Working = true
+is_going Blocked = true
+is_going Idle = false
+is_going Done = false
+is_going Error = false
+
+goes_on : (state : TaskState) → is_going state ≡ true → (state ≡ Working) ⊎ (state ≡ Blocked)
+goes_on Working _ = inl refl
+goes_on Blocked _ = inr refl
+goes_on Idle is = absurd (cc only is)
+goes_on Done is = absurd (cc only is)
+goes_on Error is = absurd (cc only is)
+
+pub percents {ℓ κ} : (parse : Text → Option ℕ → Type κ) (small works : ℕ → Bool → Type ℓ) {Never : Type κ} (state : TaskState)
+    (value : Option Text) (read few left : Option ℕ)
+    → ((it : Text) (out : Option ℕ) → parse it out → (n : ℕ) → out ≡ Some n ↔ (ReadsAs it.now n × n ≤ 255))
+    → ((it : ℕ) (is : Bool) → small it is → is ≡ leb it 100)
+    → ((it : ℕ) (is : Bool) → works it is → is ≡ is_going state)
+    → elim value [ Some it ↦ parse it read | None ↦ (read ≡ None) × Never ]
+    → Filtered small read few → Filtered works few left → IsProgress state (text_of value) left
+percents parse small works {Never = Never} state value read few left reads is_small is_working gave first second n =
+    ((λ is.
+        let (is_few, going) = (kept_ones works (λ _. is_going state) few left is_working second n).0 is in
+        let (is_read, fits) = (kept_ones small (λ it. leb it 100) read few is_small first n).0 is_few in
+        (goes_on state going, (grind only fits), from value gave is_read)),
+      λ (when, fits, (text, has, spelt)).
+        (kept_ones works (λ _. is_going state) few left is_working second n).1
+          ((kept_ones small (λ it. leb it 100) read few is_small first n).1 (back value gave text has spelt fits, grind only fits),
+            elim when [ inl is ↦ ap is_going is | inr is ↦ ap is_going is ]))
+  where
+    from : (value : Option Text) → elim value [ Some it ↦ parse it read | None ↦ (read ≡ None) × Never ] → read ≡ Some n
+        → (text : List ℕ) × (text_of value ≡ Some text) × ReadsAs text n
+    from None (none, _) is = absurd (cc only (none, is))
+    from (Some it) gave is = (it.now, refl, ((reads it read gave n).0 is).0)
+    back : (value : Option Text) → elim value [ Some it ↦ parse it read | None ↦ (read ≡ None) × Never ]
+        → (text : List ℕ) → text_of value ≡ Some text → ReadsAs text n → n ≤ 100 → read ≡ Some n
+    back None _ text has _ _ = absurd (cc only has)
+    back (Some it) gave text has spelt fits =
+        let same : text ≡ it.now = cc only has in
+        (reads it read gave n).1 (subst (λ it. ReadsAs it n) same spelt, omega only fits)
+
+-- ---- The whole
+
+pub no_bytes : (text : List ℕ) → eqb (length text) 0 ≡ true → text ≡ []
+no_bytes [] _ = refl
+no_bytes (_ ∷ _) is = absurd (grind only is)
+
+pub some_bytes : (text : List ℕ) → eqb (length text) 0 ≡ false → text ≢ []
+some_bytes text is none = grind only (is, ap length none)
+
+pub no_state : (text : List ℕ) → text ≢ word Idle → text ≢ word Working → text ≢ word Done → text ≢ word Blocked
+    → text ≢ word Error → text ≢ clear_word → IsNoState (Some text)
+no_state text idle working done blocked error clear = (each, λ is. clear (cc only is))
+  where
+    each : (state : TaskState) → Some text ≡ Some (word state) → ⊥
+    each Idle is = idle (cc only is)
+    each Working is = working (cc only is)
+    each Done is = done (cc only is)
+    each Blocked is = blocked (cc only is)
+    each Error is = error (cc only is)
+
+pub nothing_said : IsNoState None
+nothing_said = ((λ _ is. absurd (cc only is)), λ is. absurd (cc only is))
+
+-- What `from_utf8` says when it gives a text.
+abbrev pub Decoded : {E : Type 0} → List ℕ → Result Text E → Type 0
+Decoded body (Ok text) = IsUtf8 body × (text.now ≡ body)
+Decoded body (Err _) = ¬ (IsUtf8 body)
+
+pub reads : (body : List ℕ) (len : ℕ) (text trimmed : Text) (is : Bool) (pairs : Pairs)
+    (Holds : (List ℕ → Option (List ℕ)) → Type 0)
+    → len ≡ length body → len ≤ 4096 → IsUtf8 body × (text.now ≡ body)
+    → Trims is_whitespace text.now trimmed.now → is ≡ text_eq trimmed.now [ 0x3f ] → is ≡ false
+    → Collects (cut 0x3a text.now) pairs → Holds (λ key. last_of key pairs) → Reads body Holds
+reads body len text trimmed is pairs Holds counted fits (utf8, same) trims by not_so collects holds =
+    ((omega only (counted, fits)), utf8,
+      (λ query. other_text trimmed.now [ 0x3f ] is by not_so
+        (one_trim body trimmed.now [ 0x3f ] (subst (λ it. Trims is_whitespace it trimmed.now) same trims) query)),
+      (pairs, subst (λ it. Collects (cut 0x3a it) pairs) same collects, holds))
+
+pub sound_report : (body : List ℕ) (id : Text) (status : TaskStatus) → IsReport body (Task id status)
+    → IsTaskId id.now × IsStatusSound status
+sound_report body id status (_, _, _, (pairs, _, (is, (_, good)))) =
+    (good, sound_status (λ key. last_of key pairs) status is)

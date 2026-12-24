@@ -1,0 +1,232 @@
+-- What the library says of walks over bytes, characters and the parts of a text, in terms of lists.
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Utf8 use encode_ascii
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.core.specs.Text.Str use IsBoundary
+from Rattle.core.specs.Text.Str.Pattern use EndIs, Implies, IsFirstMatch, Matcher, NoneStarts
+from Rattle.core.specs.Text.Str.Split use FindsFirst, Onward, Splitting, YieldsPart, searching
+from Rattle.core.specs.Text.Utf8 use IsFirst, encode
+from Rattle.core.specs.Traits.Iterator use Answers, AtRef, Lifted, Runs, YieldsFirst, YieldsLastRef, begins, turns
+from Rattle.core.specs.Traits.Iterator.Results use Checks, Finds
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.report.specs use HasNo, Pairs, are_names, cut, each, is_name, last_of, onto
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, leb, length, not, refl, true, ⊤, ◌&&◌,
+    ◌++◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from RattleOwnership.References use RefValue
+from native.List use get_elem?, lengths
+from std.List use append-nil
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Bytes that a function is asked about, until it says no
+
+mod _ {ℓ} {F : Type 0} (post : F → ℕ → Bool → F → Type ℓ) (test : ℕ → Bool)
+    (says : (f : F) (x : ℕ) (answer : Bool) (g : F) → post f x answer g → answer ≡ test x) where
+  passed : {source : List ℕ} {function : F} {rest : List ℕ} {f : F} {kept : Unit {0}}
+      → Runs (Lifted {ℓ} YieldsFirst) (Answers post true) source function tt rest f kept
+      → each test source ≡ each test rest
+  passed begins = refl
+  passed (turns rest f kept x after g next earlier step turned) =
+      passed earlier ∙ ap (each test) step.lower ∙ ap (λ is. is && each test after) (sym (says f x true g turned))
+
+  pub all_of : (source : List ℕ) (function : F) (result : Bool) (after : List ℕ)
+      → Checks (Lifted {ℓ} YieldsFirst) post true source function result after
+      → result ≡ each test source
+  all_of source function result after (rest, f, kept, runs, inl (ends, same)) =
+      same.lower ∙ sym (passed runs ∙ ap (each test) ends.lower.0)
+  all_of source function result after (rest, f, kept, runs, inr (x, step, (is, g, gave))) =
+      is ∙ sym (passed runs ∙ ap (each test) step.lower
+        ∙ ap (λ it. it && each test after) (sym (says f x result g gave) ∙ is))
+
+-- ---- The parts of a text
+
+abbrev pub starts : ℕ → Matcher
+starts mark = EndIs IsFirst λ it. it ≡ mark
+
+same_byte : (n : ℕ) → eqb n n ≡ true
+same_byte n = grind
+
+-- What a split has still to give. Its pattern stays the same, or one that matches only where that does.
+abbrev pub left_of : (mark : ℕ) → Splitting ℕ → List (List ℕ)
+left_of _ None = []
+left_of mark (Some search) = cut mark search.rest
+
+abbrev pub IsWhole : (mark : ℕ) → Splitting ℕ → Type 0
+IsWhole _ None = ⊤
+IsWhole mark (Some search) = Implies (starts search.pattern) (starts mark) × (search.skipped ≡ 0)
+
+pub begins_whole : (mark : ℕ) (text : List ℕ) → IsWhole mark (Some (searching text mark))
+begins_whole _ _ = ((λ _ _ it. it), refl)
+
+mod _ (mark : ℕ) (ascii : mark < 0x80) where
+  pub cut_first : (before after : List ℕ) → HasNo mark before → cut mark (before ++ (mark ∷ after)) ≡ before ∷ cut mark after
+  cut_first [] after _ = ap (λ is. cond is ([] ∷ cut mark after) (onto mark (cut mark after))) (same_byte mark)
+  cut_first (x ∷ before) after none =
+      let differs : eqb x mark ≡ false = grind_qf only none in
+      let later : HasNo mark before = grind_qf only none in
+      ap (λ is. cond is ([] ∷ cut mark (before ++ (mark ∷ after))) (onto x (cut mark (before ++ (mark ∷ after))))) differs
+        ∙ ap (onto x) (cut_first before after later)
+
+  pub cut_last : (text : List ℕ) → HasNo mark text → cut mark text ≡ [ text ]
+  cut_last [] _ = refl
+  cut_last (x ∷ rest) none =
+      let differs : eqb x mark ≡ false = grind_qf only none in
+      let later : HasNo mark rest = grind_qf only none in
+      ap (λ is. cond is ([] ∷ cut mark rest) (onto x (cut mark rest))) differs ∙ ap (onto x) (cut_last rest later)
+
+  nowhere : (before after : List ℕ)
+      → ((i : ℕ) → i < length before → get_elem? (before ++ after) i ≡ Some mark → ⊥)
+      → HasNo mark before
+  nowhere [] _ _ = refl
+  nowhere (x ∷ before) after none =
+      let first : eqb x mark ≡ false = by_test (eqb x mark) refl in
+      let later : HasNo mark before = nowhere before after
+        (λ i below found. none (suc i) (omega only below) found) in
+      ap (λ is. not is && each (λ byte. not (eqb byte mark)) before) first ∙ later
+    where
+      by_test : (is : Bool) → eqb x mark ≡ is → eqb x mark ≡ false
+      by_test false is = is
+      by_test true is = absurd (none 0 (omega) (ap Some (grind_qf only is)))
+
+  pub without : (before after : List ℕ) (bound : ℕ) → length before ≤ bound
+      → NoneStarts (starts mark) (before ++ after) 0 bound → HasNo mark before
+  without before after bound fits none = nowhere before after λ i below found.
+      let text = before ++ after in
+      let inside : i ≤ length text = omega only (below, lengths) in
+      let boundary : IsBoundary text i =
+        (inside, λ byte _ is. let same : byte ≡ mark = cc only (is, found) in
+          λ high. grind only (same, high, ascii)) in
+      none i omega (omega only (below, fits)) boundary mark (drop (i + 1) text)
+        ((inl (omega only ascii)),
+          drop_next text i found ∙ ap (λ it. it ++ drop (i + 1) text) (sym (encode_ascii ascii))) refl
+
+  one_byte : (match after : List ℕ) → starts mark (match ++ after) (Some (length match)) → match ≡ [ mark ]
+  one_byte match after (c, rest, (_, text), is, long) =
+      let first : encode c ≡ [ mark ] = ap encode is ∙ encode_ascii ascii in
+      by_length match (text ∙ ap (λ it. it ++ rest) first) (long ∙ ap length first)
+    where
+      by_length : (match : List ℕ) → match ++ after ≡ mark ∷ rest → length match ≡ 1 → match ≡ [ mark ]
+      by_length [] _ long = absurd (grind only long)
+      by_length (x ∷ []) text _ = cc only text
+      by_length (x ∷ (y ∷ more)) _ long = absurd (grind only long)
+
+  pub first_match : (text before match after : List ℕ)
+      → IsFirstMatch (starts mark) text 0 before match after
+      → (text ≡ before ++ (mark ∷ after)) × HasNo mark before
+  first_match text before match after (whole, opens, none) =
+      let is = one_byte match after opens in
+      let parts = whole ∙ ap (λ it. before ++ (it ++ after)) is in
+      (parts, without before (mark ∷ after) (length before) (omega)
+        (subst (λ it. NoneStarts (starts mark) it 0 (length before)) parts none))
+
+  mod _ (ends : ℕ → Matcher) where
+    pub next_part : (before : Splitting ℕ) (it : RefValue (List ℕ)) (after : Splitting ℕ)
+        → IsWhole mark before
+        → YieldsPart (Onward (FindsFirst starts ends)) before (Some it) after
+        → (left_of mark before ≡ it.now ∷ left_of mark after) × IsWhole mark after
+    next_part None it after _ gives = absurd (cc only (gives.0))
+    next_part (Some before) it None (implies, skipped) (after, ((none, _, _), _), is) =
+        let whole = subst (λ n. NoneStarts (starts before.pattern) before.rest n (length before.rest + 1)) skipped none in
+        let itself : before.rest ≡ before.rest ++ [] = sym (append-nil before.rest) in
+        let has = without before.rest [] (length before.rest + 1) (omega)
+          (subst (λ text. NoneStarts (starts mark) text 0 (length before.rest + 1)) itself
+            (λ i low high at. implies (drop i before.rest) None (whole i low high at))) in
+        (cut_last before.rest has ∙ ap (λ text. [ text ]) (sym is), tt)
+    next_part (Some before) it (Some after) (implies, skipped)
+        (match, (((whole, opens, none), _, _, (keeps, _)), later)) =
+        let first = subst (λ n. NoneStarts (starts before.pattern) before.rest n (length it.now)) skipped none in
+        let opens' = implies (match ++ after.rest) (Some (length match)) opens in
+        let (parts, has) = first_match before.rest it.now match after.rest
+          (whole, opens', λ i low high at. implies (drop i before.rest) None (first i low high at)) in
+        (ap (cut mark) parts ∙ cut_first it.now after.rest has,
+          ((λ text found one. implies text found (keeps text found one)),
+            later ∙ ap (λ it. cond (eqb (length it) 0) 1 0) (one_byte match after.rest opens')))
+
+    pub no_part : (before after : Splitting ℕ)
+        → YieldsPart (Onward (FindsFirst starts ends)) before None after
+        → left_of mark before ≡ []
+    no_part None _ _ = refl
+    no_part (Some _) _ gives = absurd gives
+
+-- ---- The names of an id, counted
+
+pub too_deep : (depth : ℕ) (part : List ℕ) (parts : List (List ℕ)) → (depth ≡ 8) ⊎ (is_name part ≡ false)
+    → (leb (depth + length (part ∷ parts)) 8 && are_names (part ∷ parts)) ≡ false
+too_deep depth part parts (inl full) = grind only full
+too_deep depth part parts (inr none) = grind only none
+
+pub one_deeper : (depth : ℕ) (part : List ℕ) (parts : List (List ℕ)) → is_name part ≡ true
+    → (leb (depth + 1 + length parts) 8 && are_names parts) ≡ (leb (depth + length (part ∷ parts)) 8 && are_names (part ∷ parts))
+one_deeper depth part parts is =
+    let count : depth + 1 + length parts ≡ depth + length (part ∷ parts) = grind in
+    ap (λ n. leb n 8 && are_names parts) count
+      ∙ ap (λ it. leb (depth + length (part ∷ parts)) 8 && (it && are_names parts)) (sym is)
+
+-- What `split_once` gives.
+abbrev pub Once : (mark : ℕ) (text : List ℕ) → Option (RefValue (List ℕ) × RefValue (List ℕ)) → Type 0
+Once mark text (Some parts) = (match : List ℕ) × IsFirstMatch (starts mark) text 0 parts.0.now match parts.1.now
+Once mark text None = NoneStarts (starts mark) text 0 (length text + 1)
+
+-- The same as `all_of`, for calls that know what was checked before what the function says.
+pub bytes_all {ℓ} : {F : Type 0} {post : F → ℕ → Bool → F → Type ℓ} (test : ℕ → Bool) (source : List ℕ) (function : F)
+    (result : Bool) (after : List ℕ)
+    → Checks (Lifted {ℓ} YieldsFirst) post true source function result after
+    → ((f : F) (x : ℕ) (answer : Bool) (g : F) → post f x answer g → answer ≡ test x)
+    → result ≡ each test source
+bytes_all {post = post} test source function result after checks says = all_of post test says source function result after checks
+
+-- ---- The last pair with a name
+
+abbrev Pair : Type 0
+Pair = RefValue (List ℕ) × RefValue (List ℕ)
+
+abbrev is_called : List ℕ → Pair → Bool
+is_called key it = text_eq it.0.now key
+
+pub last_one : (key : List ℕ) (pairs : Pairs) (it : Pair)
+    → last_of key (pairs ++ [ it ]) ≡ cond (is_called key it) (Some it.1.now) (last_of key pairs)
+last_one key [] it = refl
+last_one key (first ∷ rest) it =
+    ap (λ found. elim found [
+        | Some other ↦ Some other
+        | None ↦ cond (is_called key first) (Some first.1.now) None
+      ]) (last_one key rest it)
+      ∙ by_test (is_called key it)
+  where
+    by_test : (is : Bool) → elim (cond is (Some it.1.now) (last_of key rest)) [
+          | Some other ↦ Some other
+          | None ↦ cond (is_called key first) (Some first.1.now) None
+        ] ≡ cond is (Some it.1.now) (last_of key (first ∷ rest))
+    by_test true = refl
+    by_test false = refl
+
+mod _ {ℓ} {F : Type 0} (post : F → RefValue (RefValue Pair) → Bool → F → Type ℓ) (key_of : F → List ℕ)
+    (says : (f : F) (it : RefValue (RefValue Pair)) (answer : Bool) (g : F) → post f it answer g
+      → (answer ≡ is_called (key_of f) it.now.now) × (g ≡ f)) where
+  went_by : {source : Pairs} {function : F} {rest : Pairs} {f : F} {kept : Unit {0}}
+      → Runs (Lifted {ℓ} YieldsLastRef) (Answers (AtRef post) false) source function tt rest f kept
+      → (f ≡ function) × (last_of (key_of function) source ≡ last_of (key_of function) rest)
+  went_by begins = (refl, refl)
+  went_by {function = function} (turns rest f kept x after g next earlier step turned) =
+      let key = key_of function in
+      let (same, before) = went_by earlier in
+      let (answer, stays) = says f (record { now = x }) false g turned in
+      let other : is_called key x.now ≡ false = sym (answer ∙ ap (λ f. is_called (key_of f) x.now) same) in
+      (stays ∙ same,
+        before ∙ ap (last_of key) step.lower ∙ last_one key after x.now
+          ∙ ap (λ is. cond is (Some x.now.1.now) (last_of key after)) other)
+
+  pub from_the_end : (source : Pairs) (function : F) (result : Option (RefValue Pair)) (after : Pairs)
+      → Finds (Lifted {ℓ} YieldsLastRef) (AtRef post) source function result after
+      → last_of (key_of function) source ≡ elim result [ Some it ↦ Some it.now.1.now | None ↦ None ]
+  from_the_end source function result after (rest, f, kept, runs, inl (ends, same)) =
+      (went_by runs).1 ∙ ap (last_of (key_of function)) ends.lower.0
+        ∙ ap (λ it. elim it [ Some it ↦ Some it.now.1.now | None ↦ None ]) (sym same.lower)
+  from_the_end source function result after (rest, f, kept, runs, inr (x, step, (is, g, gave))) =
+      let key = key_of function in
+      let (same, before) = went_by runs in
+      let (answer, _) = says f (record { now = x }) true g gave in
+      let found : is_called key x.now ≡ true = sym (answer ∙ ap (λ f. is_called (key_of f) x.now) same) in
+      before ∙ ap (last_of key) step.lower ∙ last_one key after x.now
+        ∙ ap (λ it. cond it (Some x.now.1.now) (last_of key after)) found
+        ∙ ap (λ it. elim it [ Some it ↦ Some it.now.1.now | None ↦ None ]) (sym is)

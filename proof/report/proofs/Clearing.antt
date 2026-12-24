@@ -1,0 +1,74 @@
+-- Clearing, and taking a table back, leave it sound.
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌≤◌
+from Rattle.alloc.specs.Vec use Retains
+from Rattle.report.specs use StatusTable, Entry, IsEntrySound, IsSound, cleared, not_under, only, recorded, tasks_of
+
+from Rattle.std.specs.Collections.BTree use Each
+from RattleGenerated.Prelude use Bool, List, [], cond, eqb, false, length, refl, true, ◌∷◌, ◌≡◌
+from RattleOwnership.References use RefValue
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- A closure that only looks at each entry leaves those that it keeps, as they were and in order.
+pub sifted {𝓁} : {State : Type 0} (gives : State → RefValue Entry → Bool → State → Type 𝓁) (stays : Entry → Bool) (state : State)
+    → ((entry : Entry) (is_kept : Bool) (next : State)
+        → gives state (record { now = entry }) is_kept next → (is_kept ≡ stays entry) × (next ≡ state))
+    → (old kept : List Entry) → Retains gives state old kept → kept ≡ only stays old
+sifted _ _ _ _ [] kept keeps = keeps.lower
+sifted gives stays state looks (entry ∷ rest) kept (is_kept, next, later, given, others, is) =
+    let (answer, still) = looks entry is_kept next given in
+    let left : later ≡ only stays rest =
+      sifted gives stays state looks rest later (subst (λ it. Retains gives it rest later) still others) in
+    is ∙ (λ i. cond (answer i) (entry ∷ left i) (left i))
+
+each_only : (clock : ℕ) (stays : Entry → Bool) (list : List Entry) → Each (IsEntrySound clock) list
+    → Each (IsEntrySound clock) (only stays list) × length (only stays list) ≤ length list
+each_only _ _ [] _ = (tt, omega)
+each_only clock stays (entry ∷ rest) all =
+    let (sound, fewer) = each_only clock stays rest all.1 in
+    by_test (stays entry) sound fewer
+  where
+    by_test : (is : Bool) → Each (IsEntrySound clock) (only stays rest) → length (only stays rest) ≤ length rest
+        → Each (IsEntrySound clock) (cond is (entry ∷ only stays rest) (only stays rest))
+          × length (cond is (entry ∷ only stays rest) (only stays rest)) ≤ suc (length rest)
+    by_test true sound fewer = ((all.0, sound), omega only fewer)
+    by_test false sound fewer = (sound, omega only fewer)
+
+pub still_sound : (id : List ℕ) (table : StatusTable) → IsSound table → IsSound (cleared id table)
+still_sound id table (few, sound) = by_test (eqb (length id) 0)
+  where
+    stays : Entry → Bool
+    stays = not_under id
+    by_test : (is : Bool)
+        → length (cond is [] (only stays table.records)) ≤ 256
+          × Each (IsEntrySound table.clock) (cond is [] (only stays table.records))
+    by_test true = (omega, tt)
+    by_test false =
+        let (all, fewer) = each_only table.clock stays table.records sound in ((omega only (few, fewer)), all)
+
+-- ---- After a checkpoint
+
+again : (clock from : ℕ) (list : List Entry) → Each (IsEntrySound clock) list
+    → Each (IsEntrySound (from + length (tasks_of list))) (recorded from (tasks_of list))
+again _ _ [] _ = tt
+again clock from (entry ∷ rest) all =
+    let later = again clock (from + 1) rest all.1 in
+    let count : from + 1 + length (tasks_of rest) ≡ from + length (tasks_of (entry ∷ rest)) = grind in
+    ((all.0.0, (omega), all.0.2),
+      subst (λ n. Each (IsEntrySound n) (recorded (from + 1) (tasks_of rest))) count later)
+
+as_many : (from : ℕ) (list : List Entry) → length (recorded from (tasks_of list)) ≡ length list
+as_many _ [] = refl
+as_many from (_ ∷ rest) = ap suc (as_many (from + 1) rest)
+
+-- What `aggregate` says of a sound table's records is sound when `restore` has taken it back: by the contracts of the two
+-- in proof/status, `new` has these records and this clock.
+pub sound_again : (old new : StatusTable) → new.records ≡ recorded 0 (tasks_of old.records)
+    → new.clock ≡ length (tasks_of old.records) → IsSound old → IsSound new
+sound_again old new same clock (few, sound) =
+    (subst (λ it. length it ≤ 256) (sym same) (omega only (few, as_many 0 old.records)),
+      subst (λ n. Each (IsEntrySound n) new.records) (sym clock)
+        (subst (Each (IsEntrySound (length (tasks_of old.records)))) (sym same)
+          (subst (λ n. Each (IsEntrySound n) (recorded 0 (tasks_of old.records))) none_more (again old.clock 0 old.records sound))))
+  where
+    none_more : 0 + length (tasks_of old.records) ≡ length (tasks_of old.records)
+    none_more = omega

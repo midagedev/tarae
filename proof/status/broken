@@ -10,12 +10,6 @@ decider: let mut lowest = 6; @@ let mut lowest = 5;
 decider: rank < lowest @@ rank <= lowest
 decider: lowest = rank; @@ lowest = 0;
 decider: id.is_empty() @@ !id.is_empty()
-is_beneath: key.len() > id.len() @@ key.len() >= id.len()
-is_beneath: key.starts_with(id) @@ id.starts_with(key)
-is_beneath: == b'/' @@ != b'/'
-clear: !is_beneath(key, id) @@ is_beneath(key, id)
-clear: is_beneath(key, id) @@ is_beneath(id, key)
-clear: key != id @@ key == id
 prompt_mark: TaskState::Working | TaskState::Blocked @@ TaskState::Working
 prompt_mark: !matches! @@ matches!
 prompt_mark: self.command_running = false; @@ self.command_running = true;

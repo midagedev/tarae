@@ -1,0 +1,62 @@
+-- A walk over the records finds the one that was updated the longest ago.
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use equals_itself, flipped
+from Rattle.core.specs.Traits.Cmp use Less, Greater, text_cmp
+from Rattle.report.crate.proofs.Storing use order
+from Rattle.report.specs use Entry
+from Rattle.report.types use Record
+from Rattle.std.specs.Collections.BTree use Ascends, Each, lookup
+from RattleGenerated.Prelude use length, List, None, Option, Some, [], refl, ◌∷◌, inl, inr, ◌≡◌, ◌≢◌, ◌⊎◌
+from RattleOwnership.References use RefValue
+from std.Path use ap, subst
+
+-- Each entry of this part of the list is what is found under its key.
+abbrev pub AreFound : (list part : List Entry) → Type 0
+AreFound list part = Each (λ (it : Entry). lookup (text_cmp it.0) list ≡ Some it.1) part
+
+abbrev pub LeastOf : ℕ → List Entry → Type 0
+LeastOf least = Each (λ (it : Entry). least ≤ it.1.updated)
+
+past_first : (first : Entry) (rest part : List Entry)
+    → Each (λ (it : Entry). text_cmp first.0 it.0 ≡ Less) part → AreFound rest part → AreFound (first ∷ rest) part
+past_first _ _ [] _ _ = tt
+past_first first rest (it ∷ part) above found =
+    let place : text_cmp it.0 first.0 ≡ Greater = flipped order {x = first.0} {y = it.0} above.0 in
+    (rw place found.0, past_first first rest part above.1 found.1)
+
+pub all_found : (list : List Entry) → Ascends text_cmp list → AreFound list list
+all_found [] _ = tt
+all_found (first ∷ rest) ascends =
+    let place = equals_itself order first.0 in
+    (rw place refl, past_first first rest rest ascends.0 (all_found rest ascends.1))
+
+abbrev pub IsBest : (list left : List Entry) → Option (RefValue (List ℕ)) → (lowest : ℕ) → Type 0
+IsBest list left None _ = left ≡ list
+IsBest list left (Some id) lowest =
+    (said : Record) × (lookup (text_cmp id.now) list ≡ Some said) × (said.updated ≡ lowest)
+    × ((least : ℕ) → least ≤ lowest → LeastOf least left → LeastOf least list)
+
+abbrev pub IsSoFar : (list left : List Entry) → Option (RefValue (List ℕ)) → (lowest : ℕ) → Type 0
+IsSoFar list left best lowest = AreFound list left × IsBest list left best lowest
+
+pub better : (list left : List Entry) (it : RefValue (List ℕ) × RefValue Record) (best : Option (RefValue (List ℕ))) (lowest : ℕ)
+    → ((best ≡ None) ⊎ (it.1.now.updated < lowest))
+    → IsSoFar list ((it.0.now, it.1.now) ∷ left) best lowest
+    → IsSoFar list left (Some it.0) it.1.now.updated
+better list left it None lowest _ (found, all) =
+    (found.1, (it.1.now, found.0, refl, λ least below rest. subst (LeastOf least) all (below, rest)))
+better list left it (Some id) lowest way (found, (said, _, _, all)) =
+    let less : it.1.now.updated < lowest = elim way [ inl none ↦ absurd (cc only none) | inr less ↦ less ] in
+    (found.1, (it.1.now, found.0, refl, λ least below rest. all least (omega only (below, less)) (below, rest)))
+
+pub no_better : (list left : List Entry) (it : Entry) (best : Option (RefValue (List ℕ))) (lowest : ℕ)
+    → best ≢ None → lowest ≤ it.1.updated
+    → IsSoFar list (it ∷ left) best lowest
+    → IsSoFar list left best lowest
+no_better list left it None lowest some _ _ = absurd (some refl)
+no_better list left it (Some id) lowest _ above (found, (said, is, same, all)) =
+    (found.1, (said, is, same, λ least below rest. all least below ((omega only (below, above)), rest)))
+
+-- A table with a record has an oldest one.
+pub is_some : (list : List Entry) (many : ℕ) → 0 < many → many ≡ length list → list ≡ [] → ⊥
+is_some list many some is none = grind only (some, is, ap length none)

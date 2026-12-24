@@ -4,6 +4,7 @@
 #![targets("aarch64-macos", "x86_64-linux")]
 
 // shared keep
+// shared only
 
 ghost { from Rattle.std.specs.Collections.BTree use entries };
 
@@ -42,15 +43,7 @@ fn rank(state: TaskState, is_root: bool) -> u8
     ensures { result ≡ specs.rank state is_root }
 // body tarae-vt/src/status.rs
 
-fn is_beneath(key: &str, id: &str) -> bool
-    ensures { result ≡ specs.is_beneath key.now id.now }
-// body tarae-vt/src/status.rs
-
 impl StatusTable {
-    fn clear(&mut self, id: &str)
-        ensures { self.new ≡ specs.cleared id.now self.old }
-    // body tarae-vt/src/status.rs
-
     pub(crate) fn prompt_mark(&mut self, mark: PromptMark)
         ensures { self.new ≡ specs.marked mark self.old }
     // body tarae-vt/src/status.rs

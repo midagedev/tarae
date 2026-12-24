@@ -1,14 +1,16 @@
 -- Which of the things that were said about a session counts.
+pub mod Only
+
+pub from Rattle.status.specs.Only use only
 from Prim.Native.Nat use suc, zero, ℕ
-from Rattle.core.specs.Traits.Cmp use text_cmp, text_eq
+from Rattle.core.specs.Traits.Cmp use text_cmp
 from Rattle.std.specs.Collections.BTree use BTreeMap, lookup
 use Rattle.status.types as types
 from Rattle.status.types use
     Blocked, CommandEnd, CommandStart, Done, Error, Idle, None, Osc133, Osc7501, OutputStart, PromptMark,
     PromptStart, Record, Reported, SessionState, StatusSource, TaskState, TaskStatus, Unknown, Working
 from native.List use get_or, take
-from RattleGenerated.Prelude use
-    Bool, List, Option, Some, [], cond, eqb, false, length, not, true, ◌&&◌, ◌++◌, ◌+◌, ◌||◌, ◌∷◌
+from RattleGenerated.Prelude use Bool, List, Option, Some, [], cond, eqb, false, length, not, true, ◌+◌, ◌||◌, ◌∷◌
 from std.Option use none
 from RattleOwnership.References use RefValue
 
@@ -68,21 +70,6 @@ seen (Some (id, said)) = Some (id.now, said.now)
 seen none = none
 
 -- ---- What removes records
-
-abbrev pub only : (Entry → Bool) → List Entry → List Entry
-only _ [] = []
-only stays (entry ∷ rest) = cond (stays entry) (entry ∷ only stays rest) (only stays rest)
-
--- Its id is this one, a '/' and what comes after that.
-abbrev pub is_beneath : (key id : List ℕ) → Bool
-is_beneath key [] = eqb (get_or key 0 0) 47
-is_beneath [] (_ ∷ _) = false
-is_beneath (x ∷ key) (y ∷ id) = eqb x y && is_beneath key id
-
-abbrev pub cleared : List ℕ → StatusTable → StatusTable
-cleared id table = record table {
-  records = cond (eqb (length id) 0) [] (only (λ entry. not (text_eq entry.0 id || is_beneath entry.0 id)) table.records)
-}
 
 abbrev pub is_going : TaskState → Bool
 is_going Working = true

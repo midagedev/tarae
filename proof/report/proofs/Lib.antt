@@ -1,0 +1,752 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Beneath
+pub mod Clearing
+pub mod Decoding
+pub mod Exact
+pub mod Oldest
+pub mod Plain
+pub mod Reading
+pub mod Storing
+pub mod Table
+pub mod TableGet
+pub mod TableInsert
+pub mod TableRemove
+pub mod Walks
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Text.Str use test_in
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.report.crate.proofs.Beneath use next_byte, starts_not, starts_otherwise, starts_so, too_short
+from Rattle.report.crate.proofs.Decoding use
+    ahead, begins, cut as cut_byte, first_six, held, is_trimmed, lowest_byte, no_letter, pushed, shifted, shorter
+from Rattle.report.crate.proofs.Plain use no_text, passed, stopped
+from Rattle.report.crate.needs use
+    base64-loop-byte-init-goal, base64-loop-byte-preserved-goal, base64-overflow_add-bits-goal, base64-overflow_shr-acc-goal,
+    base64-overflow_sub-len-goal, base64-returns-else-byte-ge48-goal, base64-returns-goal, base64-returns-then-len-eq1-goal,
+    impl-StatusTable-clear-returns-goal, is_beneath-returns-goal, text_field-returns-goal, text_field-returns-in_err-text-goal,
+    text_field-returns-then-any-goal
+from Rattle.report.crate.closures use impl-StatusTable-clear-closure-1-FnMut-members
+from Rattle.report.specs use is_plain, not_under, only, read
+from Rattle.report.specs.Base64 use decoded, six
+from Rattle.core.specs.Text.Str.Pattern use EndIs, Matcher, NoneStarts
+from Rattle.core.specs.Text.Str.Split use FindsFirst, Onward, YieldsPart
+from Rattle.core.specs.Text.Utf8 use IsLast
+from Rattle.core.specs.Traits.Iterator use Enumerates, Lifted
+from Rattle.report.crate.closures use
+    field-closure-1-FnMut-members, field-closure-2-FnOnce-members, is_name-closure-1-FnMut-members,
+    read_pairs-closure-1-FnMut-members, read_pairs-closure-2-FnMut-members, read_report-closure-1-FnOnce-members,
+    read_report-closure-2-FnOnce-members, read_report-closure-3-FnOnce-members,
+    read_report-closure-4-FnOnce-members, read_report-closure-5-FnOnce-members,
+    read_report-closure-6-FnOnce-members, read_report-closure-7-FnOnce-members
+from Rattle.report.crate.needs use
+    field-returns-goal, impl-StatusTable-oldest-loop-id-init-goal,
+    impl-StatusTable-osc_7501-returns-clause-applies-goal, impl-StatusTable-osc_7501-returns-clause-sound-goal,
+    impl-StatusTable-osc_7501-returns-in-Clear-clause-sound-goal, is_id-loop-depth-preserved-goal,
+    is_id-returns-then-not-is_name-goal, is_name-returns-goal, read_pairs-loop-pair-preserved-2-goal,
+    read_pairs-loop-pair-preserved-goal, read_pairs-returns-goal, read_report-returns-2-goal,
+    read_report-returns-else-transpose-2-goal, read_report-returns-else-transpose-goal, read_report-returns-goal,
+    read_report-returns-then-eq-2-goal, read_report-returns-then-not-is_id-goal
+from Rattle.report.crate.proofs.Clearing use sifted, still_sound
+from Rattle.report.crate.proofs.Exact use not_clear
+from Rattle.report.crate.proofs.Oldest use AreFound, all_found, is_some
+from Rattle.report.crate.proofs.Reading use
+    Decoded, IsWord, apps, asked, bad_texts, filtered, is_blocked, is_going, kinds, mapped, no_bytes, no_state,
+    no_word, nothing_said, other_text, parsed, percents, picked, reads, root_or, same_text, some_bytes,
+    sound_report, texts
+from Rattle.report.crate.proofs.Storing use
+    sound_when_full, sound_with_room, stored, stores_when_full, stores_with_room
+from Rattle.report.crate.proofs.Walks use
+    Once, bytes_all, first_match, from_the_end, left_of, next_part, no_part, one_deeper, starts, too_deep, without
+from Rattle.report.specs use
+    StatusTable, Collects, HasNo, IsApp, IsBadText, IsFor, IsKind, IsNoState, IsOldest, IsProgress, IsReport,
+    IsStatus, IsTaskId, IsText, IsWrong, Pairs, app_key, are_names, clear_word, cut, id_key, is_key, is_name,
+    is_name_byte, is_pair, is_value_byte, is_within, kind_key, kind_word, last_of, msg_key, or_root, progress_key,
+    state_key, text_of, title_key, word
+from Rattle.report.types use
+    Auth, Blocked, BlockedKind, Done, Error, Idle, Permission, Question, Task, TaskState, Working
+from Rattle.std.specs.Collections.BTree use entries
+from RattleGenerated.Prelude use
+    Bool, None, Some, [], bit_or, cond, eqb, false, inl, inr, leb, length, refl, true, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌/◌, ◌<◌, ◌^◌,
+    ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub from Rattle.report.crate.proofs.TableInsert use
+    impl-Table-K-V-2-place-returns-clause-finds, impl-Table-K-V-3-insert-invariant_of-self,
+    impl-Table-K-V-3-insert-returns-clause-old, impl-Table-K-V-3-insert-returns-clause-puts
+pub from Rattle.report.crate.proofs.TableRemove use
+    impl-Table-K-V-6-remove-invariant_of-self,
+    impl-Table-K-V-6-remove-returns-clause-old,
+    impl-Table-K-V-6-remove-returns-clause-takes,
+    impl-Table-K-V-6-remove-returns-in_err-at-clause-old,
+    impl-Table-K-V-6-remove-returns-in_err-at-clause-takes
+
+pub from Rattle.report.crate.proofs.TableGet use
+    impl-Table-K-V-4-get-returns, impl-Table-K-V-4-get-returns-in_err-at, impl-Table-K-V-5-retain-invariant_of-self,
+    impl-Table-K-V-5-retain-returns
+
+pub ruleset default_tactic = (auto)
+
+abbrev lasts : ℕ → Matcher
+lasts = λ mark. EndIs IsLast λ it. it ≡ mark
+
+pub is_name-returns {𝓁} : is_name-returns-goal {𝓁}
+is_name-returns known =
+    let within : known.contains.result ≡ is_within 1 32 (length known.args.text.now) =
+      grind_qf (known.contains.ensures.value, known.new.ensures.value, known.len.ensures.value) in
+    elim known.after-if-contains.branch [
+      | inl way ↦
+          let all = bytes_all {post = (is_name-closure-1-FnMut-members record {}).post} is_name_byte
+              way.bytes.result _ way.all.result _ way.all.ensures.value
+              (λ f x answer g gave. gave.lower) in
+          grind_qf only (within, all, way.if-contains.is, way.if-all.is, way.bytes.ensures.value, way.value-is)
+      | inr way ↦ elim way.not-then-contains.branch [
+        | inl short ↦ grind_qf only (within, short.if-contains.is, way.value-is)
+        | inr bad ↦
+            let all = bytes_all {post = (is_name-closure-1-FnMut-members record {}).post} is_name_byte
+                bad.bytes.result _ bad.all.result _ bad.all.ensures.value
+              (λ f x answer g gave. gave.lower) in
+            grind_qf only (within, all, bad.if-contains.is, bad.if-all.is, bad.bytes.ensures.value, way.value-is)
+      ]
+    ]
+
+pub is_id-returns-then-not-is_name {𝓁} : is_id-returns-then-not-is_name-goal {𝓁}
+is_id-returns-then-not-is_name known =
+    let now = known.loop-depth.depth-iterator in
+    let after = known.borrow-next.new in
+    let name = known.in-Some.field-0.1 in
+    let (step, numbered, _) = subst (λ it. Enumerates (Lifted {𝓁} (YieldsPart (Onward (FindsFirst starts lasts)))) now it after)
+      known.in-Some.is known.next.ensures.value in
+    let (parts, _) = next_part 0x2f omega lasts now.source name after.source known.loop-depth.invariant.0 step.lower in
+    let left = left_of 0x2f after.source in
+    let ends : (now.count ≡ 8) ⊎ (is_name name.now ≡ false) = elim known.after-if-depth-eq8-2.branch [
+      | inl way ↦ inl (sym numbered ∙ way.if-depth-eq8.is)
+      | inr way ↦ inr (sym way.is_name.ensures.value ∙ way.if-not-is_name.is)
+    ] in
+    let none = too_deep now.count name.now left ends in
+    let same = sym known.loop-depth.invariant.2 ∙ ap (λ it. leb (now.count + length it) 8 && are_names it) parts ∙ none in
+    grind_qf only same
+
+pub is_id-loop-depth-preserved {𝓁} : is_id-loop-depth-preserved-goal {𝓁}
+is_id-loop-depth-preserved known =
+    let now = known.loop-depth.depth-iterator in
+    let after = known.borrow-next.new in
+    let name = known.in-Some.field-0.1 in
+    let (step, numbered, counted) = subst (λ it. Enumerates (Lifted {𝓁} (YieldsPart (Onward (FindsFirst starts lasts)))) now it after)
+      known.in-Some.is known.next.ensures.value in
+    let (parts, whole) = next_part 0x2f omega lasts now.source name after.source known.loop-depth.invariant.0 step.lower in
+    let left = left_of 0x2f after.source in
+    let deeper : after.count ≡ now.count + 1 = elim counted [
+      | inl is ↦ is
+      | inr wraps ↦ absurd (omega only (wraps, known.target-width, known.wide_words.address_space, known.loop-depth.invariant.1))
+    ] in
+    (whole, (omega only (known.loop-depth.invariant.1, known.if-depth-eq8.is, numbered, deeper)),
+      ap (λ n. leb (n + length left) 8 && are_names left) deeper
+        ∙ one_deeper now.count name.now left (sym known.is_name.ensures.value ∙ known.if-not-is_name.is)
+        ∙ ap (λ it. leb (now.count + length it) 8 && are_names it) (sym parts)
+        ∙ known.loop-depth.invariant.2)
+
+pub field-returns {𝓁} : field-returns-goal {𝓁}
+field-returns known =
+    let source : known.rev.result ≡ known.args.pairs.now = known.rev.ensures.value ∙ known.iter.ensures.value in
+    let key = known.args.name.now in
+    let ended = from_the_end (field-closure-1-FnMut-members record {}).post (λ f. f.name.now.now)
+      (λ f it answer g gave. (gave.lower.self-returns ∙ gave.lower.eq.ensures, gave.lower.end-value))
+      known.rev.result _ known.find.result _ known.find.ensures.value in
+    picked (λ it to. (field-closure-2-FnOnce-members record {}).post (record {}) it to) known.find.result known.map.result
+        (λ it to gave. gave.lower.self-returns) (mapped _ known.find.result known.map.result known.map.ensures.value)
+      ∙ sym ended ∙ ap (last_of key) source
+
+pub read_pairs-loop-pair-preserved {𝓁} : read_pairs-loop-pair-preserved-goal {𝓁}
+read_pairs-loop-pair-preserved known =
+    let before = known.loop-pair.pair-iterator in
+    let part = known.in-Some.field-0.now in
+    let (parts, whole) = next_part 0x3a omega lasts before known.in-Some.field-0 known.borrow-next.new known.loop-pair.invariant.0
+      (subst (λ it. YieldsPart (Onward (FindsFirst starts lasts)) before it known.borrow-next.new) known.in-Some.is
+        known.next.ensures.value.lower) in
+    let none : NoneStarts (starts 0x3d) part 0 (length part + 1) =
+      subst (Once 0x3d part) known.in-None.is known.split_once-key.ensures.value in
+    let has : HasNo 0x3d part = without 0x3d omega part [] (length part + 1) omega
+      (subst (λ text. NoneStarts (starts 0x3d) text 0 (length part + 1)) (sym (append-nil part)) none) in
+    (whole, λ later found. known.loop-pair.invariant.1 later
+      (subst (λ it. Collects it later) (sym parts) (inl (has, found))))
+
+pub read_pairs-returns {𝓁} : read_pairs-returns-goal {𝓁}
+read_pairs-returns known =
+    let before = known.loop-pair.pair-iterator in
+    let none : left_of 0x3a before ≡ [] = no_part 0x3a omega lasts before known.borrow-next.new
+      (subst (λ it. YieldsPart (Onward (FindsFirst starts lasts)) before it known.borrow-next.new) known.in-None-next.is
+        known.next.ensures.value.lower) in
+    subst (Collects (cut 0x3a known.args.body.now)) (append-nil known.loop-pair.pairs)
+      (known.loop-pair.invariant.1 [] (subst (λ it. Collects it []) (sym none) refl))
+
+pub read_pairs-loop-pair-preserved-2 {𝓁} : read_pairs-loop-pair-preserved-2-goal {𝓁}
+read_pairs-loop-pair-preserved-2 known =
+    let before = known.loop-pair.pair-iterator in
+    let part = known.in-Some.field-0.now in
+    let (parts, whole) = next_part 0x3a omega lasts before known.in-Some.field-0 known.borrow-next.new known.loop-pair.invariant.0
+      (subst (λ it. YieldsPart (Onward (FindsFirst starts lasts)) before it known.borrow-next.new) known.in-Some.is
+        known.next.ensures.value.lower) in
+    let pairs = known.loop-pair.pairs in
+    let target = cut 0x3a known.args.body.now in
+    let name = known.trim.result in
+    let value = known.trim-2.result in
+    let new = known.after-if-key_ok.pairs in
+    let (match, first) = subst (Once 0x3d part) known.in-Some-split_once.is known.split_once-key.ensures.value in
+    let (split, has) = first_match 0x3d omega part known.in-Some-split_once.field-0.0.now match
+      known.in-Some-split_once.field-0.1.now first in
+    let within : known.contains.result ≡ is_within 1 16 (length name.now) =
+      grind_qf (known.contains.ensures.value, known.new.ensures.value, known.len.ensures.value) in
+    let key_ok : known.after-if-contains.key_ok ≡ is_key name.now = elim known.after-if-contains.branch [
+      | inl way ↦
+          let all = bytes_all {post = (read_pairs-closure-1-FnMut-members record {}).post} (is_within 0x61 0x7a)
+              way.bytes.result _ way.all.result _ way.all.ensures.value
+              (λ f x answer g gave. gave.lower.self-returns ∙ gave.lower.is_ascii_lowercase.ensures) in
+          grind_qf only (within, all, way.if-contains.is, way.if-all.is, way.bytes.ensures.value, way.key_ok-is)
+      | inr way ↦ elim way.not-then-contains.branch [
+        | inl short ↦ grind_qf only (within, short.if-contains.is, way.key_ok-is)
+        | inr bad ↦
+            let all = bytes_all {post = (read_pairs-closure-1-FnMut-members record {}).post} (is_within 0x61 0x7a)
+                bad.bytes.result _ bad.all.result _ bad.all.ensures.value
+              (λ f x answer g gave. gave.lower.self-returns ∙ gave.lower.is_ascii_lowercase.ensures) in
+            grind_qf only (within, all, bad.if-contains.is, bad.if-all.is, bad.bytes.ensures.value, way.key_ok-is)
+      ]
+    ] in
+    let more : Pairs → Pairs = λ later. cond (is_pair name.now value.now) ((name, value) ∷ later) later in
+    let longer : (later : Pairs) → pairs ++ more later ≡ new ++ later = λ later. elim known.after-if-key_ok.branch [
+      | inl way ↦
+          let all = bytes_all {post = (read_pairs-closure-2-FnMut-members record {}).post} is_value_byte
+              way.bytes-then-key_ok.result _ way.all-then-key_ok.result _ way.all-then-key_ok.ensures.value
+              (λ f x answer g gave. gave.lower) in
+          let good : is_pair name.now value.now ≡ true =
+            grind_qf only (key_ok, all, way.if-key_ok.is, way.if-all-then-key_ok.is, way.bytes-then-key_ok.ensures.value) in
+          ap (λ is. pairs ++ cond is ((name, value) ∷ later) later) good
+            ∙ sym (append_assoc pairs [ (name, value) ] later)
+            ∙ ap (λ it. it ++ later) (sym (way.pairs-is ∙ way.push.ensures.value))
+      | inr way ↦
+          let bad : is_pair name.now value.now ≡ false = elim way.not-then-key_ok.branch [
+            | inl short ↦ grind_qf only (key_ok, short.if-key_ok.is)
+            | inr bad_value ↦
+                let all = bytes_all {post = (read_pairs-closure-2-FnMut-members record {}).post} is_value_byte
+                    bad_value.bytes-then-key_ok.result _ bad_value.all-then-key_ok.result _
+                    bad_value.all-then-key_ok.ensures.value (λ f x answer g gave. gave.lower) in
+                grind_qf only (key_ok, all, bad_value.if-key_ok.is, bad_value.if-all-then-key_ok.is,
+                  bad_value.bytes-then-key_ok.ensures.value)
+          ] in
+          ap (λ is. pairs ++ cond is ((name, value) ∷ later) later) bad ∙ ap (λ it. it ++ later) (sym way.pairs-is)
+    ] in
+    (whole, λ later found. subst (Collects target) (longer later)
+      (known.loop-pair.invariant.1 (more later)
+        (subst (λ it. Collects it (more later)) (sym parts)
+          (inr (name.now, value.now, later,
+            (known.in-Some-split_once.field-0.0.now, known.in-Some-split_once.field-0.1.now, split, has,
+              known.trim.ensures.value, known.trim-2.ensures.value),
+            found, refl)))))
+
+pub read_report-returns-then-not-is_id {𝓁} : read_report-returns-then-not-is_id-goal {𝓁}
+read_report-returns-then-not-is_id known =
+    let body = known.args.body.now in
+    let pairs = known.read_pairs-pairs.result in
+    let decoded = subst (Decoded body) known.in-Ok.is known.from_utf8-body.ensures.value in
+    let root : known.unwrap_or-id.result.now ≡ or_root (last_of id_key pairs) =
+      root_or known.field.result known.unwrap_or-id.result _ refl known.unwrap_or-id.ensures.chooses
+        ∙ ap or_root (asked pairs known.deref.result.now id_key known.field.result known.deref.ensures.value known.field.ensures.value) in
+    let bad : ¬ (IsTaskId known.unwrap_or-id.result.now) = λ is. elim is [
+      | inl none ↦ some_bytes _ (sym known.is_empty.ensures.value ∙ known.if-not-is_empty.is) none
+      | inr fine ↦ absurd (cc only (known.is_id.ensures.value, known.if-not-is_id.is, fine))
+    ] in
+    inr (inr (reads body known.len.result known.in-Ok.field-0 known.trim.result known.eq.result pairs
+      IsWrong
+      known.len.ensures.value (omega only known.if-len-gt4096.is) decoded known.trim.ensures.value known.eq.ensures.value
+      known.if-eq.is known.read_pairs-pairs.ensures.value
+      (inl (subst (λ id. ¬ (IsTaskId id)) root bad))))
+
+pub read_report-returns-then-eq-2 {𝓁} : read_report-returns-then-eq-2-goal {𝓁}
+read_report-returns-then-eq-2 known =
+    let body = known.args.body.now in
+    let pairs = known.read_pairs-pairs.result in
+    let decoded = subst (Decoded body) known.in-Ok.is known.from_utf8-body.ensures.value in
+    let is_state : last_of state_key pairs ≡ Some known.in-Some.field-0.now =
+      sym (asked pairs known.deref-2.result.now state_key known.field-2.result known.deref-2.ensures.value known.field-2.ensures.value)
+        ∙ ap text_of known.in-Some.is in
+    let root : known.unwrap_or-id.result.now ≡ or_root (last_of id_key pairs) =
+      root_or known.field.result known.unwrap_or-id.result _ refl known.unwrap_or-id.ensures.chooses
+        ∙ ap or_root (asked pairs known.deref.result.now id_key known.field.result known.deref.ensures.value known.field.ensures.value) in
+    let good : IsTaskId known.unwrap_or-id.result.now = elim known.not-then-not-is_empty.branch [
+      | inl way ↦ inl (no_bytes _ (sym known.is_empty.ensures.value ∙ way.if-not-is_empty.is))
+      | inr way ↦ inr (sym way.is_id.ensures.value ∙ way.if-not-is_id.is)
+    ] in
+    let state : last_of state_key pairs ≡ Some clear_word =
+      is_state ∙ ap Some (same_text known.in-Some.field-0.now clear_word known.eq-else-eq-5.result
+        known.eq-else-eq-5.ensures.value known.if-eq-else-eq-5.is) in
+    reads body known.len.result known.in-Ok.field-0 known.trim.result known.eq.result pairs
+      (λ said. (said state_key ≡ Some clear_word) × IsFor said known.unwrap_or-id.result.now)
+      known.len.ensures.value (omega only known.if-len-gt4096.is) decoded known.trim.ensures.value known.eq.ensures.value
+      known.if-eq.is known.read_pairs-pairs.ensures.value
+      (state, (root, good))
+
+pub read_report-returns {𝓁} : read_report-returns-goal {𝓁}
+read_report-returns known =
+    let body = known.args.body.now in
+    let pairs = known.read_pairs-pairs.result in
+    let decoded = subst (Decoded body) known.in-Ok.is known.from_utf8-body.ensures.value in
+    let state : text_of known.field-2.result ≡ last_of state_key pairs =
+      asked pairs known.deref-2.result.now state_key known.field-2.result known.deref-2.ensures.value known.field-2.ensures.value in
+    let none : IsNoState (text_of known.field-2.result) = elim known.match-field.branch [
+      | inl way ↦ subst (λ it. IsNoState (text_of it)) (sym way.in-Some.is) (no_state way.in-Some.field-0.now
+          (other_text _ (word Idle) _ way.eq-in-Some.ensures.value way.if-eq-in-Some.is)
+          (other_text _ (word Working) _ way.eq-else-eq.ensures.value way.if-eq-else-eq.is)
+          (other_text _ (word Done) _ way.eq-else-eq-2.ensures.value way.if-eq-else-eq-2.is)
+          (other_text _ (word Blocked) _ way.eq-else-eq-3.ensures.value way.if-eq-else-eq-3.is)
+          (other_text _ (word Error) _ way.eq-else-eq-4.ensures.value way.if-eq-else-eq-4.is)
+          (other_text _ clear_word _ way.eq-else-eq-5.ensures.value way.if-eq-else-eq-5.is))
+      | inr way ↦ subst (λ it. IsNoState (text_of it)) (sym way.in-None.is) nothing_said
+    ] in
+    inr (inr (reads body known.len.result known.in-Ok.field-0 known.trim.result known.eq.result pairs
+      IsWrong
+      known.len.ensures.value (omega only known.if-len-gt4096.is) decoded known.trim.ensures.value known.eq.ensures.value
+      known.if-eq.is known.read_pairs-pairs.ensures.value
+      (inr (inl (subst IsNoState state none)))))
+
+pub read_report-returns-else-transpose {𝓁} : read_report-returns-else-transpose-goal {𝓁}
+read_report-returns-else-transpose known =
+    let body = known.args.body.now in
+    let pairs = known.read_pairs-pairs.result in
+    let decoded = subst (Decoded body) known.in-Ok.is known.from_utf8-body.ensures.value in
+    let is_state : last_of state_key pairs ≡ Some known.in-Some.field-0.now =
+      sym (asked pairs known.deref-2.result.now state_key known.field-2.result known.deref-2.ensures.value known.field-2.ensures.value)
+        ∙ ap text_of known.in-Some.is in
+    let state = known.after-match-field.state in
+    let has_word : known.in-Some.field-0.now ≡ word state = elim known.after-match-field.branch [
+      | inl way ↦ same_text _ (word Idle) _ known.eq-in-Some.ensures.value way.if-eq-in-Some.is ∙ ap word (sym way.state-is)
+      | inr (inl way) ↦ same_text _ (word Working) _ way.eq-else-eq.ensures.value way.if-eq-else-eq.is ∙ ap word (sym way.state-is)
+      | inr (inr (inl way)) ↦ same_text _ (word Done) _ way.eq-else-eq-2.ensures.value way.if-eq-else-eq-2.is ∙ ap word (sym way.state-is)
+      | inr (inr (inr (inl way))) ↦
+          same_text _ (word Blocked) _ way.eq-else-eq-3.ensures.value way.if-eq-else-eq-3.is ∙ ap word (sym way.state-is)
+      | inr (inr (inr (inr way))) ↦
+          same_text _ (word Error) _ way.eq-else-eq-4.ensures.value way.if-eq-else-eq-4.is ∙ ap word (sym way.state-is)
+    ] in
+    let is_task : last_of state_key pairs ≢ Some clear_word =
+      λ is. not_clear state (sym (is_state ∙ ap Some has_word) ∙ is) in
+    let bad : IsBadText 256 192 (last_of title_key pairs) =
+      subst (IsBadText 256 192)
+        (asked pairs known.deref-3.result.now title_key known.field-3.result known.deref-3.ensures.value known.field-3.ensures.value)
+        (bad_texts (λ it to. (read_report-closure-1-FnOnce-members record {}).post (record {}) it to) 256 192
+          (λ it to gave. gave.lower.self-returns ∙ gave.lower.text_field.ensures)
+          known.field-3.result known.map.result known.transpose-title.result known.transpose-title.ensures.value
+          known.in-Err-transpose.field-0 (mapped _ known.field-3.result known.map.result known.map.ensures.value) known.in-Err-transpose.is) in
+    inr (inr (reads body known.len.result known.in-Ok.field-0 known.trim.result known.eq.result pairs
+      IsWrong
+      known.len.ensures.value (omega only known.if-len-gt4096.is) decoded known.trim.ensures.value known.eq.ensures.value
+      known.if-eq.is known.read_pairs-pairs.ensures.value
+      (inr (inr (is_task, inl bad)))))
+
+pub read_report-returns-else-transpose-2 {𝓁} : read_report-returns-else-transpose-2-goal {𝓁}
+read_report-returns-else-transpose-2 known =
+    let body = known.args.body.now in
+    let pairs = known.read_pairs-pairs.result in
+    let decoded = subst (Decoded body) known.in-Ok.is known.from_utf8-body.ensures.value in
+    let is_state : last_of state_key pairs ≡ Some known.in-Some.field-0.now =
+      sym (asked pairs known.deref-2.result.now state_key known.field-2.result known.deref-2.ensures.value known.field-2.ensures.value)
+        ∙ ap text_of known.in-Some.is in
+    let state = known.after-match-field.state in
+    let has_word : known.in-Some.field-0.now ≡ word state = elim known.after-match-field.branch [
+      | inl way ↦ same_text _ (word Idle) _ known.eq-in-Some.ensures.value way.if-eq-in-Some.is ∙ ap word (sym way.state-is)
+      | inr (inl way) ↦ same_text _ (word Working) _ way.eq-else-eq.ensures.value way.if-eq-else-eq.is ∙ ap word (sym way.state-is)
+      | inr (inr (inl way)) ↦ same_text _ (word Done) _ way.eq-else-eq-2.ensures.value way.if-eq-else-eq-2.is ∙ ap word (sym way.state-is)
+      | inr (inr (inr (inl way))) ↦
+          same_text _ (word Blocked) _ way.eq-else-eq-3.ensures.value way.if-eq-else-eq-3.is ∙ ap word (sym way.state-is)
+      | inr (inr (inr (inr way))) ↦
+          same_text _ (word Error) _ way.eq-else-eq-4.ensures.value way.if-eq-else-eq-4.is ∙ ap word (sym way.state-is)
+    ] in
+    let is_task : last_of state_key pairs ≢ Some clear_word =
+      λ is. not_clear state (sym (is_state ∙ ap Some has_word) ∙ is) in
+    let bad : IsBadText 2732 2048 (last_of msg_key pairs) =
+      subst (IsBadText 2732 2048)
+        (asked pairs known.deref-4.result.now msg_key known.field-4.result known.deref-4.ensures.value known.field-4.ensures.value)
+        (bad_texts (λ it to. (read_report-closure-2-FnOnce-members record {}).post (record {}) it to) 2732 2048
+          (λ it to gave. gave.lower.self-returns ∙ gave.lower.text_field.ensures)
+          known.field-4.result known.map-2.result known.transpose-message.result known.transpose-message.ensures.value
+          known.in-Err-transpose-2.field-0 (mapped _ known.field-4.result known.map-2.result known.map-2.ensures.value) known.in-Err-transpose-2.is) in
+    inr (inr (reads body known.len.result known.in-Ok.field-0 known.trim.result known.eq.result pairs
+      IsWrong
+      known.len.ensures.value (omega only known.if-len-gt4096.is) decoded known.trim.ensures.value known.eq.ensures.value
+      known.if-eq.is known.read_pairs-pairs.ensures.value
+      (inr (inr (is_task, inr bad)))))
+
+-- What the filter on the kind says, state by state.
+read_report-kind-says {𝓁} : (it : BlockedKind) (state : TaskState) (is : Bool)
+    → (read_report-closure-5-FnOnce-members {𝓁} record {}).post (record { state = record { now = state } }) (record { now = it }) is
+    → is ≡ is_blocked state
+read_report-kind-says _ Idle _ gave = gave.lower.self-returns ∙ gave.lower.eq.ensures
+read_report-kind-says _ Working _ gave = gave.lower.self-returns ∙ gave.lower.eq.ensures
+read_report-kind-says _ Blocked _ gave = gave.lower.self-returns ∙ gave.lower.eq.ensures
+read_report-kind-says _ Done _ gave = gave.lower.self-returns ∙ gave.lower.eq.ensures
+read_report-kind-says _ Error _ gave = gave.lower.self-returns ∙ gave.lower.eq.ensures
+
+-- What the filter on the progress says.
+read_report-progress-says {𝓁} : (it : ℕ) (state : TaskState) (is : Bool)
+    → (read_report-closure-6-FnOnce-members {𝓁} record {}).post (record { state = record { now = state } }) (record { now = it }) is
+    → is ≡ is_going state
+read_report-progress-says _ Idle _ gave = grind only gave.lower
+read_report-progress-says _ Working _ gave = grind only gave.lower
+read_report-progress-says _ Blocked _ gave = grind only gave.lower
+read_report-progress-says _ Done _ gave = grind only gave.lower
+read_report-progress-says _ Error _ gave = grind only gave.lower
+
+pub read_report-returns-2 {𝓁} : read_report-returns-2-goal {𝓁}
+read_report-returns-2 known =
+    let body = known.args.body.now in
+    let pairs = known.read_pairs-pairs.result in
+    let decoded = subst (Decoded body) known.in-Ok.is known.from_utf8-body.ensures.value in
+    let is_state : last_of state_key pairs ≡ Some known.in-Some.field-0.now =
+      sym (asked pairs known.deref-2.result.now state_key known.field-2.result known.deref-2.ensures.value known.field-2.ensures.value)
+        ∙ ap text_of known.in-Some.is in
+    let state = known.after-match-field.state in
+    let has_word : known.in-Some.field-0.now ≡ word state = elim known.after-match-field.branch [
+      | inl way ↦ same_text _ (word Idle) _ known.eq-in-Some.ensures.value way.if-eq-in-Some.is ∙ ap word (sym way.state-is)
+      | inr (inl way) ↦ same_text _ (word Working) _ way.eq-else-eq.ensures.value way.if-eq-else-eq.is ∙ ap word (sym way.state-is)
+      | inr (inr (inl way)) ↦ same_text _ (word Done) _ way.eq-else-eq-2.ensures.value way.if-eq-else-eq-2.is ∙ ap word (sym way.state-is)
+      | inr (inr (inr (inl way))) ↦
+          same_text _ (word Blocked) _ way.eq-else-eq-3.ensures.value way.if-eq-else-eq-3.is ∙ ap word (sym way.state-is)
+      | inr (inr (inr (inr way))) ↦
+          same_text _ (word Error) _ way.eq-else-eq-4.ensures.value way.if-eq-else-eq-4.is ∙ ap word (sym way.state-is)
+    ] in
+    let root : known.unwrap_or-id.result.now ≡ or_root (last_of id_key pairs) =
+      root_or known.field.result known.unwrap_or-id.result _ refl known.unwrap_or-id.ensures.chooses
+        ∙ ap or_root (asked pairs known.deref.result.now id_key known.field.result known.deref.ensures.value known.field.ensures.value) in
+    let good : IsTaskId known.unwrap_or-id.result.now = elim known.not-then-not-is_empty.branch [
+      | inl way ↦ inl (no_bytes _ (sym known.is_empty.ensures.value ∙ way.if-not-is_empty.is))
+      | inr way ↦ inr (sym way.is_id.ensures.value ∙ way.if-not-is_id.is)
+    ] in
+    let kind_text : text_of known.field-5.result ≡ last_of kind_key pairs =
+      asked pairs known.deref-5.result.now kind_key known.field-5.result known.deref-5.ensures.value known.field-5.ensures.value in
+    let is_word : IsWord (text_of known.field-5.result) known.after-match-field-2.kind = elim known.after-match-field-2.branch [
+      | inl way ↦ subst (IsWord (text_of known.field-5.result)) (sym way.kind-is)
+          (ap text_of way.in-Some-field.is
+            ∙ ap Some (same_text _ (kind_word Permission) _ way.eq-in-Some-2.ensures.value way.if-eq-in-Some-2.is))
+      | inr (inl way) ↦ subst (IsWord (text_of known.field-5.result)) (sym way.kind-is)
+          (ap text_of way.in-Some-field.is
+            ∙ ap Some (same_text _ (kind_word Question) _ way.eq-else-eq-6.ensures.value way.if-eq-else-eq-6.is))
+      | inr (inr (inl way)) ↦ subst (IsWord (text_of known.field-5.result)) (sym way.kind-is)
+          (ap text_of way.in-Some-field.is
+            ∙ ap Some (same_text _ (kind_word Auth) _ way.eq-else-eq-7.ensures.value way.if-eq-else-eq-7.is))
+      | inr (inr (inr way)) ↦ subst (IsWord (text_of known.field-5.result)) (sym way.kind-is) (elim way.match-field-2.branch [
+        | inl other ↦ no_word _ other.in-Some-field.field-0.now (ap text_of other.in-Some-field.is)
+            (other_text _ (kind_word Permission) _ other.eq-in-Some-2.ensures.value other.if-eq-in-Some-2.is)
+            (other_text _ (kind_word Question) _ other.eq-else-eq-6.ensures.value other.if-eq-else-eq-6.is)
+            (other_text _ (kind_word Auth) _ other.eq-else-eq-7.ensures.value other.if-eq-else-eq-7.is)
+        | inr none ↦ λ kind found. absurd (cc only (ap text_of none.in-None-field.is, found))
+      ])
+    ] in
+    let kind : IsKind state (last_of kind_key pairs) known.filter.result =
+      subst (λ value. IsKind state value known.filter.result) kind_text
+        (kinds (λ (it : BlockedKind) is. (read_report-closure-5-FnOnce-members record {}).post (record { state = record { now = state } }) (record { now = it }) is)
+          state (text_of known.field-5.result) known.after-match-field-2.kind known.filter.result
+          (λ it is gave. read_report-kind-says it state is gave) is_word
+          (filtered (λ (it : BlockedKind) is. (read_report-closure-5-FnOnce-members record {}).post (record { state = record { now = state } }) (record { now = it }) is)
+            known.after-match-field-2.kind known.filter.result known.filter.ensures.value)) in
+    let progress : IsProgress state (last_of progress_key pairs) known.filter-2.result =
+      subst (λ value. IsProgress state value known.filter-2.result)
+        (asked pairs known.deref-6.result.now progress_key known.field-6.result known.deref-6.ensures.value known.field-6.ensures.value)
+        (percents (λ it out. (read_report-closure-3-FnOnce-members record {}).post (record {}) it out)
+          (λ it is. (read_report-closure-4-FnOnce-members record {}).post (record {}) (record { now = it }) is)
+          (λ it is. (read_report-closure-6-FnOnce-members record {}).post (record { state = record { now = state } }) (record { now = it }) is)
+          state known.field-6.result known.and_then.result known.filter-progress.result known.filter-2.result
+          (λ it out gave. parsed it.now gave.lower.parse.result out
+            (gave.lower.self-returns ∙ gave.lower.ok.ensures) gave.lower.parse.ensures)
+          (λ it is gave. gave.lower.self-returns) (λ it is gave. read_report-progress-says it state is gave) known.and_then.ensures.value
+          (filtered (λ it is. (read_report-closure-4-FnOnce-members record {}).post (record {}) (record { now = it }) is)
+            known.and_then.result known.filter-progress.result known.filter-progress.ensures.value)
+          (filtered (λ it is. (read_report-closure-6-FnOnce-members record {}).post (record { state = record { now = state } }) (record { now = it }) is)
+            known.filter-progress.result known.filter-2.result known.filter-2.ensures.value)) in
+    let app : IsApp (last_of app_key pairs) known.map-3.result =
+      subst (λ value. IsApp value known.map-3.result)
+        (asked pairs known.deref-7.result.now app_key known.field-7.result known.deref-7.ensures.value known.field-7.ensures.value)
+        (apps (λ it is. (read_report-closure-7-FnOnce-members record {}).post (record {}) (record { now = it }) is) _
+          known.field-7.result known.filter-3.result known.map-3.result
+          (λ it is gave. gave.lower.self-returns ∙ gave.lower.is_name.ensures) (λ it to made. made.lower)
+          (filtered (λ it is. (read_report-closure-7-FnOnce-members record {}).post (record {}) (record { now = it }) is)
+            known.field-7.result known.filter-3.result known.filter-3.ensures.value)
+          (mapped _ known.filter-3.result known.map-3.result known.map-3.ensures.value)) in
+    let title : IsText 256 192 (last_of title_key pairs) known.in-Ok-transpose.field-0 =
+      subst (λ value. IsText 256 192 value known.in-Ok-transpose.field-0)
+        (asked pairs known.deref-3.result.now title_key known.field-3.result known.deref-3.ensures.value known.field-3.ensures.value)
+        (texts (λ it to. (read_report-closure-1-FnOnce-members record {}).post (record {}) it to) 256 192
+          (λ it to gave. gave.lower.self-returns ∙ gave.lower.text_field.ensures)
+          known.field-3.result known.map.result known.transpose-title.result known.transpose-title.ensures.value
+          known.in-Ok-transpose.field-0 (mapped _ known.field-3.result known.map.result known.map.ensures.value) known.in-Ok-transpose.is) in
+    let message : IsText 2732 2048 (last_of msg_key pairs) known.in-Ok-transpose-2.field-0 =
+      subst (λ value. IsText 2732 2048 value known.in-Ok-transpose-2.field-0)
+        (asked pairs known.deref-4.result.now msg_key known.field-4.result known.deref-4.ensures.value known.field-4.ensures.value)
+        (texts (λ it to. (read_report-closure-2-FnOnce-members record {}).post (record {}) it to) 2732 2048
+          (λ it to gave. gave.lower.self-returns ∙ gave.lower.text_field.ensures)
+          known.field-4.result known.map-2.result known.transpose-message.result known.transpose-message.ensures.value
+          known.in-Ok-transpose-2.field-0 (mapped _ known.field-4.result known.map-2.result known.map-2.ensures.value) known.in-Ok-transpose-2.is) in
+    reads body known.len.result known.in-Ok.field-0 known.trim.result known.eq.result pairs
+      (λ said. IsStatus said (record {
+        state = state; kind = known.filter.result; progress = known.filter-2.result; app = known.map-3.result;
+        title = known.in-Ok-transpose.field-0; message = known.in-Ok-transpose-2.field-0
+      }) × IsFor said known.unwrap_or-id.result.now)
+      known.len.ensures.value (omega only known.if-len-gt4096.is) decoded known.trim.ensures.value known.eq.ensures.value
+      known.if-eq.is known.read_pairs-pairs.ensures.value
+      ((is_state ∙ ap Some has_word, kind, progress, app, title, message), (root, good))
+
+pub impl-StatusTable-osc_7501-returns-in-Clear-clause-sound {𝓁} : impl-StatusTable-osc_7501-returns-in-Clear-clause-sound-goal {𝓁}
+impl-StatusTable-osc_7501-returns-in-Clear-clause-sound known sound =
+    subst Rattle.report.specs.IsSound (sym known.clear.ensures.value)
+      (still_sound known.in-Clear.field-0.now (record known.args.self.old { seen_7501 = true }) sound)
+
+pub impl-StatusTable-oldest-loop-id-init {𝓁} : impl-StatusTable-oldest-loop-id-init-goal {𝓁}
+impl-StatusTable-oldest-loop-id-init known =
+    let list = entries known.args.self.now.records in
+    let is = known.iter.ensures.all in
+    (subst (AreFound list) (sym is) (all_found list known.iter.ensures.valid.ascends), is)
+
+pub impl-StatusTable-osc_7501-returns-clause-applies {𝓁} : impl-StatusTable-osc_7501-returns-clause-applies-goal {𝓁}
+impl-StatusTable-osc_7501-returns-clause-applies known =
+    let old = known.args.self.old in
+    let new = known.args.self.new in
+    let id = known.in-Task.field-0 in
+    let status = known.in-Task.field-1 in
+    let list = known.borrow-insert.new in
+    let ((valid, still), same) = known.insert.ensures.puts in
+    let clock : new.clock ≡ old.clock + 1 = ap (λ (it : StatusTable). it.clock) known.end-self in
+    let records : new.records ≡ known.after-if-len-gt256.self-records = ap (λ (it : StatusTable). it.records) known.end-self in
+    let is : list ≡ stored id.now (record { status = status; updated = old.clock + 1 }) old.records =
+      same ∙ ap (λ key. stored key (record { status = status; updated = old.clock + 1 }) old.records) known.to_owned.ensures.value in
+    (Task id status, subst (IsReport known.args.body.now) known.in-Task.is known.read_report.ensures.value,
+      (refl,
+        known.end-self ∙ ap (λ it. record old { records = it; seen_7501 = true; clock = old.clock + 1 }) (sym records),
+        λ sound. elim known.after-if-len-gt256.branch [
+          | inl way ↦
+                let (oldest, has, least) = subst (IsOldest (record old { records = list; seen_7501 = true; clock = old.clock + 1 })) way.in-Some.is way.oldest.ensures.value in
+                let (_, left) = way.remove.ensures.takes in
+                stores_when_full old new id.now status list is valid.ascends still.ascends sound clock way.in-Some.field-0 oldest
+                  (omega only (way.if-len-gt256.is, known.len.ensures.value)) has least
+                  (records ∙ way.self-records-is ∙ left)
+          | inr way ↦ elim way.not-then-len-gt256.branch [
+            | inl few ↦ stores_with_room old new id.now status list is valid.ascends still.ascends sound clock
+              (records ∙ way.self-records-is)
+            | inr none ↦ absurd (is_some (entries list) known.len.result (omega only none.if-len-gt256.is) known.len.ensures.value
+                (subst (IsOldest (record old { records = list; seen_7501 = true; clock = old.clock + 1 })) none.in-None.is none.oldest.ensures.value))
+          ]
+        ]))
+
+pub impl-StatusTable-osc_7501-returns-clause-sound {𝓁} : impl-StatusTable-osc_7501-returns-clause-sound-goal {𝓁}
+impl-StatusTable-osc_7501-returns-clause-sound known sound =
+    let old = known.args.self.old in
+    let new = known.args.self.new in
+    let id = known.in-Task.field-0 in
+    let status = known.in-Task.field-1 in
+    let list = known.borrow-insert.new in
+    let ((valid, still), same) = known.insert.ensures.puts in
+    let clock : new.clock ≡ old.clock + 1 = ap (λ (it : StatusTable). it.clock) known.end-self in
+    let records : new.records ≡ known.after-if-len-gt256.self-records = ap (λ (it : StatusTable). it.records) known.end-self in
+    let is : list ≡ stored id.now (record { status = status; updated = old.clock + 1 }) old.records =
+      same ∙ ap (λ key. stored key (record { status = status; updated = old.clock + 1 }) old.records) known.to_owned.ensures.value in
+    let (good, fits) = sound_report known.args.body.now id status
+      (subst (IsReport known.args.body.now) known.in-Task.is known.read_report.ensures.value) in
+    elim known.after-if-len-gt256.branch [
+      | inl way ↦
+            let (oldest, has, least) = subst (IsOldest (record old { records = list; seen_7501 = true; clock = old.clock + 1 })) way.in-Some.is way.oldest.ensures.value in
+            let (_, left) = way.remove.ensures.takes in
+            sound_when_full old new id.now status list is valid.ascends still.ascends sound clock way.in-Some.field-0 oldest
+              (omega only (way.if-len-gt256.is, known.len.ensures.value)) has least
+              (records ∙ way.self-records-is ∙ left) good fits
+      | inr way ↦ elim way.not-then-len-gt256.branch [
+        | inl few ↦ sound_with_room old new id.now status list is valid.ascends still.ascends sound clock
+          (records ∙ way.self-records-is) (omega only (few.if-len-gt256.is, known.len.ensures.value)) good fits
+        | inr none ↦ absurd (is_some (entries list) known.len.result (omega only none.if-len-gt256.is) known.len.ensures.value
+                (subst (IsOldest (record old { records = list; seen_7501 = true; clock = old.clock + 1 })) none.in-None.is none.oldest.ensures.value))
+      ]
+    ]
+
+pub is_beneath-returns {𝓁} : is_beneath-returns-goal {𝓁}
+is_beneath-returns known = elim known.after-if-len-len.branch [
+  | inl way ↦
+      let starts = starts_so known.args.key.now known.args.id.now way.starts_with.result way.starts_with.ensures.value
+        way.if-starts_with.is in
+      let below = next_byte known.args.key.now known.args.id.now way.element-value.value starts
+        (grind only (way.element-value.is, way.as_bytes.ensures.same, way.len-then-starts_with.ensures.value)) in
+      grind only (below, way.value-is, way.if-as_bytes-eq47.is)
+  | inr way ↦ elim way.not-then-len-len.branch [
+    | inl short ↦
+        way.value-is ∙ sym (too_short known.args.key.now known.args.id.now
+          (omega only (short.if-len-len.is, known.len.ensures.value, known.len-2.ensures.value)))
+    | inr (inl other) ↦
+        way.value-is ∙ sym (starts_otherwise known.args.key.now known.args.id.now
+          (starts_not known.args.key.now known.args.id.now other.starts_with.result other.starts_with.ensures.value other.if-starts_with.is))
+    | inr (inr other) ↦
+        let starts = starts_so known.args.key.now known.args.id.now other.starts_with.result other.starts_with.ensures.value
+          other.if-starts_with.is in
+        let below = next_byte known.args.key.now known.args.id.now other.element-value.value starts
+          (grind only (other.element-value.is, other.as_bytes.ensures.same, other.len-then-starts_with.ensures.value)) in
+        grind only (below, way.value-is, other.if-as_bytes-eq47.is)
+  ]
+]
+
+pub impl-StatusTable-clear-returns {𝓁} : impl-StatusTable-clear-returns-goal {𝓁}
+impl-StatusTable-clear-returns known = elim known.if-is_empty.branch [
+  | inl way ↦
+      let empty : eqb (length known.args.id.now) 0 ≡ true = sym known.is_empty.ensures.value ∙ way.if-is_empty.is in
+      let none_left = way.self-records-is ∙ way.clear.ensures.value in
+      known.end-self ∙ (λ i. record known.args.self.old {
+        records = (none_left ∙ ap (λ it. cond it [] (only (λ entry.
+          not_under known.args.id.now entry) known.args.self.old.records)) (sym empty)) i
+      })
+  | inr way ↦
+      let left = sifted (λ state it. (impl-StatusTable-clear-closure-1-FnMut-members {𝓁} (record {})).post state (record { now = it.now.0 }, record { now = it.now.1 }))
+        (λ entry. not_under known.args.id.now entry)
+        (record { id = record { now = known.args.id } })
+        (λ entry is_kept next given. grind_qf only given.lower) known.args.self.old.records way.borrow-retain.new way.retain.ensures.value in
+      let some : eqb (length known.args.id.now) 0 ≡ false = sym known.is_empty.ensures.value ∙ way.if-is_empty.is in
+      known.end-self ∙ (λ i. record known.args.self.old {
+        records = (way.self-records-is ∙ left ∙ ap (λ it. cond it [] (only (λ entry.
+          not_under known.args.id.now entry) known.args.self.old.records)) (sym some)) i
+      })
+]
+
+pub base64-overflow_sub-len {𝓁} : base64-overflow_sub-len-goal {𝓁}
+base64-overflow_sub-len known =
+    let text = is_trimmed known.args.text.now _ known.trim_end_matches-data.ensures.value in
+    omega only (known.len.ensures.value, known.len-2.ensures.value, ap length text, shorter known.args.text.now)
+
+pub base64-returns-then-len-eq1 {𝓁} : base64-returns-then-len-eq1-goal {𝓁}
+base64-returns-then-len-eq1 known =
+    let text = is_trimmed known.args.text.now _ known.trim_end_matches-data.ensures.value in
+    elim known.after-if-len-gt2-2.branch [
+      | inl way ↦ grind_qf only (text, way.if-len-gt2.is, known.len.ensures.value, known.len-2.ensures.value)
+      | inr way ↦ grind_qf only (text, way.if-len-eq1.is, way.len-else-len-gt2.ensures.value)
+    ]
+
+pub base64-loop-byte-init {𝓁} : base64-loop-byte-init-goal {𝓁}
+base64-loop-byte-init known =
+    (inl refl, grind_qf only (known.with_capacity-out.ensures.value, known.bytes.ensures.value,
+      begins known.trim_end_matches-data.result.now))
+
+pub base64-overflow_add-bits {𝓁} : base64-overflow_add-bits-goal {𝓁}
+base64-overflow_add-bits known = grind only (known.loop-byte.invariant.0)
+
+pub base64-overflow_shr-acc {𝓁} : base64-overflow_shr-acc-goal {𝓁}
+base64-overflow_shr-acc known = grind only (known.loop-byte.invariant.0, known.bits.is, known.bits-2.is)
+
+pub base64-returns-else-byte-ge48 {𝓁} : base64-returns-else-byte-ge48-goal {𝓁}
+base64-returns-else-byte-ge48 known =
+    let byte = known.in-Some.field-0 in
+    let text = is_trimmed known.args.text.now _ known.trim_end_matches-data.ensures.value in
+    let next : known.loop-byte.byte-iterator ≡ byte ∷ known.borrow-next.new =
+      grind_qf only (known.next.ensures.value.lower, known.in-Some.is) in
+    let none : six byte ≡ None =
+      grind only (known.not-then-byte-ge65.branch, known.not-then-byte-ge97.branch, known.not-then-byte-ge48.branch,
+        known.in_default.is) in
+    let bad : decoded known.trim_end_matches-data.result.now ≡ None =
+      sym known.loop-byte.invariant.1
+        ∙ ap (λ it. ahead known.loop-byte.out known.loop-byte.bits known.loop-byte.acc it) next
+        ∙ no_letter known.loop-byte.out known.loop-byte.bits known.loop-byte.acc byte known.borrow-next.new none in
+    grind_qf only (text, bad)
+
+pub base64-returns {𝓁} : base64-returns-goal {𝓁}
+base64-returns known =
+    let text = is_trimmed known.args.text.now _ known.trim_end_matches-data.ensures.value in
+    let empty : known.loop-byte.byte-iterator ≡ [] = grind_qf only (known.next.ensures.value.lower, known.in-None.is) in
+    let good : Some known.loop-byte.out ≡ decoded known.trim_end_matches-data.result.now =
+      ap Some (sym (append-nil known.loop-byte.out))
+        ∙ ap (λ it. ahead known.loop-byte.out known.loop-byte.bits known.loop-byte.acc it) (sym empty)
+        ∙ known.loop-byte.invariant.1 in
+    grind_qf only (text, good, known.if-len-gt2.is, known.if-len-eq1.is, known.len.ensures.value, known.len-2.ensures.value,
+      known.len-else-len-gt2.ensures.value)
+
+pub base64-loop-byte-preserved {𝓁} : base64-loop-byte-preserved-goal {𝓁}
+base64-loop-byte-preserved known =
+    let before = known.loop-byte in
+    let byte = known.in-Some.field-0 in
+    let x = known.after-if-byte-ge65.six in
+    let after = known.borrow-next.new in
+    let next : before.byte-iterator ≡ byte ∷ after = grind_qf only (known.next.ensures.value.lower, known.in-Some.is) in
+    let letter_for : (six byte ≡ Some x) × (x < 64) = grind only (known.after-if-byte-ge65.branch) in
+    let sum : known.acc.result ≡ before.acc % 2 ^ 26 * 64 + x =
+      known.acc.is ∙ ap (λ it. bit_or (before.acc * 2 ^ 6 % 2 ^ 32) it) known.from.ensures.value
+        ∙ shifted before.acc x letter_for.1 in
+    let earlier = ap (λ it. ahead before.out before.bits before.acc it) (sym next) ∙ before.invariant.1 in
+    elim known.if-bits-ge8.branch [
+      | inl way ↦
+          let many : 2 ≤ before.bits = omega only (way.if-bits-ge8.is, known.bits.is) in
+          let left : way.bits-2.result ≡ before.bits - 2 = omega only (way.bits-2.is, known.bits.is) in
+          let (top, low) = cut_byte before.bits way.bits-2.result before.acc x letter_for.1 before.invariant.0 many left in
+          let shown = ap (λ it. it / 2 ^ way.bits-2.result) sum in
+          let value : way.in_ok-ok.field-0 ≡ (before.acc % 2 ^ before.bits * 64 + x) / 2 ^ way.bits-2.result =
+            grind only (way.try_from.ensures.value, way.ok.ensures.value, way.in_ok-ok.is, shown, top,
+              lowest_byte (known.acc.result / 2 ^ way.bits-2.result)) in
+          let step = pushed before.out before.bits way.bits-2.result before.acc known.acc.result byte x
+            way.in_ok-ok.field-0 after letter_for.0 many left value
+            (ap (λ it. it % 2 ^ way.bits-2.result) sum ∙ low) in
+          (grind only (before.invariant.0, many, left, way.bits-is),
+            ap (λ it. ahead it known.if-bits-ge8.bits known.acc.result after) (way.out-is ∙ way.push.ensures.value)
+              ∙ ap (λ it. ahead (before.out ++ way.in_ok-ok.field-0 ∷ []) it known.acc.result after) way.bits-is
+              ∙ sym step ∙ earlier)
+      | inr way ↦
+          let none : before.bits ≡ 0 = grind only (before.invariant.0, way.if-bits-ge8.is, known.bits.is) in
+          let low : known.acc.result % 2 ^ (before.bits + 6) ≡ before.acc % 2 ^ before.bits * 64 + x =
+            ap (λ it. known.acc.result % 2 ^ (it + 6)) none ∙ ap (λ it. it % 2 ^ 6) sum
+              ∙ first_six before.acc x letter_for.1
+              ∙ ap (λ it. before.acc % 2 ^ it * 64 + x) (sym none) in
+          (grind only (none, way.bits-is, known.bits.is),
+            ap (λ it. ahead it known.if-bits-ge8.bits known.acc.result after) way.out-is
+              ∙ ap (λ it. ahead before.out it known.acc.result after) (way.bits-is ∙ known.bits.is)
+              ∙ sym (held before.out before.bits before.acc known.acc.result byte x after letter_for.0 (omega only none) low)
+              ∙ earlier)
+    ]
+
+pub text_field-returns-in_err-text {𝓁} : text_field-returns-in_err-text-goal {𝓁}
+text_field-returns-in_err-text known =
+    let bytes = known.in_ok-bytes.field-0 in
+    let said : read known.args.value.now ≡ Some bytes =
+      grind_qf only (known.base64.ensures.value, known.ok_or-bytes.ensures.value, known.in_ok-bytes.is) in
+    let bad : is_utf8 bytes ≡ false =
+      no_text bytes (grind only (known.from_utf8.ensures.value, known.map_err-text.ensures.value, known.in_err-text.is)) in
+    grind_qf only (said, bad)
+
+pub text_field-returns-then-any {𝓁} : text_field-returns-then-any-goal {𝓁}
+text_field-returns-then-any known =
+    let bytes = known.in_ok-bytes.field-0 in
+    let text = known.in_ok-text.field-0 in
+    let said : read known.args.value.now ≡ Some bytes =
+      grind_qf only (known.base64.ensures.value, known.ok_or-bytes.ensures.value, known.in_ok-bytes.is) in
+    let same : text ≡ bytes = grind only (known.from_utf8.ensures.value, known.map_err-text.ensures.value, known.in_ok-text.is) in
+    elim known.after-if-len-max_decoded-2.branch [
+      | inl way ↦ grind_qf only (said, same, way.if-len-max_decoded.is, known.len-2.ensures.value)
+      | inr way ↦
+          let (rest, f, kept, runs, ends) = way.any.ensures.value in
+          let so_far = passed runs (λ _ _ _ _ _ it. grind_qf only it) in
+          let source : way.chars.result ≡ bytes =
+            grind_qf only (way.chars.ensures.same, way.deref.ensures.value, same) in
+          let bad : is_plain bytes ≡ false = ap is_plain (sym source) ∙ sym so_far ∙ elim ends [
+            | inl (_, answer) ↦ absurd (grind_qf only (answer.lower, way.if-any.is))
+            | inr (c, gave, (answer, _, answered)) ↦
+                stopped c rest _ gave.lower (grind_qf only (answered, answer))
+          ] in
+          grind_qf only (said, bad)
+    ]
+
+pub text_field-returns {𝓁} : text_field-returns-goal {𝓁}
+text_field-returns known =
+    let bytes = known.in_ok-bytes.field-0 in
+    let text = known.in_ok-text.field-0 in
+    let said : read known.args.value.now ≡ Some bytes =
+      grind_qf only (known.base64.ensures.value, known.ok_or-bytes.ensures.value, known.in_ok-bytes.is) in
+    let same : text ≡ bytes = grind only (known.from_utf8.ensures.value, known.map_err-text.ensures.value, known.in_ok-text.is) in
+    let utf8 : is_utf8 text ≡ true =
+      grind_qf only (test_in known.chars.ensures.is_utf8, known.deref.ensures.value) in
+    let (rest, f, kept, runs, ends) = known.any.ensures.value in
+    let so_far = passed runs (λ _ _ _ _ _ it. grind_qf only it) in
+    let source : known.chars.result ≡ text = grind_qf only (known.chars.ensures.same, known.deref.ensures.value) in
+    let good : is_plain text ≡ true = ap is_plain (sym source) ∙ sym so_far ∙ elim ends [
+      | inl (gave, _) ↦ ap is_plain gave.lower.2
+      | inr (_, _, (answer, _, _)) ↦ absurd (grind_qf only (answer, known.if-any.is))
+    ] in
+    grind_qf only (said, same, utf8, good, known.if-len-max_encoded.is, known.len.ensures.value,
+      known.if-len-max_decoded.is, known.len-2.ensures.value)

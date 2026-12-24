@@ -1,6 +1,6 @@
 -- Looking for control characters among the characters and among the bytes is the same.
 from Prim.Native.Nat use suc, zero
-from Rattle.base64.specs use is_plain
+from Rattle.report.specs use is_plain
 from Rattle.core.specs.Text.Char use is_control
 from Rattle.core.specs.Text.Utf8 use IsFirst, IsScalar, Takes, IsUtf8, encode
 from Rattle.core.specs.Lemmas.Text.Str use test_out

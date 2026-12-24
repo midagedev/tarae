@@ -1,0 +1,35 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.report.crate.given use base64-given, impl-StatusTable-oldest-given, is_id-given, read_pairs-given
+from Rattle.report.crate.proofs.Decoding use IsPhase, ahead
+from Rattle.report.crate.proofs.Oldest use IsSoFar
+from Rattle.report.crate.proofs.Walks use IsWhole, left_of
+from Rattle.report.specs.Base64 use decoded
+from Rattle.report.specs use Collects, Pairs, are_names, cut
+from Rattle.std.specs.Collections.BTree use entries
+from RattleGenerated.Prelude use leb, length, ◌&&◌, ◌++◌, ◌+◌, ◌≡◌, ◌≤◌
+
+abbrev pub is_id {𝓁} : is_id-given {𝓁, _}
+is_id = record {
+  loop-depth = λ now. IsWhole 0x2f now.depth-iterator.source × now.depth-iterator.count ≤ 8
+      × ((leb (now.depth-iterator.count + length (left_of 0x2f now.depth-iterator.source)) 8 && are_names (left_of 0x2f now.depth-iterator.source))
+        ≡ (leb (length (cut 0x2f now.args.text.now)) 8 && are_names (cut 0x2f now.args.text.now)));
+}
+
+abbrev pub read_pairs {𝓁} : read_pairs-given {𝓁, _}
+read_pairs = record {
+  loop-pair = λ now. IsWhole 0x3a now.pair-iterator
+      × ((later : Pairs) → Collects (left_of 0x3a now.pair-iterator) later
+        → Collects (cut 0x3a now.args.body.now) (now.pairs ++ later));
+}
+
+abbrev pub impl-StatusTable-oldest {𝓁} : impl-StatusTable-oldest-given {𝓁, _}
+impl-StatusTable-oldest = record {
+  loop-id = λ now. IsSoFar (entries now.args.self.now.records) now.id-iterator now.best now.lowest;
+}
+
+abbrev pub base64 {𝓁} : base64-given {𝓁, _}
+base64 = record {
+  loop-byte = λ now. IsPhase now.bits × (ahead now.out now.bits now.acc now.byte-iterator ≡ decoded now.data.now);
+}

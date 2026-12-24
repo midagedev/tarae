@@ -2,32 +2,17 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Back
-pub mod Decoding
 pub mod Encoding
-pub mod Plain
 
-from Prim.Native.Nat use suc, zero
-from Rattle.base64.crate.needs use
-    base64-loop-byte-init-goal, base64-loop-byte-preserved-goal, base64-overflow_add-bits-goal,
-    base64-overflow_shr-acc-goal, base64-overflow_sub-len-goal, base64-returns-else-byte-ge48-goal, base64-returns-goal,
-    base64-returns-then-len-eq1-goal, letter-returns-goal, text_field-returns-goal, text_field-returns-in_err-text-goal,
-    text_field-returns-then-any-goal, to_base64-loop-rest-preserved-goal, to_base64-returns-goal
+from Rattle.base64.crate.needs use letter-returns-goal, to_base64-loop-rest-preserved-goal, to_base64-returns-goal
 from Rattle.base64.crate.proofs.Encoding use four, in_table, lowest_six, pushes, three, two, two_more
-from Rattle.base64.crate.proofs.Decoding use
-    ahead, begins, cut, first_six, held, is_trimmed, lowest_byte, no_letter, pushed, shifted, shorter
-from Rattle.base64.crate.proofs.Plain use no_text, passed, stopped
-from Rattle.base64.specs use is_plain, read, trimmed
-from Rattle.base64.specs.Base64 use decoded, encoded, letter, six
+from Rattle.base64.specs.Base64 use encoded, letter
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.core.specs.Lemmas.Text.Str use test_in
 from Rattle.core.specs.Lemmas.Unsafe.Elements use is_nil
-from Rattle.core.specs.Text.Str use is_utf8
-from Rattle.core.specs.Text.Utf8 use IsUtf8
 from RattleGenerated.Prelude use
-    bit_and, bit_or,
-    List, None, Some, [], drop, false, inl, inr, length, not, refl, true, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
-from std.List use append-nil, append_assoc
-from std.Path use ap, subst, sym, ◌∙◌
+    bit_and, List, [], drop, inl, inr, length, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌∷◌, ◌≡◌
+from std.List use append-nil
+from std.Path use ap, sym, ◌∙◌
 
 pub ruleset default_tactic = (auto)
 
@@ -111,144 +96,3 @@ to_base64-returns known =
             is_nil rest (omega only (known.if-len-ge3.is, way.if-len-eq1.is, way.if-len-eq2.is)) in
           way.end-out ∙ sym (append-nil out) ∙ finish [] nothing
     ]
-
-pub base64-overflow_sub-len {𝓁} : base64-overflow_sub-len-goal {𝓁}
-base64-overflow_sub-len known =
-    let text = is_trimmed known.args.text.now _ known.trim_end_matches-data.ensures.value in
-    omega only (known.len.ensures.value, known.len-2.ensures.value, ap length text, shorter known.args.text.now)
-
-pub base64-returns-then-len-eq1 {𝓁} : base64-returns-then-len-eq1-goal {𝓁}
-base64-returns-then-len-eq1 known =
-    let text = is_trimmed known.args.text.now _ known.trim_end_matches-data.ensures.value in
-    elim known.after-if-len-gt2-2.branch [
-      | inl way ↦ grind_qf only (text, way.if-len-gt2.is, known.len.ensures.value, known.len-2.ensures.value)
-      | inr way ↦ grind_qf only (text, way.if-len-eq1.is, way.len-else-len-gt2.ensures.value)
-    ]
-
-pub base64-loop-byte-init {𝓁} : base64-loop-byte-init-goal {𝓁}
-base64-loop-byte-init known =
-    (inl refl, grind_qf only (known.with_capacity-out.ensures.value, known.bytes.ensures.value,
-      begins known.trim_end_matches-data.result.now))
-
-pub base64-overflow_add-bits {𝓁} : base64-overflow_add-bits-goal {𝓁}
-base64-overflow_add-bits known = grind only (known.loop-byte.invariant.0)
-
-pub base64-overflow_shr-acc {𝓁} : base64-overflow_shr-acc-goal {𝓁}
-base64-overflow_shr-acc known = grind only (known.loop-byte.invariant.0, known.bits.is, known.bits-2.is)
-
-pub base64-returns-else-byte-ge48 {𝓁} : base64-returns-else-byte-ge48-goal {𝓁}
-base64-returns-else-byte-ge48 known =
-    let byte = known.in-Some.field-0 in
-    let text = is_trimmed known.args.text.now _ known.trim_end_matches-data.ensures.value in
-    let next : known.loop-byte.byte-iterator ≡ byte ∷ known.borrow-next.new =
-      grind_qf only (known.next.ensures.value.lower, known.in-Some.is) in
-    let none : six byte ≡ None =
-      grind only (known.not-then-byte-ge65.branch, known.not-then-byte-ge97.branch, known.not-then-byte-ge48.branch,
-        known.in_default.is) in
-    let bad : decoded known.trim_end_matches-data.result.now ≡ None =
-      sym known.loop-byte.invariant.1
-        ∙ ap (λ it. ahead known.loop-byte.out known.loop-byte.bits known.loop-byte.acc it) next
-        ∙ no_letter known.loop-byte.out known.loop-byte.bits known.loop-byte.acc byte known.borrow-next.new none in
-    grind_qf only (text, bad)
-
-pub base64-returns {𝓁} : base64-returns-goal {𝓁}
-base64-returns known =
-    let text = is_trimmed known.args.text.now _ known.trim_end_matches-data.ensures.value in
-    let empty : known.loop-byte.byte-iterator ≡ [] = grind_qf only (known.next.ensures.value.lower, known.in-None.is) in
-    let good : Some known.loop-byte.out ≡ decoded known.trim_end_matches-data.result.now =
-      ap Some (sym (append-nil known.loop-byte.out))
-        ∙ ap (λ it. ahead known.loop-byte.out known.loop-byte.bits known.loop-byte.acc it) (sym empty)
-        ∙ known.loop-byte.invariant.1 in
-    grind_qf only (text, good, known.if-len-gt2.is, known.if-len-eq1.is, known.len.ensures.value, known.len-2.ensures.value,
-      known.len-else-len-gt2.ensures.value)
-
-pub base64-loop-byte-preserved {𝓁} : base64-loop-byte-preserved-goal {𝓁}
-base64-loop-byte-preserved known =
-    let before = known.loop-byte in
-    let byte = known.in-Some.field-0 in
-    let x = known.after-if-byte-ge65.six in
-    let after = known.borrow-next.new in
-    let next : before.byte-iterator ≡ byte ∷ after = grind_qf only (known.next.ensures.value.lower, known.in-Some.is) in
-    let letter_for : (six byte ≡ Some x) × (x < 64) = grind only (known.after-if-byte-ge65.branch) in
-    let sum : known.acc.result ≡ before.acc % 2 ^ 26 * 64 + x =
-      known.acc.is ∙ ap (λ it. bit_or (before.acc * 2 ^ 6 % 2 ^ 32) it) known.from.ensures.value
-        ∙ shifted before.acc x letter_for.1 in
-    let earlier = ap (λ it. ahead before.out before.bits before.acc it) (sym next) ∙ before.invariant.1 in
-    elim known.if-bits-ge8.branch [
-      | inl way ↦
-          let many : 2 ≤ before.bits = omega only (way.if-bits-ge8.is, known.bits.is) in
-          let left : way.bits-2.result ≡ before.bits - 2 = omega only (way.bits-2.is, known.bits.is) in
-          let (top, low) = cut before.bits way.bits-2.result before.acc x letter_for.1 before.invariant.0 many left in
-          let shown = ap (λ it. it / 2 ^ way.bits-2.result) sum in
-          let value : way.in_ok-ok.field-0 ≡ (before.acc % 2 ^ before.bits * 64 + x) / 2 ^ way.bits-2.result =
-            grind only (way.try_from.ensures.value, way.ok.ensures.value, way.in_ok-ok.is, shown, top,
-              lowest_byte (known.acc.result / 2 ^ way.bits-2.result)) in
-          let step = pushed before.out before.bits way.bits-2.result before.acc known.acc.result byte x
-            way.in_ok-ok.field-0 after letter_for.0 many left value
-            (ap (λ it. it % 2 ^ way.bits-2.result) sum ∙ low) in
-          (grind only (before.invariant.0, many, left, way.bits-is),
-            ap (λ it. ahead it known.if-bits-ge8.bits known.acc.result after) (way.out-is ∙ way.push.ensures.value)
-              ∙ ap (λ it. ahead (before.out ++ way.in_ok-ok.field-0 ∷ []) it known.acc.result after) way.bits-is
-              ∙ sym step ∙ earlier)
-      | inr way ↦
-          let none : before.bits ≡ 0 = grind only (before.invariant.0, way.if-bits-ge8.is, known.bits.is) in
-          let low : known.acc.result % 2 ^ (before.bits + 6) ≡ before.acc % 2 ^ before.bits * 64 + x =
-            ap (λ it. known.acc.result % 2 ^ (it + 6)) none ∙ ap (λ it. it % 2 ^ 6) sum
-              ∙ first_six before.acc x letter_for.1
-              ∙ ap (λ it. before.acc % 2 ^ it * 64 + x) (sym none) in
-          (grind only (none, way.bits-is, known.bits.is),
-            ap (λ it. ahead it known.if-bits-ge8.bits known.acc.result after) way.out-is
-              ∙ ap (λ it. ahead before.out it known.acc.result after) (way.bits-is ∙ known.bits.is)
-              ∙ sym (held before.out before.bits before.acc known.acc.result byte x after letter_for.0 (omega only none) low)
-              ∙ earlier)
-    ]
-
-pub text_field-returns-in_err-text {𝓁} : text_field-returns-in_err-text-goal {𝓁}
-text_field-returns-in_err-text known =
-    let bytes = known.in_ok-bytes.field-0 in
-    let said : read known.args.value.now ≡ Some bytes =
-      grind_qf only (known.base64.ensures.value, known.ok_or-bytes.ensures.value, known.in_ok-bytes.is) in
-    let bad : is_utf8 bytes ≡ false =
-      no_text bytes (grind only (known.from_utf8.ensures.value, known.map_err-text.ensures.value, known.in_err-text.is)) in
-    grind_qf only (said, bad)
-
-pub text_field-returns-then-any {𝓁} : text_field-returns-then-any-goal {𝓁}
-text_field-returns-then-any known =
-    let bytes = known.in_ok-bytes.field-0 in
-    let text = known.in_ok-text.field-0 in
-    let said : read known.args.value.now ≡ Some bytes =
-      grind_qf only (known.base64.ensures.value, known.ok_or-bytes.ensures.value, known.in_ok-bytes.is) in
-    let same : text ≡ bytes = grind only (known.from_utf8.ensures.value, known.map_err-text.ensures.value, known.in_ok-text.is) in
-    elim known.after-if-len-max_decoded-2.branch [
-      | inl way ↦ grind_qf only (said, same, way.if-len-max_decoded.is, known.len-2.ensures.value)
-      | inr way ↦
-          let (rest, f, kept, runs, ends) = way.any.ensures.value in
-          let so_far = passed runs (λ _ _ _ _ _ it. grind_qf only it) in
-          let source : way.chars.result ≡ bytes =
-            grind_qf only (way.chars.ensures.same, way.deref.ensures.value, same) in
-          let bad : is_plain bytes ≡ false = ap is_plain (sym source) ∙ sym so_far ∙ elim ends [
-            | inl (_, answer) ↦ absurd (grind_qf only (answer.lower, way.if-any.is))
-            | inr (c, gave, (answer, _, answered)) ↦
-                stopped c rest _ gave.lower (grind_qf only (answered, answer))
-          ] in
-          grind_qf only (said, bad)
-    ]
-
-pub text_field-returns {𝓁} : text_field-returns-goal {𝓁}
-text_field-returns known =
-    let bytes = known.in_ok-bytes.field-0 in
-    let text = known.in_ok-text.field-0 in
-    let said : read known.args.value.now ≡ Some bytes =
-      grind_qf only (known.base64.ensures.value, known.ok_or-bytes.ensures.value, known.in_ok-bytes.is) in
-    let same : text ≡ bytes = grind only (known.from_utf8.ensures.value, known.map_err-text.ensures.value, known.in_ok-text.is) in
-    let utf8 : is_utf8 text ≡ true =
-      grind_qf only (test_in known.chars.ensures.is_utf8, known.deref.ensures.value) in
-    let (rest, f, kept, runs, ends) = known.any.ensures.value in
-    let so_far = passed runs (λ _ _ _ _ _ it. grind_qf only it) in
-    let source : known.chars.result ≡ text = grind_qf only (known.chars.ensures.same, known.deref.ensures.value) in
-    let good : is_plain text ≡ true = ap is_plain (sym source) ∙ sym so_far ∙ elim ends [
-      | inl (gave, _) ↦ ap is_plain gave.lower.2
-      | inr (_, _, (answer, _, _)) ↦ absurd (grind_qf only (answer, known.if-any.is))
-    ] in
-    grind_qf only (said, same, utf8, good, known.if-len-max_encoded.is, known.len.ensures.value,
-      known.if-len-max_decoded.is, known.len-2.ensures.value)

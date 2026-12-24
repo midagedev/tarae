@@ -1,7 +1,7 @@
 -- When one id is beneath another, by the tests that the code makes.
 from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
 from Rattle.core.specs.Text.Str.Pattern use StartsWith
-from Rattle.status.specs use is_beneath
+from Rattle.report.specs use is_beneath
 from RattleGenerated.Prelude use Bool, None, List, Some, [], eqb, false, length, refl, take, true, ◌&&◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌
 from native.List use get_elem?
 from std.Path use ap, sym, ◌∙◌

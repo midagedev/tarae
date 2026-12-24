@@ -1,43 +1,16 @@
 -- What a text in base64 says.
 pub mod Base64
+pub mod Field
 
-from Prim.Native.Nat use ℕ, ◌-◌
+from Prim.Native.Nat use ℕ
 from Rattle.base64.specs.Base64 use decoded
-from Rattle.core.specs.Text.Str use is_utf8
-from RattleGenerated.Prelude use
-    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, leb, length, ltb, not, true, ⊤, ◌%◌, ◌&&◌, ◌||◌,
-    ◌∷◌
+from RattleGenerated.Prelude use List, Option, Result, ⊤
 
 pub use Rattle.base64.specs.Base64 as Base64
+pub from Rattle.base64.specs.Field use is_plain, starts_below, trimmed
 
--- The text without the `=` at its end, however many.
-abbrev pub trimmed : List ℕ → List ℕ
-trimmed [] = []
-trimmed (byte ∷ rest) = elim (trimmed rest) [
-  | [] ↦ cond (eqb byte 0x3d) [] (byte ∷ [])
-  | next ∷ more ↦ byte ∷ next ∷ more
-]
-
--- Padding may be left out, but there are never more than two, and one letter alone is no byte.
 abbrev pub read : List ℕ → Option (List ℕ)
-read text =
-    let letters = trimmed text in
-    cond (ltb 2 (length text - length letters) || eqb (length letters % 4) 1) None (decoded letters)
+read = Rattle.base64.specs.Field.read decoded
 
--- No control character: none below a space, no DEL, and none of U+0080 to U+009F, which are 0xc2 and a byte below 0xa0.
-abbrev pub starts_below : ℕ → List ℕ → Bool
-starts_below _ [] = false
-starts_below limit (byte ∷ _) = ltb byte limit
-
-abbrev pub is_plain : List ℕ → Bool
-is_plain [] = true
-is_plain (byte ∷ rest) =
-    not (ltb byte 0x20 || eqb byte 0x7f || (eqb byte 0xc2 && starts_below 0xa0 rest)) && is_plain rest
-
--- A field gives what its base64 says if that is a text, not too long and without control characters.
 abbrev pub field : List ℕ → (max_encoded max_decoded : ℕ) → Result (List ℕ) ⊤
-field value max_encoded max_decoded =
-    cond (ltb max_encoded (length value)) (Err tt) (elim (read value) [
-      | None ↦ Err tt
-      | Some text ↦ cond (is_utf8 text && leb (length text) max_decoded && is_plain text) (Ok text) (Err tt)
-    ])
+field = Rattle.base64.specs.Field.field decoded

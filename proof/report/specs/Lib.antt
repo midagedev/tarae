@@ -1,0 +1,289 @@
+-- What a report of OSC 7501 may look like, and what it changes.
+pub mod Base64
+pub mod Field
+pub mod Only
+
+pub from Rattle.report.specs.Field use is_plain, trimmed
+pub from Rattle.report.specs.Only use only
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Text.Str.Pattern use Trims
+from Rattle.core.specs.Numbers.Decimal use ReadsAs
+from Rattle.core.specs.Text.Char use is_whitespace
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.core.specs.Traits.Cmp use text_cmp, text_eq
+from Rattle.report.types use
+    Auth, Blocked, BlockedKind, Clear, Done, Error, Idle, Ignored, Nothing, Osc7501, Permission, Query, Question,
+    Record, Report, Said, Task, TaskState, TaskStatus, Working
+from Rattle.std.specs.Collections.BTree use BTreeMap, Each, entries, lookup
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, eqb, false, leb, length, not, true, ⊤, ◌&&◌, ◌++◌,
+    ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from RattleOwnership.References use RefValue
+from native.List use get_or
+from std.Logic use ◌↔◌
+
+-- ---- Words
+
+abbrev pub is_within : (least greatest byte : ℕ) → Bool
+is_within least greatest byte = leb least byte && leb byte greatest
+
+-- A letter from A to Z or a to z, or a digit.
+abbrev pub is_letter_or_digit : ℕ → Bool
+is_letter_or_digit byte = is_within 0x41 0x5a byte || is_within 0x61 0x7a byte || is_within 0x30 0x39 byte
+
+-- One of these, or `_`, `.`, `+` or `-`.
+abbrev pub is_name_byte : ℕ → Bool
+is_name_byte byte = is_letter_or_digit byte || eqb byte 0x5f || eqb byte 0x2e || eqb byte 0x2b || eqb byte 0x2d
+
+-- One of these, or `,`, `/` or `=`.
+abbrev pub is_value_byte : ℕ → Bool
+is_value_byte byte = is_name_byte byte || eqb byte 0x2c || eqb byte 0x2f || eqb byte 0x3d
+
+abbrev pub each : (ℕ → Bool) → List ℕ → Bool
+each _ [] = true
+each test (byte ∷ rest) = test byte && each test rest
+
+abbrev pub is_name : List ℕ → Bool
+is_name text = is_within 1 32 (length text) && each is_name_byte text
+
+-- The parts between the places where `mark` is. There is always one, which may be empty.
+abbrev pub onto : ℕ → List (List ℕ) → List (List ℕ)
+onto byte [] = [ [ byte ] ]
+onto byte (part ∷ parts) = (byte ∷ part) ∷ parts
+
+abbrev pub cut : (mark : ℕ) → List ℕ → List (List ℕ)
+cut mark [] = [ [] ]
+cut mark (byte ∷ rest) = cond (eqb byte mark) ([] ∷ cut mark rest) (onto byte (cut mark rest))
+
+abbrev pub are_names : List (List ℕ) → Bool
+are_names [] = true
+are_names (part ∷ parts) = is_name part && are_names parts
+
+-- At most 128 bytes: up to 8 names with a slash between two.
+abbrev pub is_id : List ℕ → Bool
+is_id text = leb (length text) 128 && (leb (length (cut 0x2f text)) 8 && are_names (cut 0x2f text))
+
+-- ---- The pairs of a report
+
+abbrev pub is_key : List ℕ → Bool
+is_key text = is_within 1 16 (length text) && each (is_within 0x61 0x7a) text
+
+abbrev pub HasNo : (mark : ℕ) → List ℕ → Type 0
+HasNo mark text = each (λ byte. not (eqb byte mark)) text ≡ true
+
+-- The part has a `=`, and these are what is before the first and after it, without the spaces around them.
+abbrev pub Splits : (part key value : List ℕ) → Type 0
+Splits part key value =
+    (left : List ℕ) × (right : List ℕ) × (part ≡ left ++ (0x3d ∷ right)) × HasNo 0x3d left
+    × Trims is_whitespace left key × Trims is_whitespace right value
+
+abbrev pub is_pair : (key value : List ℕ) → Bool
+is_pair key value = is_key key && each is_value_byte value
+
+abbrev pub Pairs : Type 0
+Pairs = List (RefValue (List ℕ) × RefValue (List ℕ))
+
+-- The pairs of these parts, in order. A part without a `=` is none, nor is one that isn't in the protocol's alphabet.
+abbrev pub Collects : List (List ℕ) → Pairs → Type 0
+Collects [] pairs = pairs ≡ []
+Collects (part ∷ parts) pairs =
+    (HasNo 0x3d part × Collects parts pairs)
+    ⊎ ((name : List ℕ) × (value : List ℕ) × (later : Pairs) × Splits part name value × Collects parts later
+      × (pairs ≡ cond (is_pair name value) ((record { now = name }, record { now = value }) ∷ later) later))
+
+abbrev pub text_of : Option (RefValue (List ℕ)) → Option (List ℕ)
+text_of None = None
+text_of (Some text) = Some text.now
+
+-- The value of the last pair with this name.
+abbrev pub last_of : List ℕ → Pairs → Option (List ℕ)
+last_of _ [] = None
+last_of key ((name, value) ∷ later) = elim (last_of key later) [
+  | Some other ↦ Some other
+  | None ↦ cond (text_eq name.now key) (Some value.now) None
+]
+
+abbrev pub read : List ℕ → Option (List ℕ)
+read = Rattle.report.specs.Field.read Rattle.report.specs.Base64.decoded
+
+abbrev pub field : List ℕ → (max_encoded max_decoded : ℕ) → Result (List ℕ) ⊤
+field = Rattle.report.specs.Field.field Rattle.report.specs.Base64.decoded
+
+-- ---- A report
+
+abbrev pub word : TaskState → List ℕ
+word Idle = [ 0x69, 0x64, 0x6c, 0x65 ]
+word Working = [ 0x77, 0x6f, 0x72, 0x6b, 0x69, 0x6e, 0x67 ]
+word Done = [ 0x64, 0x6f, 0x6e, 0x65 ]
+word Blocked = [ 0x62, 0x6c, 0x6f, 0x63, 0x6b, 0x65, 0x64 ]
+word Error = [ 0x65, 0x72, 0x72, 0x6f, 0x72 ]
+
+abbrev pub kind_word : BlockedKind → List ℕ
+kind_word Permission = [ 0x70, 0x65, 0x72, 0x6d, 0x69, 0x73, 0x73, 0x69, 0x6f, 0x6e ]
+kind_word Question = [ 0x71, 0x75, 0x65, 0x73, 0x74, 0x69, 0x6f, 0x6e ]
+kind_word Auth = [ 0x61, 0x75, 0x74, 0x68 ]
+
+-- "id", "state", "clear", "title", "msg", "kind", "progress" and "app".
+abbrev pub id_key : List ℕ
+id_key = [ 0x69, 0x64 ]
+abbrev pub state_key : List ℕ
+state_key = [ 0x73, 0x74, 0x61, 0x74, 0x65 ]
+abbrev pub clear_word : List ℕ
+clear_word = [ 0x63, 0x6c, 0x65, 0x61, 0x72 ]
+abbrev pub title_key : List ℕ
+title_key = [ 0x74, 0x69, 0x74, 0x6c, 0x65 ]
+abbrev pub msg_key : List ℕ
+msg_key = [ 0x6d, 0x73, 0x67 ]
+abbrev pub kind_key : List ℕ
+kind_key = [ 0x6b, 0x69, 0x6e, 0x64 ]
+abbrev pub progress_key : List ℕ
+progress_key = [ 0x70, 0x72, 0x6f, 0x67, 0x72, 0x65, 0x73, 0x73 ]
+abbrev pub app_key : List ℕ
+app_key = [ 0x61, 0x70, 0x70 ]
+
+-- The root record has the empty id.
+abbrev pub IsTaskId : List ℕ → Type 0
+IsTaskId id = (id ≡ []) ⊎ (is_id id ≡ true)
+
+-- A text that a report gives is there, whole.
+abbrev pub IsText : (max_encoded max_decoded : ℕ) (value text : Option (List ℕ)) → Type 0
+IsText _ _ None text = text ≡ None
+IsText max_encoded max_decoded (Some value) text =
+    (read : List ℕ) × (field value max_encoded max_decoded ≡ Ok read) × (text ≡ Some read)
+
+-- It isn't base64 of a plain text, or too long.
+abbrev pub IsBadText : (max_encoded max_decoded : ℕ) (value : Option (List ℕ)) → Type 0
+IsBadText _ _ None = ⊥
+IsBadText max_encoded max_decoded (Some value) = field value max_encoded max_decoded ≡ Err tt
+
+abbrev pub IsKind : TaskState → Option (List ℕ) → Option BlockedKind → Type 0
+IsKind state value (Some kind) = (state ≡ Blocked) × (value ≡ Some (kind_word kind))
+IsKind state value None = (state ≢ Blocked) ⊎ ((kind : BlockedKind) → value ≢ Some (kind_word kind))
+
+abbrev pub IsProgress : TaskState → Option (List ℕ) → Option ℕ → Type 0
+IsProgress state value progress = (percent : ℕ)
+    → progress ≡ Some percent ↔ (((state ≡ Working) ⊎ (state ≡ Blocked)) × percent ≤ 100
+      × ((text : List ℕ) × (value ≡ Some text) × ReadsAs text percent))
+
+abbrev pub IsApp : Option (List ℕ) → Option (List ℕ) → Type 0
+IsApp value (Some app) = (value ≡ Some app) × (is_name app ≡ true)
+IsApp value None = (name : List ℕ) → value ≡ Some name → is_name name ≡ false
+
+abbrev pub or_root : Option (List ℕ) → List ℕ
+or_root (Some id) = id
+or_root None = []
+
+-- `said` gives the value of each key.
+abbrev pub IsStatus : (said : List ℕ → Option (List ℕ)) → TaskStatus → Type 0
+IsStatus said status =
+    (said state_key ≡ Some (word status.state))
+    × IsKind status.state (said kind_key) status.kind
+    × IsProgress status.state (said progress_key) status.progress
+    × IsApp (said app_key) status.app
+    × IsText 256 192 (said title_key) status.title
+    × IsText 2732 2048 (said msg_key) status.message
+
+abbrev pub IsFor : (said : List ℕ → Option (List ℕ)) → List ℕ → Type 0
+IsFor said id = (id ≡ or_root (said id_key)) × IsTaskId id
+
+abbrev pub IsNoState : Option (List ℕ) → Type 0
+IsNoState value = ((state : TaskState) → value ≢ Some (word state)) × (value ≢ Some clear_word)
+
+-- Why a report is discarded: its id is none, its state is none, or a text of a task is none.
+abbrev pub IsWrong : (said : List ℕ → Option (List ℕ)) → Type 0
+IsWrong said =
+    ¬ (IsTaskId (or_root (said id_key)))
+    ⊎ IsNoState (said state_key)
+    ⊎ ((said state_key ≢ Some clear_word)
+      × (IsBadText 256 192 (said title_key) ⊎ IsBadText 2732 2048 (said msg_key)))
+
+abbrev pub IsQuery : List ℕ → Type 0
+IsQuery body = Trims is_whitespace body [ 0x3f ]
+
+abbrev pub Reads : List ℕ → ((List ℕ → Option (List ℕ)) → Type 0) → Type 0
+Reads body Holds =
+    length body ≤ 4096 × IsUtf8 body × ¬ (IsQuery body)
+    × ((pairs : Pairs) × Collects (cut 0x3a body) pairs × Holds (λ key. last_of key pairs))
+
+-- Exactly one of these holds of a body: `one_report` in proofs/Exact.antt.
+abbrev pub IsReport : List ℕ → Said → Type 0
+IsReport body Query = length body ≤ 4096 × IsUtf8 body × IsQuery body
+IsReport body (Clear id) = Reads body (λ said. (said state_key ≡ Some clear_word) × IsFor said id.now)
+IsReport body (Task id status) = Reads body (λ said. IsStatus said status × IsFor said id.now)
+IsReport body Nothing = (4096 < length body) ⊎ ((¬ (IsUtf8 body)) ⊎ Reads body IsWrong)
+
+-- ---- The table
+
+abbrev pub StatusTable : Type 0
+StatusTable = Rattle.report.types.StatusTable BTreeMap
+
+abbrev pub Entry : Type 0
+Entry = List ℕ × Record
+
+abbrev pub find : List ℕ → StatusTable → Option Record
+find id table = lookup (text_cmp id) (entries table.records)
+
+-- Its id is this one, a '/' and what comes after that.
+abbrev pub is_beneath : (key id : List ℕ) → Bool
+is_beneath key [] = eqb (get_or key 0 0) 47
+is_beneath [] (_ ∷ _) = false
+is_beneath (x ∷ key) (y ∷ id) = eqb x y && is_beneath key id
+
+abbrev pub not_under : (id : List ℕ) → Entry → Bool
+not_under id entry = not (text_eq entry.0 id || is_beneath entry.0 id)
+
+abbrev pub cleared : List ℕ → StatusTable → StatusTable
+cleared id table = record table { records = cond (eqb (length id) 0) [] (only (not_under id) table.records) }
+
+abbrev pub IsOldest : StatusTable → Option (List ℕ) → Type 0
+IsOldest table None = entries table.records ≡ []
+IsOldest table (Some id) =
+    (said : Record) × (find id table ≡ Some said)
+    × Each (λ (entry : Entry). said.updated ≤ entry.1.updated) (entries table.records)
+
+abbrev pub IsStatusSound : TaskStatus → Type 0
+IsStatusSound status =
+    ((status.kind ≡ None) ⊎ (status.state ≡ Blocked))
+    × ((percent : ℕ) → status.progress ≡ Some percent
+      → percent ≤ 100 × ((status.state ≡ Working) ⊎ (status.state ≡ Blocked)))
+
+-- What every table keeps to: at most 256 records, each under an id that is one, none newer than the clock.
+abbrev pub IsEntrySound : (clock : ℕ) → Entry → Type 0
+IsEntrySound clock entry = IsTaskId entry.0 × entry.1.updated ≤ clock × IsStatusSound entry.1.status
+
+abbrev pub IsSound : StatusTable → Type 0
+IsSound table =
+    length (entries table.records) ≤ 256 × Each (IsEntrySound table.clock) (entries table.records)
+
+-- The records under all ids but these are as they were.
+abbrev pub KeepsBut : (List ℕ → Type 0) → (old new : StatusTable) → Type 0
+KeepsBut Changed old new = (other : List ℕ) → ¬ (Changed other) → find other new ≡ find other old
+
+abbrev pub Stores : (id : List ℕ) → TaskStatus → (old new : StatusTable) → Type 0
+Stores id status old new =
+    (find id new ≡ Some (record { status = status; updated = new.clock }))
+    × (KeepsBut (λ other. other ≡ id) old new
+      -- There were too many.
+      ⊎ ((gone : List ℕ) × (said : Record) × (gone ≢ id) × (find gone old ≡ Some said)
+        × Each (λ (entry : Entry). said.updated ≤ entry.1.updated) (entries old.records)
+        × (length (entries old.records) ≡ 256) × (find id old ≡ None) × (find gone new ≡ None)
+        × KeepsBut (λ other. (other ≡ id) ⊎ (other ≡ gone)) old new))
+
+abbrev pub Applies : Said → (old new : StatusTable) → Osc7501 → Type 0
+Applies Nothing old new result = (result ≡ Ignored) × (new ≡ old)
+Applies Query old new result = (result ≡ Osc7501.Query) × (new ≡ old)
+Applies (Clear id) old new result =
+    (result ≡ Report) × (new ≡ cleared id.now (record old { seen_7501 = true }))
+Applies (Task id status) old new result =
+    (result ≡ Report)
+    × (new ≡ record old { records = new.records; seen_7501 = true; clock = old.clock + 1 })
+    × (IsSound old → Stores id.now status old new)
+
+-- ---- A table that `restore` takes back from what `aggregate` gave: both as proof/status has them.
+abbrev pub tasks_of : List Entry → List (List ℕ × TaskStatus)
+tasks_of [] = []
+tasks_of ((id, said) ∷ rest) = (id, said.status) ∷ tasks_of rest
+
+abbrev pub recorded : (clock : ℕ) → List (List ℕ × TaskStatus) → List Entry
+recorded _ [] = []
+recorded clock ((id, status) ∷ rest) = (id, record { status = status; updated = clock + 1 }) ∷ recorded (clock + 1) rest

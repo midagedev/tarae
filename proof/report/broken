@@ -1,0 +1,54 @@
+# FUNCTION: FROM @@ TO, one place of the code and what comes instead. tools/prove.py --broken expects a refusal.
+is_name_byte: b'_' | b'.' @@ b'_' | b'/'
+is_name: 1..=MAX_SEGMENT @@ 0..=MAX_SEGMENT
+is_id: text.len() > MAX_ID @@ text.len() >= MAX_ID
+is_id: is_name(name) @@ is_name("a")
+is_id: .enumerate() { @@ .enumerate() { let depth = depth + 1;
+is_id: text.split('/') @@ text.split('.')
+is_value_byte: b'.' | b',' @@ b'.' | b';'
+read_pairs: body.split(':') @@ body.split(';')
+read_pairs: pair.split_once('=') @@ pair.split_once(',')
+read_pairs: 1..=MAX_KEY @@ 0..=MAX_KEY
+read_pairs: (key.trim(), value.trim()) @@ (value.trim(), key.trim())
+read_pairs: key_ok && value @@ key_ok || value
+read_pairs: pairs.push((key, value)) @@ pairs.push((value, key))
+field: it.0 == name @@ it.1 == name
+field: |it| it.1 @@ |it| it.0
+read_report: body.trim() == "?" @@ body.trim() == "!"
+read_report: return Said::Query @@ return Said::Nothing
+read_report: unwrap_or("") @@ unwrap_or("x")
+read_report: !is_id(id) @@ !is_id("a")
+read_report: Some("idle") => TaskState::Idle @@ Some("idle") => TaskState::Done
+read_report: return Said::Clear(id) @@ return Said::Clear("")
+read_report: _ => return Said::Nothing @@ _ => return Said::Query
+read_report: "msg" @@ "title"
+read_report: MAX_MSG_ENCODED, MAX_MSG @@ MAX_TITLE_ENCODED, MAX_TITLE
+read_report: *value <= 100 @@ *value <= 99
+read_report: *value <= 100 @@ *value <= 101
+read_report: state == TaskState::Blocked @@ state == TaskState::Working
+read_report: TaskState::Working | TaskState::Blocked @@ TaskState::Working | TaskState::Done
+read_report: is_name(value) @@ is_id(value)
+osc_7501: Said::Nothing => return Osc7501::Ignored @@ Said::Nothing => return Osc7501::Query
+osc_7501: Said::Query => return Osc7501::Query @@ Said::Query => return Osc7501::Ignored
+osc_7501: self.clear(id); @@ self.clear("");
+osc_7501: self.clock += 1; @@
+osc_7501: updated: self.clock @@ updated: 0
+osc_7501: id.to_owned() @@ "".to_owned()
+osc_7501: self.records.remove(&oldest) @@ self.records.remove(id)
+oldest: record.updated < lowest @@ record.updated > lowest
+oldest: lowest = record.updated; @@
+base64: text.len() - data.len() > 2 @@ data.len() - data.len() > 2
+base64: data.len() % 4 == 1 @@ data.len() % 2 == 1
+base64: byte - b'a' + 26 @@ byte - b'a' + 27
+base64: b'/' => 63 @@ b'_' => 63
+base64: bits -= 8; @@ bits -= 7;
+base64: (acc << 6) @@ (acc << 5)
+text_field: value.len() > max_encoded @@ value.len() >= max_encoded
+text_field: text.len() > max_decoded @@ value.len() > max_decoded
+text_field: char::is_control @@ char::is_whitespace
+is_beneath: key.len() > id.len() @@ key.len() >= id.len()
+is_beneath: key.starts_with(id) @@ id.starts_with(key)
+is_beneath: == b'/' @@ != b'/'
+clear: !is_beneath(key, id) @@ is_beneath(key, id)
+clear: is_beneath(key, id) @@ is_beneath(id, key)
+clear: key != id @@ key == id

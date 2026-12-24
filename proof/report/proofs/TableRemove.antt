@@ -1,0 +1,54 @@
+-- Taking an entry out. The same in each crate that has `// shared table_remove`, but for the crate's name.
+from RattleGenerated.Prelude use ThisTarget
+from Rattle.report.crate.needs use
+    impl-Table-K-V-6-remove-invariant_of-self-goal,
+    impl-Table-K-V-6-remove-returns-clause-old-goal,
+    impl-Table-K-V-6-remove-returns-clause-takes-goal,
+    impl-Table-K-V-6-remove-returns-in_err-at-clause-old-goal,
+    impl-Table-K-V-6-remove-returns-in_err-at-clause-takes-goal
+from Rattle.report.crate.proofs.Table use a_place, alters, belongs, is_at, is_missing, looked_up, no_place, removed, unchanged
+from RattleGenerated.Prelude use drop, take, ◌++◌, ◌+◌
+from std.Option use none
+from std.Path use ap, sym, ◌∙◌
+
+mod _ ⦃this_target : ThisTarget⦄ where
+
+  pub impl-Table-K-V-6-remove-returns-in_err-at-clause-old {𝓁} : impl-Table-K-V-6-remove-returns-in_err-at-clause-old-goal {𝓁}
+  impl-Table-K-V-6-remove-returns-in_err-at-clause-old generics known =
+      let (at, is) = no_place known.ok-at.ensures.value known.in_err-at.is in
+      sym (is_missing _ _ at (belongs (generics.impl-Sought-Sought.agrees known.args.key) known.place.ensures.valid.ascends
+        known.place.ensures.finds is))
+
+  pub impl-Table-K-V-6-remove-returns-in_err-at-clause-takes {𝓁} : impl-Table-K-V-6-remove-returns-in_err-at-clause-takes-goal {𝓁}
+  impl-Table-K-V-6-remove-returns-in_err-at-clause-takes generics known =
+      let (at, is) = no_place known.ok-at.ensures.value known.in_err-at.is in
+      alters generics.K-Ord.total none none tt known.place.ensures.valid.ascends
+        (known.end-self ∙ unchanged _ _ at (belongs (generics.impl-Sought-Sought.agrees known.args.key)
+          known.place.ensures.valid.ascends known.place.ensures.finds is))
+
+  pub impl-Table-K-V-6-remove-invariant_of-self {𝓁} : impl-Table-K-V-6-remove-invariant_of-self-goal {𝓁}
+  impl-Table-K-V-6-remove-invariant_of-self generics known =
+      let is = is_at (generics.impl-Sought-Sought.agrees known.args.key) known.place.ensures.valid.ascends known.place.ensures.finds
+        (a_place known.ok-at.ensures.value known.in_ok-at.is) in
+      record {
+        sorted = (alters generics.K-Ord.total none none tt known.place.ensures.valid.ascends
+          (known.remove.ensures.rest
+            ∙ ap (λ list. take known.in_ok-at.field-0 list ++ drop (known.in_ok-at.field-0 + 1) list) (sym known.fields_of-self.is)
+            ∙ removed _ known.args.self.old known.in_ok-at.field-0 is)).0.1;
+      }
+
+  pub impl-Table-K-V-6-remove-returns-clause-old {𝓁} : impl-Table-K-V-6-remove-returns-clause-old-goal {𝓁}
+  impl-Table-K-V-6-remove-returns-clause-old generics known =
+      sym (looked_up _ _ _ known.remove.result
+        (is_at (generics.impl-Sought-Sought.agrees known.args.key) known.place.ensures.valid.ascends known.place.ensures.finds
+          (a_place known.ok-at.ensures.value known.in_ok-at.is))
+        (grind_qf only (known.fields_of-self.is, known.remove.ensures.value)))
+
+  pub impl-Table-K-V-6-remove-returns-clause-takes {𝓁} : impl-Table-K-V-6-remove-returns-clause-takes-goal {𝓁}
+  impl-Table-K-V-6-remove-returns-clause-takes generics known =
+      let is = is_at (generics.impl-Sought-Sought.agrees known.args.key) known.place.ensures.valid.ascends known.place.ensures.finds
+        (a_place known.ok-at.ensures.value known.in_ok-at.is) in
+      alters generics.K-Ord.total none none tt known.place.ensures.valid.ascends
+        (known.end-self ∙ known.remove.ensures.rest
+          ∙ ap (λ list. take known.in_ok-at.field-0 list ++ drop (known.in_ok-at.field-0 + 1) list) (sym known.fields_of-self.is)
+          ∙ removed _ known.args.self.old known.in_ok-at.field-0 is)
