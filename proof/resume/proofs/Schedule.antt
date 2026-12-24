@@ -1,0 +1,198 @@
+-- The schedule, of which the code keeps sixteen words, and the rounds.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same, drop_at
+from Rattle.core.specs.Numbers.Bits use rotate_right
+from Rattle.resume.crate.proofs.Bytes use got, length-words
+from Rattle.resume.specs.Sha256 use
+    Ch, K, Maj, T₁, T₂, Variables, extended, next_word, rotr, round, rounds, schedule, words, Σ₀, Σ₁, σ₀, σ₁
+from RattleGenerated.Prelude use
+    List, Some, [], bit_and, bit_or, bit_xor, drop, inl, inr, length, refl, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from native.Bits use mul-two-pow-bit_or, bit_or_comm
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, length-append, set
+from std.Path use ap, sym, ◌∙◌
+
+-- ---- Words
+
+-- The two halves of a rotated word don't overlap, so `or` is `+`.
+halves : (k high low : ℕ) → low < 2 ^ k → bit_or low (high * 2 ^ k) ≡ high * 2 ^ k + low
+halves k high low small = bit_or_comm low (high * 2 ^ k) ∙ mul-two-pow-bit_or k high low small
+
+rotated : (n x : ℕ) → x / 2 ^ n < 2 ^ (32 - n) → x * 2 ^ (32 - n) % 2 ^ 32 ≡ x % 2 ^ n * 2 ^ (32 - n)
+    → rotate_right 32 x n ≡ x % 2 ^ n * 2 ^ (32 - n) + x / 2 ^ n → rotate_right 32 x n ≡ rotr n x
+rotated n x small high is =
+    is ∙ sym (ap (bit_or (x / 2 ^ n)) high ∙ halves (32 - n) (x % 2 ^ n) (x / 2 ^ n) small)
+
+three : {a b c x y z : ℕ} → a ≡ x → b ≡ y → c ≡ z → bit_xor (bit_xor a b) c ≡ bit_xor (bit_xor x y) z
+three a b c = cc only (a, b, c)
+
+pub is_Σ₀ : (x : ℕ) {a b c : ℕ} → x < 2 ^ 32 → a ≡ rotate_right 32 x 2 → b ≡ rotate_right 32 x 13
+    → c ≡ rotate_right 32 x 22 → bit_xor (bit_xor a b) c ≡ Σ₀ x
+unfolding Σ₀
+is_Σ₀ x small a b c =
+    three (a ∙ rotated 2 x omega omega omega) (b ∙ rotated 13 x omega omega omega) (c ∙ rotated 22 x omega omega omega)
+
+pub is_Σ₁ : (x : ℕ) {a b c : ℕ} → x < 2 ^ 32 → a ≡ rotate_right 32 x 6 → b ≡ rotate_right 32 x 11
+    → c ≡ rotate_right 32 x 25 → bit_xor (bit_xor a b) c ≡ Σ₁ x
+unfolding Σ₁
+is_Σ₁ x small a b c =
+    three (a ∙ rotated 6 x omega omega omega) (b ∙ rotated 11 x omega omega omega) (c ∙ rotated 25 x omega omega omega)
+
+pub is_σ₀ : (x : ℕ) {a b : ℕ} → x < 2 ^ 32 → a ≡ rotate_right 32 x 7 → b ≡ rotate_right 32 x 18
+    → bit_xor (bit_xor a b) (x / 2 ^ 3) ≡ σ₀ x
+unfolding σ₀
+is_σ₀ x small a b = three (a ∙ rotated 7 x omega omega omega) (b ∙ rotated 18 x omega omega omega) refl
+
+pub is_σ₁ : (x : ℕ) {a b : ℕ} → x < 2 ^ 32 → a ≡ rotate_right 32 x 17 → b ≡ rotate_right 32 x 19
+    → bit_xor (bit_xor a b) (x / 2 ^ 10) ≡ σ₁ x
+unfolding σ₁
+is_σ₁ x small a b = three (a ∙ rotated 17 x omega omega omega) (b ∙ rotated 19 x omega omega omega) refl
+
+-- Sums that are cut to a word after each `+`.
+pub sum_of_5 : (a b c d e : ℕ) {x y z w : ℕ} → x ≡ (a + b) % 2 ^ 32 → y ≡ (x + c) % 2 ^ 32 → z ≡ (y + d) % 2 ^ 32
+    → w ≡ (z + e) % 2 ^ 32 → w ≡ (a + b + c + d + e) % 2 ^ 32
+sum_of_5 a b c d e x y z w = omega
+
+pub sum_of_4 : (a b c d : ℕ) {x y z : ℕ} → x ≡ (a + b) % 2 ^ 32 → y ≡ (x + c) % 2 ^ 32 → z ≡ (y + d) % 2 ^ 32
+    → z ≡ (d + c + b + a) % 2 ^ 32
+sum_of_4 a b c d x y z = omega
+
+pub is_T₁ : (v : Variables) (k w : ℕ) {s x y z t : ℕ} → s ≡ Σ₁ v.e → x ≡ (v.h + s) % 2 ^ 32
+    → y ≡ (x + bit_xor (bit_and v.e v.f) (bit_and (2 ^ 32 - 1 - v.e) v.g)) % 2 ^ 32
+    → z ≡ (y + k) % 2 ^ 32 → t ≡ (z + w) % 2 ^ 32 → t ≡ T₁ k w v
+unfolding T₁ Ch
+is_T₁ v k w {s} is x y z t =
+    sum_of_5 v.h s (bit_xor (bit_and v.e v.f) (bit_and (2 ^ 32 - 1 - v.e) v.g)) k w x y z t
+      ∙ ap (λ s. (v.h + s + bit_xor (bit_and v.e v.f) (bit_and (2 ^ 32 - 1 - v.e) v.g) + k + w) % 2 ^ 32) is
+
+pub is_T₂ : (v : Variables) {s t : ℕ} → s ≡ Σ₀ v.a
+    → t ≡ (s + bit_xor (bit_xor (bit_and v.a v.b) (bit_and v.a v.c)) (bit_and v.b v.c)) % 2 ^ 32 → t ≡ T₂ v
+unfolding T₂ Maj
+is_T₂ v is t = t ∙ ap (λ s. (s + bit_xor (bit_xor (bit_and v.a v.b) (bit_and v.a v.c)) (bit_and v.b v.c)) % 2 ^ 32) is
+
+-- ---- The schedule
+
+-- Words that are there stay as they are.
+keeps : (count : ℕ) (W : List ℕ) (at : ℕ) → at < length W → get_or (extended count W) at 0 ≡ get_or W at 0
+unfolding extended
+keeps zero W at _ = refl
+keeps (suc count) W at inside =
+    keeps count (W ++ next_word W ∷ []) at (omega (length-append W (next_word W ∷ [])))
+      ∙ get_or-append W (next_word W ∷ []) 0 at inside
+
+in_two : (first more : ℕ) (W : List ℕ) → extended (first + more) W ≡ extended more (extended first W)
+unfolding extended
+in_two zero more W = let same : 0 + more ≡ more = omega in ap (λ n. extended n W) same
+in_two (suc first) more W =
+    let same : suc first + more ≡ suc (first + more) = omega in
+    ap (λ n. extended n W) same ∙ in_two first more (W ++ next_word W ∷ [])
+
+pub length-extended : (count : ℕ) (W : List ℕ) → length (extended count W) ≡ length W + count
+unfolding extended
+length-extended zero W = omega
+length-extended (suc count) W =
+    omega (length-extended count (W ++ next_word W ∷ []), length-append W (next_word W ∷ []))
+
+-- The schedule and sixteen words after it, which the code also computes and never uses.
+pub all_words : List ℕ → List ℕ
+all_words block = extended 64 (words block)
+
+pub word : List ℕ → ℕ → ℕ
+word block t = get_or (all_words block) t 0
+
+pub first_words : (block : List ℕ) (at : ℕ) → length block ≡ 64 → at < 16 → get_elem? (words block) at ≡ Some (word block at)
+unfolding all_words word
+first_words block at long small =
+    let count = length-words 16 block long in
+    get_elem?-eq-get_or (words block) 0 (omega only (count, small))
+      ∙ ap Some (sym (keeps 64 (words block) at (omega only (count, small))))
+
+pub in_schedule : (block : List ℕ) (t : ℕ) → length block ≡ 64 → t < 64
+    → get_elem? (schedule block) t ≡ Some (word block t)
+unfolding all_words word schedule
+in_schedule block t long small =
+    let count : length (extended 48 (words block)) ≡ 64 =
+      omega only (length-extended 48 (words block), length-words 16 block long) in
+    get_elem?-eq-get_or (extended 48 (words block)) 0 (omega only (count, small))
+      ∙ ap Some (sym (ap (λ W. get_or W t 0) (in_two 48 16 (words block))
+        ∙ keeps 16 (extended 48 (words block)) t (omega only (count, small))))
+
+by_words : (block : List ℕ) (t : ℕ) (W : List ℕ) (more : ℕ) → length W ≡ t + 16
+    → extended (suc more) W ≡ extended 64 (words block)
+    → word block (t + 16)
+      ≡ (σ₁ (word block (t + 14)) + word block (t + 9) + σ₀ (word block (t + 1)) + word block t) % 2 ^ 32
+unfolding all_words word extended next_word
+by_words block t W more count whole =
+    let last = W ++ next_word W ∷ [] in
+    let longer : length last ≡ t + 17 = omega only (count, length-append W (next_word W ∷ [])) in
+    let nothing_more : t + 16 - length W ≡ 0 = omega only count in
+    let old : (at : ℕ) → at < t + 16 → get_or W at 0 ≡ get_or (extended 64 (words block)) at 0 =
+      λ at inside. sym (sym (ap (λ it. get_or it at 0) whole)
+        ∙ keeps more last at (omega only (longer, inside))
+        ∙ get_or-append W (next_word W ∷ []) 0 at (omega only (count, inside))) in
+    let two : length W - 2 ≡ t + 14 = omega only count in
+    let seven : length W - 7 ≡ t + 9 = omega only count in
+    let fifteen : length W - 15 ≡ t + 1 = omega only count in
+    let sixteen : length W - 16 ≡ t = omega only count in
+    sym (ap (λ it. get_or it (t + 16) 0) whole)
+      ∙ keeps more last (t + 16) (omega only longer)
+      ∙ get_or-append_right W (next_word W ∷ []) 0 (t + 16) (omega only count)
+      ∙ ap (λ n. get_or (next_word W ∷ []) n 0) nothing_more
+      ∙ cc only (ap (λ n. get_or W n 0) two ∙ old (t + 14) omega, ap (λ n. get_or W n 0) seven ∙ old (t + 9) omega,
+        ap (λ n. get_or W n 0) fifteen ∙ old (t + 1) omega, ap (λ n. get_or W n 0) sixteen ∙ old t omega)
+
+pub next_is : (block : List ℕ) (t : ℕ) → length block ≡ 64 → t < 64
+    → word block (t + 16)
+      ≡ (σ₁ (word block (t + 14)) + word block (t + 9) + σ₀ (word block (t + 1)) + word block t) % 2 ^ 32
+next_is block t long small =
+    let same : t + suc (63 - t) ≡ 64 = omega in
+    by_words block t (extended t (words block)) (63 - t)
+      (omega (length-extended t (words block), length-words 16 block long))
+      (sym (in_two t (suc (63 - t)) (words block)) ∙ ap (λ n. extended n (words block)) same)
+
+-- ---- The window: of the words from number `t` on, sixteen are there, number `n` at `n % 16`.
+
+abbrev pub Window : (block kept : List ℕ) (t : ℕ) → Type 0
+Window block kept t = (n : ℕ) → t ≤ n → n < t + 16 → get_elem? kept (n % 16) ≡ Some (word block n)
+
+pub at_first : (block : List ℕ) → length block ≡ 64 → Window block (words block) 0
+at_first block long n _ small =
+    let same : n % 16 ≡ n = omega in
+    ap (get_elem? (words block)) same ∙ first_words block n long small
+
+pub moves_on : (block kept : List ℕ) (t next at value : ℕ) → next ≡ t + 1 → at ≡ t % 16 → length kept ≡ 16
+    → value ≡ word block (t + 16) → Window block kept t → Window block (set kept at value) next
+moves_on block kept t next at value next_is at_is count is window n from below = split omega
+  where
+    split : (n ≡ t + 16) ⊎ (n < t + 16) → get_elem? (set kept at value) (n % 16) ≡ Some (word block n)
+    split (inl last) =
+        let place : n % 16 ≡ at = omega only (last, at_is) in
+        ap (get_elem? (set kept at value)) place ∙ at_set_same kept at value (omega only (at_is, count))
+          ∙ ap Some (is ∙ sym (ap (word block) last))
+    split (inr old) =
+        let other : n % 16 ≢ at = λ same. omega only (same, at_is, old, from, next_is) in
+        at_set_other kept at (n % 16) value other ∙ window n (omega only (from, next_is)) old
+
+-- The word that is at a place of the window.
+pub seen : (block kept : List ℕ) (t at by : ℕ) {value : ℕ} → at ≡ t % 16 → by < 16 → Window block kept t
+    → get_elem? kept ((at + by) % 16) ≡ Some value → value ≡ word block (t + by)
+seen block kept t at by at_is small window is =
+    let place : (t + by) % 16 ≡ (at + by) % 16 = omega only at_is in
+    let both = sym is ∙ sym (ap (get_elem? kept) place) ∙ window (t + by) omega (omega only small) in
+    cc only both
+
+-- ---- The rounds
+
+pub one_round : (block : List ℕ) (t next : ℕ) (k w : ℕ) (v : Variables) → length block ≡ 64 → t < 64 → next ≡ t + 1
+    → get_elem? K t ≡ Some k → w ≡ word block t
+    → rounds (drop next K) (drop next (schedule block)) (round k w v) ≡ rounds (drop t K) (drop t (schedule block)) v
+unfolding rounds
+one_round block t next k w v long small next_is constant is =
+    let after : next ≡ suc t = omega only next_is in
+    ap (λ n. rounds (drop n K) (drop n (schedule block)) (round k w v)) after
+      ∙ sym (ap (λ list. rounds list (drop t (schedule block)) v) (drop_at K t constant)
+        ∙ ap (λ list. rounds (k ∷ drop (suc t) K) list v)
+          (drop_at (schedule block) t (in_schedule block t long small ∙ ap Some (sym is))))
+
+pub no_round : (list : List ℕ) (v : Variables) → rounds (drop 64 K) list v ≡ v
+unfolding rounds K
+no_round list v = refl

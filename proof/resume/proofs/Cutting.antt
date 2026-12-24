@@ -1,0 +1,95 @@
+-- What `split` and `position` give, in terms of the specs.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.core.specs.Values.Splitting use Asks, Finds, Misses, GivesAround, OfElement, Separates, Splitting, first_match, shared, upward
+from Rattle.resume.specs use onto_first, parts
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, length, refl, take, true, ◌∷◌, ◌≡◌, ◌≢◌
+from RattleOwnership.References use RefValue
+from native.List use get_elem?
+from std.Path use ap, sym, ◌∙◌
+
+pub cut_at : (mark : ℕ) (list : List ℕ) (place : ℕ) → ((i : ℕ) → i < place → ¬ (get_elem? list i ≡ Some mark))
+    → get_elem? list place ≡ Some mark → parts mark list ≡ take place list ∷ parts mark (drop 1 (drop place list))
+cut_at mark [] place _ found = absurd (grind only found)
+cut_at mark (byte ∷ rest) zero _ found = grind_qf only found
+cut_at mark (byte ∷ rest) (suc place) none found =
+    let other : byte ≢ mark = λ same. none 0 omega (ap Some same) in
+    let later = cut_at mark rest place (λ i less. none (suc i) (omega only less)) found in
+    let step : parts mark (byte ∷ rest) ≡ onto_first byte (parts mark rest) = grind_qf only other in
+    step ∙ ap (onto_first byte) later
+
+pub uncut : (mark : ℕ) (list : List ℕ) → ((i : ℕ) → i < length list → ¬ (get_elem? list i ≡ Some mark))
+    → parts mark list ≡ list ∷ []
+uncut mark [] _ = refl
+uncut mark (byte ∷ rest) none =
+    let other : byte ≢ mark = λ same. none 0 omega (ap Some same) in
+    let later = uncut mark rest (λ i less. none (suc i) (omega only less)) in
+    let step : parts mark (byte ∷ rest) ≡ onto_first byte (parts mark rest) = grind_qf only other in
+    step ∙ ap (onto_first byte) later
+
+abbrev pub TestsFor {𝓁} : {F : Type 0} → ℕ → Asks {𝓁} F → List ℕ → Type 𝓁
+TestsFor {F = F} mark asks list = (f : F) (place : ℕ) (answer : Bool) (after : F) → asks f place answer after
+    → (x : ℕ) × HasAt list place x × (answer ≡ eqb x mark)
+
+mod _ {𝓁} {F : Type 0} {asks : Asks {𝓁} F} (mark : ℕ) (list : List ℕ) (tests : TestsFor mark asks list) where
+  missed : (f : F) (turns : ℕ) (after : F) → Misses asks true upward f turns after
+      → (place : ℕ) → place < turns → ¬ (get_elem? list place ≡ Some mark)
+  missed _ zero _ _ _ below _ = absurd (omega only below)
+  missed f (suc turn) after (next, earlier, asked) place below found =
+      let (x, is_x, answer) = tests _ _ _ _ asked in
+      let before = missed f turn next earlier place in
+      grind
+
+  abbrev pub Cut : Option ℕ → Type 0
+  Cut None = parts mark list ≡ list ∷ []
+  Cut (Some place) = parts mark list ≡ take place list ∷ parts mark (drop 1 (drop place list))
+
+  pub cuts : (f after : F) (found : Option ℕ) → Finds asks true upward (length list) f found after → Cut found
+  cuts f after None misses = uncut mark list (missed f _ after misses)
+  cuts f after (Some place) (turn, next, _, is_place, misses, asked) =
+      let (x, is_x, answer) = tests _ _ _ _ asked in
+      let is : x ≡ mark = grind only answer in
+      cut_at mark list place (λ i less. missed f turn next misses i (grind only (less, is_place))) (is_x ∙ ap Some is)
+
+-- The parts that a `split` has still to give.
+abbrev pub parts_of : (mark : ℕ) → Option (RefValue (List ℕ)) → List (List ℕ)
+parts_of _ None = []
+parts_of mark (Some rest) = parts mark rest.now
+
+mod _ {𝓁} {F : Type 0} {post : F → RefValue ℕ → Bool → F → Type 𝓁} (mark : ℕ)
+    (tests : (f : F) (x : RefValue ℕ) (answer : Bool) (after : F) → post f x answer after → answer ≡ eqb x.now mark) where
+  pub next_part : (before : Splitting (RefValue (List ℕ)) F) (part : RefValue (List ℕ)) (after : Splitting (RefValue (List ℕ)) F)
+      → Separates shared true (first_match post) before (Some part) after
+      → parts_of mark before.rest ≡ part.now ∷ parts_of mark after.rest
+  next_part before part after = go before.rest
+    where
+      go : (rest : Option (RefValue (List ℕ)))
+          → Separates shared true (first_match post) (record { rest = rest; function = before.function }) (Some part) after
+          → parts_of mark rest ≡ part.now ∷ parts_of mark after.rest
+      go None step = absurd (grind only step.lower.0)
+      go (Some all) (found, finds, gives) =
+          let cut = cuts {asks = OfElement post all.now} mark all.now
+                (λ f place answer after (x, is_x, asked). (x, is_x, tests f (record { now = x }) answer after asked))
+                before.function after.function found finds in
+          by found cut gives
+        where
+          by : (found : Option ℕ) → Cut {asks = OfElement post all.now} mark all.now
+                (λ f place answer after (x, is_x, asked). (x, is_x, tests f (record { now = x }) answer after asked)) found
+              → GivesAround {𝓁} {F = F} shared true all found (Some part) after.rest
+              → parts mark all.now ≡ part.now ∷ parts_of mark after.rest
+          by None cut gives = grind only (cut, gives)
+          by (Some place) cut (front, back, halves, is_part, is_left) = grind only (cut, halves, is_part, is_left)
+
+pub no_part {𝓁} : {F : Type 0} {finds : List ℕ → F → Option ℕ → F → Type 𝓁} (mark : ℕ)
+    (before after : Splitting (RefValue (List ℕ)) F) → Separates shared true finds before None after
+    → parts_of mark before.rest ≡ []
+no_part {F = F} {finds = finds} mark before after = go before.rest
+  where
+    go : (rest : Option (RefValue (List ℕ)))
+        → Separates shared true finds (record { rest = rest; function = before.function }) None after
+        → parts_of mark rest ≡ []
+    go None _ = refl
+    go (Some all) (None, _, gives) = absurd (grind only gives.0)
+    go (Some all) (Some place, _, (_, _, _, is, _)) = absurd (grind only is)

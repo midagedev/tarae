@@ -1,5 +1,46 @@
 # FUNCTION: FROM @@ TO, one place of the code and what comes instead. tools/prove.py --broken expects a refusal.
+split_mac: split_last_chunk::<64>() @@ split_last_chunk::<63>()
+split_mac: b':', b'm' @@ b';', b'm'
 number: *digit - b'0' @@ *digit - b'1'
+number: [] | [b'0', ..] @@ [] | [b'1', ..]
+number: checked_mul(10) @@ checked_mul(8)
+base64: value.len().is_multiple_of(4) @@ value.len().is_multiple_of(2)
+base64: if data.len() % 4 == 1 @@ if value.len() % 4 == 1
+base64: bits << 6 @@ bits << 5
+base64: data.len() % 4 * 3 / 4); @@ data.len() % 4);
 six: byte - b'a' + 26 @@ byte - b'b' + 26
-hex: four - 10 @@ four - 110
-sha256: (at + 1) % 16 @@ (at + 1) % 17
+six: b'+' => 62 @@ b'-' => 62
+pairs: *byte == b':' @@ *byte == b';'
+pairs: &pair[at + 1..] @@ &pair[at..]
+pairs: (&[][..], pair) @@ (pair, &[][..])
+value_of: if key == wanted @@ if value == wanted
+value_of: Some(value) @@ Some(key)
+is_key: is_ascii_lowercase @@ is_ascii_alphabetic
+is_value_byte: b'_' | b'.' @@ b'_' | b':'
+says: seen.put(key) @@ seen.put(value)
+says: starts_with('/') @@ starts_with('-')
+says: if value == b"1" @@ if value == b"0"
+says: clear = true @@ clear = false
+command: argv.len() == MAX_ARGUMENTS @@ element.len() == MAX_ARGUMENTS
+command: starts_with('-') @@ starts_with('+')
+command: contains('/') @@ contains('-')
+text: (!text.chars().any(char::is_control)) @@ (text.chars().any(char::is_control))
+read: b':' @@ b';'
+read: extend_from_slice(token) @@ extend_from_slice(mac)
+read: b"time" @@ b"pid"
+read: *key == b"pid" @@ *key == b"time"
+read: body.len() > MAX_BODY @@ front.len() > MAX_BODY
+hex: byte & 15 @@ byte & 7
+hex_digit: b'a' + four @@ b'A' + four
+sha256: 0xa54f_f53a @@ 0xa54f_f53b
+sha256: at % 4] @@ (at + 1) % 4]
+pad: 0x80 @@ 1
+pad: != 56 @@ != 55
+pad: wrapping_mul(8) @@ wrapping_mul(1)
+words_of: at * 4 + 2 @@ at * 4 + 1
+add_block: e.rotate_right(11) @@ e.rotate_right(12)
+add_block: (a & c) @@ (a & d)
+add_block: (at + 9) % 16 @@ (at + 8) % 16
+add_block: far >> 10 @@ far >> 9
+add_block: round < 64 @@ round < 63
+add_block: state[7].wrapping_add(h) @@ state[7].wrapping_add(g)

@@ -1,6 +1,599 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-from Rattle.core.specs.Lemmas.Auto use auto
+pub mod Bytes
+pub mod Cutting
+pub mod Groups
+pub mod Known
+pub mod Reading
+pub mod Schedule
 
-pub ruleset default_tactic = (auto)
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌, zero, ◌^◌
+from Rattle.core.specs.Lemmas.Auto use with_lists
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends, equal_clones
+from Rattle.core.specs.Lemmas.Traits.Listing use all_pass, any_passes, counts_kept, items, length-kept, places
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.core.specs.Sequences.Slice.Chunks use Cuts, Exactly
+from Rattle.core.specs.Text.Char use is_control
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Utf8 use IsFirst, IsUtf8, encode
+from Rattle.core.specs.Traits.Iterator.Drained use kept
+from Rattle.core.specs.Values.Splitting use first_match
+from Rattle.resume.crate.closures use command-closure-1-FnMut-call_mut-post, pairs-closure-1-FnMut-call_mut-post
+from Rattle.resume.crate.contracts use ROUNDS-value
+from Rattle.resume.crate.needs use
+    base64-loop-at-preserved-goal, base64-loop-part-preserved-goal, base64-returns-goal,
+    base64-returns-in_err-map_or-goal, command-loop-element-preserved-goal, command-returns-goal,
+    text-returns-clause-gives-goal, text-returns-clause-refuses-goal, read-returns-goal, says-loop-key-preserved-goal,
+    says-returns-goal, says-loop-key-init-goal, hex-loop-byte-preserved-goal, pairs-loop-pair-preserved-goal,
+    value_of-loop-key-preserved-goal, number-returns-in_err-checked_mul-clause-refuses-goal,
+    number-returns-in_err-value-clause-refuses-goal, is_key-returns-goal, split_mac-returns-clause-gives-goal,
+    split_mac-returns-clause-refuses-goal, add_block-loop-round-init-goal, add_block-loop-round-preserved-goal,
+    add_block-returns-goal, hex-returns-goal, pad-loop-message-init-goal, pad-loop-message-preserved-goal,
+    pad-returns-goal, sha256-loop-at-preserved-goal, sha256-loop-block-init-goal, sha256-loop-block-preserved-goal,
+    sha256-returns-goal, words_of-loop-at-preserved-goal, words_of-returns-goal
+from Rattle.resume.crate.proofs.Bytes use
+    all_written, all_zeros, byte_at, fewer, got, hashed, hashed_is, hashed_next, hashed_none, is_padded,
+    length-word_bytes, length-words, length_so_far, one_zero, whole_blocks, word_at, written_more
+from Rattle.resume.crate.proofs.Cutting use next_part, no_part, parts_of
+from Rattle.resume.crate.proofs.Groups use
+    fill, fill_none, front_is, filled, gather, gather_none, gathered, given_back, letter_at, letter_small, none_after,
+    refused, shifted
+from Rattle.resume.crate.proofs.Reading use
+    State, chosen, distinct_end, follows_clear, follows_resume, is_key_of, not_seen, only_one, other_key, state_argv,
+    state_clear, state_cwd, state_same, same_key, seen_as, all_end, characters, first_byte, is_first_byte, no_slash,
+    grows, mac_there, map_end, none_end, rest_is
+from Rattle.resume.crate.proofs.Schedule use
+    at_first, is_T₁, is_T₂, is_Σ₀, is_Σ₁, is_σ₀, is_σ₁, moves_on, next_is, no_round, one_round, seen, sum_of_4, word
+from Rattle.resume.specs use
+    Follows, IsAbout, IsSigned, hex, key_argv, key_clear, key_cwd, key_pid, pairs as pairs_of, AllSpell, IsCommand,
+    IsProgram, Spells, before_mac, is_lower, pair, unpadded, digit, hex as hex_of
+from Rattle.resume.specs.Sha256 use
+    digest, H₀, K, T₁, T₂, Variables, added, after_block, padded, rounds, schedule, started, word_bytes, words, zeros
+from Rattle.resume.types use Clear, MAX_BODY, Resume, Wrong
+from RattleGenerated.Prelude use
+    None, Some, [], drop, false, not, eqb, inl, inr, length, take, true, ◌%◌, ◌++◌, ◌-◌, ◌/◌, ◌∷◌, ◌≡◌, ◌≢◌, bit_and
+from RattleIntegers.Integer use pos
+from RattleLanguage.Options use any
+from RattleOwnership.References use RefValue
+from native.Bits use bit_and-two-pow-sub-one
+from native.List use
+    drop_of_length-le, get_elem?, length-append, length-drop, take-append-drop, replicate, take_of_length-le
+from std.List use List, all, map, append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub ruleset default_tactic = (with_lists, append_assoc, append-nil)
+
+pub split_mac-returns-clause-gives {𝓁} : split_mac-returns-clause-gives-goal {𝓁}
+split_mac-returns-clause-gives known it is =
+    let body = known.args.body.now in
+    grind_qf (take-append-drop (length body - 64) body, length-drop (length body - 64) body)
+
+pub split_mac-returns-clause-refuses {𝓁} : split_mac-returns-clause-refuses-goal {𝓁}
+split_mac-returns-clause-refuses known none front mac long is =
+    let rest = known.in_ok-rest.field-0.0.now in
+    let there = mac_there front rest (grind_qf (rest_is known.args.body.now front mac long is)) in
+    grind_qf (there)
+
+pub is_key-returns {𝓁} : is_key-returns-goal {𝓁}
+is_key-returns known = elim known.after-if-not-is_empty.branch [
+  | inl way ↦
+      let all_are = all_pass {test = is_lower} way.all.ensures.value (items way.iter.ensures.value) grind in grind_qf only (way.if-all.is, way.if-not-is_empty.is, way.value-is, known.is_empty.ensures.value, all_are)
+  | inr way ↦ elim way.not-then-not-is_empty.branch [
+    | inl empty ↦ grind_qf only (empty.if-not-is_empty.is, way.value-is, known.is_empty.ensures.value)
+    | inr some ↦
+        let all_are = all_pass {test = is_lower} some.all.ensures.value (items some.iter.ensures.value) grind in
+        grind_qf only (some.if-all.is, some.if-not-is_empty.is, way.value-is, known.is_empty.ensures.value, all_are)
+  ]
+]
+
+pub number-returns-in_err-checked_mul-clause-refuses {𝓁} : number-returns-in_err-checked_mul-clause-refuses-goal {𝓁}
+number-returns-in_err-checked_mul-clause-refuses known _ n small (_, _, _, _, _, worth) =
+    let digit = known.in-Some.field-0.now in
+    let large = grows (known.loop-digit.value * 10 + (digit - 48)) known.borrow-next.new in
+    grind (worth, large, known.loop-digit.invariant.0)
+
+pub number-returns-in_err-value-clause-refuses {𝓁} : number-returns-in_err-value-clause-refuses-goal {𝓁}
+number-returns-in_err-value-clause-refuses known _ n small (_, _, _, _, _, worth) =
+    let digit = known.in-Some.field-0.now in
+    let large = grows (known.loop-digit.value * 10 + (digit - 48)) known.borrow-next.new in
+    grind (worth, large, known.loop-digit.invariant.0)
+
+pub base64-returns-in_err-map_or {𝓁} : base64-returns-in_err-map_or-goal {𝓁}
+base64-returns-in_err-map_or known =
+    let value = known.args.value.now in
+    let text = known.after-if-len-ge2.«data».now in
+    let same : text ≡ unpadded value =
+      grind (front_is value text (drop (length value - 2) value) 2, front_is value text (drop (length value - 1) value) 1) in
+    let part = known.in-Some.field-0.now in
+    let rest = known.loop-part.part-iterator.rest in
+    let none : letter_at part known.loop-at.at ≡ None = grind in
+    let nothing = sym known.loop-at.invariant.0
+      ∙ gather_none part known.loop-at.at known.loop-at.bits known.loop-at-test.is none in
+    let there : (0 < length rest) × (part ≡ take 4 rest) = grind in
+    refused value text same (λ one. known.if-len-eq1.is (ap (λ n. n % 4) known.len-2.ensures.value ∙ one)) (none_after [] (filled text) (grind (fill_none known.loop-part.out rest part there.0 there.1 nothing)))
+
+pub base64-loop-at-preserved {𝓁} : base64-loop-at-preserved-goal {𝓁}
+base64-loop-at-preserved known =
+    let part = known.in-Some.field-0.now in
+    let at = known.loop-at.at in
+    let n = known.in_ok-map_or.field-0 in
+    let some : letter_at part at ≡ Some n = grind in
+    let (is, small) = shifted at known.loop-at.bits n known.loop-at-test.is known.loop-at.invariant.1 (letter_small part at n some) in
+    let more = gather part at known.loop-at.bits n known.loop-at-test.is some in
+    grind (is, small, more)
+
+pub base64-loop-part-preserved {𝓁} : base64-loop-part-preserved-goal {𝓁}
+base64-loop-part-preserved known =
+    let part = known.in-Some.field-0.now in
+    let rest = known.loop-part.part-iterator.rest in
+    let there : (0 < length rest) × (part ≡ take 4 rest) = grind in
+    let made : gathered 4 0 part ≡ Some known.loop-at.bits = grind in
+    let more = fill known.loop-part.out rest part known.loop-at.bits there.0 there.1 made in
+    grind (more)
+
+pub base64-returns {𝓁} : base64-returns-goal {𝓁}
+base64-returns known =
+    let value = known.args.value.now in
+    let text = known.after-if-len-ge2.«data».now in
+    let same : text ≡ unpadded value =
+      grind (front_is value text (drop (length value - 2) value) 2, front_is value text (drop (length value - 1) value) 1) in
+    given_back value text known.borrow-truncate.new known.loop-part.out _ same
+      (λ one. known.if-len-eq1.is (ap (λ n. n % 4) known.len-2.ensures.value ∙ one)) grind grind known.truncate.ensures.keeps
+
+pub pairs-loop-pair-preserved {𝓁} : pairs-loop-pair-preserved-goal {𝓁}
+pairs-loop-pair-preserved known =
+    let part = known.in-Some.field-0 in
+    let step = rw known.in-Some.is at known.next.ensures.value in
+    let cut = next_part {post = pairs-closure-1-FnMut-call_mut-post {𝓁} (record {})} 0x3a (λ f x answer after asked. grind only asked) known.loop-pair.pair-iterator part known.borrow-next.new step in
+    let place = places {test = λ byte. eqb byte 0x3d} known.position.ensures.value (items known.iter.ensures.value) grind in
+    let value = known.match-position.value in
+    let same : (value.0.now, value.1.now) ≡ pair part.now = grind (place) in
+    let view = seen_as in
+    let left = map pair (parts_of 0x3a known.borrow-next.new.rest) in
+    ap (λ it. map view it ++ left) known.put.ensures.value
+      ∙ ap (λ it. it ++ left) (map_end view known.loop-pair.pairs value)
+      ∙ append_assoc (map view known.loop-pair.pairs) (view value ∷ []) left
+      ∙ ap (λ it. map view known.loop-pair.pairs ++ it ∷ left) same
+      ∙ ap (λ it. map view known.loop-pair.pairs ++ map pair it) (sym cut)
+      ∙ known.loop-pair.invariant
+
+pub value_of-loop-key-preserved {𝓁} : value_of-loop-key-preserved-goal {𝓁}
+value_of-loop-key-preserved known =
+    let (before, is, none) = known.loop-key.invariant in
+    let it = known.in-Some.field-0 in
+    let one = seen_as it in
+    let view = seen_as in
+    let other : it.0.now ≢ known.args.wanted.now =
+      other_key it.0.now known.args.wanted.now (sym known.eq.ensures.value ∙ known.if-eq.is) in
+    let left : known.loop-key.key-iterator ≡ it ∷ known.borrow-next.new = grind in
+    (before ++ one ∷ [],
+      is ∙ ap (λ it. before ++ map view it) left ∙ sym (append_assoc before (one ∷ []) (map view known.borrow-next.new)),
+      none_end known.args.wanted.now before one none other)
+
+pub text-returns-clause-gives {𝓁} : text-returns-clause-gives-goal {𝓁}
+text-returns-clause-gives known text is =
+    let bytes = known.in_ok-base64.field-0 in
+    let whole : IsUtf8 bytes × (known.in_ok-text.field-0 ≡ bytes) = grind in
+    let same : known.chars.result ≡ bytes = grind in
+    let asked = any_passes {test = is_control} known.any.ensures.value (characters known.chars.result bytes same whole.0) grind in
+    let plain : any is_control (characters_of bytes) ≡ false = grind only (asked, known.then_some.ensures.value, is) in
+    let it : text ≡ bytes = grind only (whole.1, known.then_some.ensures.value, is) in
+    subst (Spells known.args.value.now) (sym it)
+      (sym known.base64.ensures.value ∙ known.in_ok-base64.is, (whole.0, plain))
+
+pub text-returns-clause-refuses {𝓁} : text-returns-clause-refuses-goal {𝓁}
+text-returns-clause-refuses known none text (gives, (_, plain)) =
+    let bytes = known.in_ok-base64.field-0 in
+    let whole : IsUtf8 bytes × (known.in_ok-text.field-0 ≡ bytes) = grind in
+    let same : known.chars.result ≡ bytes = grind in
+    let asked = any_passes {test = is_control} known.any.ensures.value (characters known.chars.result bytes same whole.0) grind in
+    let it : text ≡ bytes = grind only (gives, known.base64.ensures.value, known.in_ok-base64.is) in
+    grind only (it, plain, asked, known.then_some.ensures.value, none)
+
+pub command-loop-element-preserved {𝓁} : command-loop-element-preserved-goal {𝓁}
+command-loop-element-preserved known =
+    let part = known.in-Some.field-0 in
+    let word = known.in_ok-text.field-0 in
+    let step = rw known.in-Some.is at known.next.ensures.value in
+    let cut = next_part {post = command-closure-1-FnMut-call_mut-post {𝓁} (record {})} 0x2c (λ f x answer after asked. grind only asked) known.loop-element.element-iterator part
+          known.borrow-next.new step in
+    let (done, is, spell, few) = known.loop-element.invariant in
+    let last = known.text.ensures.gives word known.in_ok-text.is in
+    (done ++ part.now ∷ [],
+      is ∙ ap (λ it. done ++ it) cut ∙ sym (append_assoc done (part.now ∷ []) (parts_of 0x2c known.borrow-next.new.rest)),
+      subst (AllSpell (done ++ part.now ∷ [])) (sym known.put.ensures.value)
+        (all_end done known.loop-element.argv part.now word spell last),
+      omega only (ap length known.put.ensures.value, length-append known.loop-element.argv (word ∷ []), few,
+        known.if-len-eq256.is, known.len.ensures.value))
+
+pub command-returns {𝓁} : command-returns-goal {𝓁}
+command-returns known argv is =
+    let (done, whole, spell, few) = known.loop-element.invariant in
+    let program = known.in_ok-program.field-0.now in
+    let step = rw known.in-None.is at known.next.ensures.value in
+    let ended = no_part {finds = first_match (command-closure-1-FnMut-call_mut-post {𝓁} (record {}))} 0x2c known.loop-element.element-iterator known.borrow-next.new step in
+    let true_is : known.after-if-is_name.value ≡ true = grind only (known.then_some.ensures.value, is) in
+    let same : argv ≡ known.loop-element.argv = grind only (known.then_some.ensures.value, is) in
+    let first : get_elem? known.loop-element.argv 0 ≡ Some program = grind in
+    let runs : IsProgram program = elim known.after-if-is_name.branch [
+      | inl way ↦ elim way.after-if-is_name-2.branch [
+        | inl name ↦ elim known.after-if-not-is_empty.branch [
+          | inl it ↦
+              let text : it.deref-then-not-is_empty.result.now ≡ program = grind in
+              let other : it.deref-then-not-starts_with.result.now ≡ program = grind in
+              let none = rw it.if-not-starts_with.is at it.starts_with.ensures.value in
+              let nowhere = rw it.if-not-contains.is at it.contains.ensures.value in
+              inr (grind only (it.if-not-is_empty.is, known.is_empty.ensures.value),
+                subst (λ it. get_elem? it 0 ≢ Some 0x2d) text (first_byte it.deref-then-not-is_empty.result.now 0x2d omega none),
+                subst (λ it. (i : ℕ) → get_elem? it i ≢ Some 0x2f) other (no_slash it.deref-then-not-starts_with.result.now nowhere))
+          | inr it ↦ absurd (grind only (it.is_name-is, name.if-is_name.is))
+        ]
+        | inr path ↦
+            let text : path.deref-else-is_name.result.now ≡ program = grind in
+            let (_, (c, rest, starts, sought, _)) = rw path.if-starts_with.is at path.starts_with-else-is_name.ensures.value in
+            inl (subst (λ it. get_elem? it 0 ≡ Some 0x2f) text
+              (is_first_byte path.deref-else-is_name.result.now 0x2f rest omega
+                (subst (λ c. IsFirst path.deref-else-is_name.result.now c rest) sought starts)))
+      ]
+      | inr way ↦ absurd (grind only (way.value-is, true_is))
+    ] in
+    subst (λ it. IsCommand known.args.value.now it) (sym same)
+      (subst (λ it. AllSpell it known.loop-element.argv) (sym (whole ∙ ap (λ it. done ++ it) ended ∙ append-nil done)) spell,
+        few, program, first, runs)
+
+pub read-returns {𝓁} : read-returns-goal {𝓁}
+read-returns known report is =
+    let front = known.in_ok-front.field-0.0.now in
+    let mac = known.in_ok-front.field-0.1.now in
+    let all = pairs_of front in
+    let split = known.split_mac-front.ensures.gives known.in_ok-front.field-0 known.in_ok-front.is in
+    let token = known.args.token.now in
+    let started : known.borrow-put.new ≡ front ++ 0x3a ∷ [] =
+      known.put.ensures.value ∙ ap (λ it. it ++ 0x3a ∷ [])
+        (equal_clones front known.to_vec-signed.result known.to_vec-signed.ensures.value) in
+    let added : known.borrow-extend_from_slice.new ≡ known.borrow-put.new ++ token =
+      equal_appends known.extend_from_slice.ensures.value in
+    let message : known.borrow-extend_from_slice.new ≡ front ++ 0x3a ∷ token =
+      added ∙ ap (λ it. it ++ token) started ∙ append_assoc front (0x3a ∷ []) token in
+    let given : known.as_bytes.result.now ≡ mac =
+      is_key_of known.as_bytes.result.now mac (sym known.eq.ensures.value ∙ known.if-not-eq.is) in
+    let hashed : mac ≡ hex (digest (front ++ 0x3a ∷ token)) =
+      sym given ∙ known.as_bytes.ensures.same ∙ known.hex.ensures.value
+        ∙ ap hex (known.sha256.ensures.value ∙ ap digest message) in
+    let time = known.value_of.ensures.gives known.in_ok-value_of.field-0 known.in_ok-value_of.is in
+    let time_is = known.number-time.ensures.gives known.in_ok-time.field-0 known.in_ok-time.is in
+    let pid = known.value_of-2.ensures.gives known.in_ok-value_of-2.field-0 known.in_ok-value_of-2.is in
+    let pid_is = known.number.ensures.gives known.in_ok-number.field-0 known.in_ok-number.is in
+    let as_pid : known.in_ok-pid.field-0 ≡ pos known.in_ok-number.field-0 = grind in
+    let list = known.pairs.result in
+    let test = λ (it : RefValue (List ℕ) × RefValue (List ℕ)). same_key it.0.now key_pid in
+    let source : known.iter.result ≡ list = grind in
+    let counted = (counts_kept test known.count.ensures.value known.filter.ensures.value (items source) grind).0 in
+    let one : length (kept test list) ≡ 1 = (length-kept test list).0 ∙ sym counted ∙ known.if-count-ne1.is in
+    let only = only_one key_pid list all known.in_ok-value_of-2.field-0.now known.pairs.ensures.value one pid in
+    let follows : Follows all known.if-len-gt8192.says = elim known.if-len-gt8192.branch [
+      | inl way ↦ subst (Follows all) (sym way.says-is) tt
+      | inr way ↦ subst (Follows all) (sym (way.says-is ∙ way.unwrap_or-says.ensures.chooses))
+          (chosen all way.says.result way.says.ensures.value)
+    ] in
+    let long : MAX_BODY < length known.args.body.now → known.if-len-gt8192.says ≡ Wrong =
+      λ more. elim known.if-len-gt8192.branch [
+        | inl way ↦ way.says-is
+        | inr way ↦ absurd (omega only (more, way.if-len-gt8192.is, known.len.ensures.value))
+      ] in
+    let same : record { pid = known.in_ok-pid.field-0; time = known.in_ok-time.field-0; says = known.if-len-gt8192.says } ≡ report =
+      grind only is in
+    let near = known.if-abs_diff-gt60.is in
+    let apart = known.abs_diff.ensures.value in
+    subst (λ report. (front : List ℕ) × IsSigned known.args.body.now known.args.token.now front
+        × IsAbout (pairs_of front) known.args.now report × Follows (pairs_of front) report.says
+        × (MAX_BODY < length known.args.body.now → report.says ≡ Wrong)) same
+      (front, split.0 ∙ ap (λ it. front ++ before_mac ++ it) hashed,
+        ((known.in_ok-value_of.field-0.now, time, time_is.0), omega only (near, apart), omega only (near, apart),
+          known.in_ok-value_of-2.field-0.now, known.in_ok-number.field-0, only, pid_is.0, as_pid),
+        follows, long)
+
+pub says-loop-key-preserved {𝓁} : says-loop-key-preserved-goal {𝓁}
+says-loop-key-preserved known =
+    let (done, whole, seen, distinct, state) = known.loop-key.invariant in
+    let it = known.in-Some.field-0 in
+    let last = seen_as it in
+    let key = it.0.now in
+    let left : known.loop-key.key-iterator ≡ it ∷ known.borrow-next.new = grind only (known.next.ensures.value, known.in-Some.is) in
+    let listed : known.deref.result.now ≡ known.loop-key.seen = grind only known.deref.ensures.value in
+    let unseen = not_seen key known.loop-key.seen done seen (λ i x at same.
+          absurd (grind only (known.if-contains.is, known.contains.ensures.value.1
+            (i, x, ap (λ list. get_elem? list i) listed ∙ at, same)))) in
+    let ahead : (i : ℕ) → length key ≤ i → drop i key ≡ [] = λ _ short. drop_of_length-le key short in
+    let next : State (done ++ last ∷ []) known.after-if-len-eq3.argv known.after-if-len-eq3.cwd known.after-if-len-eq3.clear =
+      elim known.after-if-len-eq3.branch [
+        | inl way ↦
+            let a : key ≢ key_argv = λ is. absurd (grind only (way.after-if-len-eq3-2.branch, is)) in
+            let b : key ≢ key_cwd = λ is. absurd (grind only (way.after-if-len-eq3-2.branch, is)) in
+            let c : key ≢ key_clear = λ is. absurd (grind only (way.after-if-len-eq3-2.branch, is)) in
+            rw (way.argv-is, way.cwd-is, way.clear-is) (state_same done last _ _ _ a b c state)
+        | inr (inl way) ↦
+            let is : key ≡ key_argv = grind (ahead 4) in
+            rw (way.argv-is, way.cwd-is, way.clear-is) (state_argv done last _ _ _ way.in_ok-command.field-0 is
+              (way.command.ensures.value way.in_ok-command.field-0 way.in_ok-command.is) state)
+        | inr (inr (inl way)) ↦
+            let is : key ≡ key_cwd = grind (ahead 3) in
+            let path = way.in_ok-filter.field-0 in
+            let found : way.text.result ≡ Some path = grind only (way.filter.ensures.value, way.in_ok-filter.is) in
+            let starts : get_elem? path 0 ≡ Some 0x2f = grind (is_first_byte path 0x2f) in
+            rw (way.argv-is, way.cwd-is, way.clear-is) (state_cwd done last _ _ _ path is
+              (way.text.ensures.gives path found) starts state)
+        | inr (inr (inr (inl way))) ↦
+            let is : key ≡ key_clear = grind (ahead 5) in
+            let one = is_key_of it.1.now (0x31 ∷ []) (sym way.eq.ensures.value ∙ way.if-eq.is) in
+            rw (way.argv-is, way.cwd-is, way.clear-is) (state_clear done last _ _ _ is one state)
+        | inr (inr (inr (inr way))) ↦
+            let a : key ≢ key_argv = λ is. absurd (grind only (way.not-then-len-eq4-else-len-eq4.branch, is)) in
+            let b : key ≢ key_cwd = λ is. absurd (grind only (way.not-then-len-eq3-else-len-eq4.branch, is)) in
+            let c : key ≢ key_clear = λ is. absurd (grind only (way.not-then-len-eq5-else-len-eq5.branch, is)) in
+            rw (way.argv-is, way.cwd-is, way.clear-is) (state_same done last _ _ _ a b c state)
+      ] in
+    (done ++ last ∷ [],
+      whole ∙ ap (λ it. done ++ map seen_as it) left ∙ sym (append_assoc done (last ∷ []) (map seen_as known.borrow-next.new)),
+      ap (map (λ it. it.now)) known.put.ensures.value ∙ map_end (λ it. it.now) known.loop-key.seen it.0
+        ∙ ap (λ list. list ++ key ∷ []) seen ∙ sym (map_end (λ it. it.0) done last),
+      distinct_end done last distinct unseen, next)
+
+pub says-returns {𝓁} : says-returns-goal {𝓁}
+says-returns known found is =
+    let (done, whole, _, distinct, state) = known.loop-key.invariant in
+    let empty : known.loop-key.key-iterator ≡ [] = grind only (known.next.ensures.value, known.in-None.is) in
+    let all : done ≡ pairs_of known.args.front.now =
+      sym (whole ∙ ap (λ it. done ++ map seen_as it) empty ∙ append-nil done) in
+    subst (λ all. Follows all found) all (elim known.after-match.branch [
+      | inl way ↦
+          let same : Resume way.in-Some-2.field-0 known.loop-key.cwd ≡ found = grind only (way.value-is, is) in
+          let clear : known.loop-key.clear ≡ false = grind only way.if-eq0.is in
+          subst (Follows done) same
+            (follows_resume done _ _ _ way.in-Some-2.field-0 way.in-Some-2.is clear distinct state)
+      | inr (inl way) ↦
+          let same : Clear ≡ found = grind only (way.value-is, is) in
+          let clear : known.loop-key.clear ≡ true = grind only way.if-eq-in-None.is in
+          subst (Follows done) same (follows_clear done _ _ _ way.in-None-2.is clear distinct state)
+      | inr (inr way) ↦ absurd (grind only (way.value-is, is))
+    ])
+
+pub says-loop-key-init {𝓁} : says-loop-key-init-goal {𝓁}
+says-loop-key-init known =
+    let same : known.pairs.result ≡ known.into_iter.result = grind in
+    let none : map (λ (it : RefValue (List ℕ)). it.now) known.new-seen.result ≡ [] =
+      ap (map (λ (it : RefValue (List ℕ)). it.now)) known.new-seen.ensures.value in
+    ([], sym known.pairs.ensures.value ∙ ap (map seen_as) same, none, tt, (tt, tt, tt))
+
+-- ---- Hexadecimal
+
+one_byte : (four : ℕ) → four < 16 → encode (digit four) ≡ digit four ∷ []
+one_byte four small = grind
+
+two_more : (out : List ℕ) (byte : ℕ) (rest : List ℕ) → byte < 2 ^ 8
+    → ((out ++ encode (digit (byte / 16))) ++ encode (digit (byte % 16))) ++ hex_of rest ≡ out ++ hex_of (byte ∷ rest)
+two_more out byte rest small =
+    ap (λ it. ((out ++ it) ++ encode (digit (byte % 16))) ++ hex_of rest) (one_byte (byte / 16) omega)
+      ∙ ap (λ it. ((out ++ digit (byte / 16) ∷ []) ++ it) ++ hex_of rest) (one_byte (byte % 16) omega)
+      ∙ append_assoc (out ++ digit (byte / 16) ∷ []) (digit (byte % 16) ∷ []) (hex_of rest)
+      ∙ append_assoc out (digit (byte / 16) ∷ []) (digit (byte % 16) ∷ hex_of rest)
+
+pub hex-loop-byte-preserved {𝓁} : hex-loop-byte-preserved-goal {𝓁}
+hex-loop-byte-preserved known =
+    let byte = known.in-Some.field-0.now in
+    let rest = known.borrow-next.new in
+    let taken : known.loop-byte.byte-iterator ≡ byte ∷ rest = grind_qf (known.next.ensures.value, known.in-Some.is) in
+    let low : bit_and byte 15 ≡ byte % 16 = bit_and-two-pow-sub-one 4 byte in
+    ap (λ it. it ++ hex_of rest)
+        (known.put-2.ensures.value
+          ∙ cc only (known.put.ensures.value, known.hex_digit.ensures.value, known.hex_digit-2.ensures.value, low))
+      ∙ two_more known.loop-byte.out byte rest known.ranges-byte.byte
+      ∙ ap (λ it. known.loop-byte.out ++ hex_of it) (sym taken) ∙ known.loop-byte.invariant
+
+pub hex-returns {𝓁} : hex-returns-goal {𝓁}
+hex-returns known = 
+    let none : known.loop-byte.byte-iterator ≡ [] = grind_qf (known.next.ensures.value, known.in-None.is) in
+    sym (append-nil known.loop-byte.out) ∙ ap (λ it. known.loop-byte.out ++ hex_of it) (sym none)
+      ∙ known.loop-byte.invariant
+
+-- ---- Padding
+
+pub pad-loop-message-init {𝓁} : pad-loop-message-init-goal {𝓁}
+unfolding replicate
+pad-loop-message-init known = (0, omega, known.put.ensures.value ∙ sym (append-nil _))
+
+pub pad-loop-message-preserved {𝓁} : pad-loop-message-preserved-goal {𝓁}
+pad-loop-message-preserved known =
+    let (done, bound, is) = known.loop-message.invariant in
+    let message = known.args.message.old in
+    let count = ap length is ∙ length_so_far message done in
+    let not : (length message + 1 + done) % 64 ≢ 56 =
+      λ same. known.loop-message-test.is (ap (λ n. n % 64) (known.len-2.ensures.value ∙ count) ∙ same) in
+    (done + 1, fewer (length message) done bound not,
+      known.put-2.ensures.value ∙ ap (λ it. it ++ 0 ∷ []) is ∙ one_zero (message ++ 0x80 ∷ []) done)
+
+pub pad-returns {𝓁} : pad-returns-goal {𝓁}
+pad-returns known =
+    let (done, bound, is) = known.loop-message.invariant in
+    let message = known.args.message.old in
+    let count = ap length is ∙ length_so_far message done in
+    let full : (length message + 1 + done) % 64 ≡ 56 =
+      sym (ap (λ n. n % 64) (known.len-2.ensures.value ∙ count)) ∙ known.loop-message-test.is in
+    let bits : known.wrapping_mul-bits.result ≡ length message * 8 % 2 ^ 64 =
+      known.wrapping_mul-bits.ensures.value ∙ ap (λ n. n * 8 % 2 ^ 64) known.len.ensures.value in
+    equal_appends known.extend_from_slice.ensures.value
+      ∙ ap (λ it. it ++ known.to_be_bytes.result) is
+      ∙ ap (λ it. ((message ++ 0x80 ∷ []) ++ replicate done 0) ++ it)
+        (known.to_be_bytes.ensures.value ∙ ap (big_endian 8) bits)
+      ∙ is_padded message done (all_zeros (length message) done bound full)
+
+-- ---- The words of a block
+
+pub words_of-loop-at-preserved {𝓁} : words_of-loop-at-preserved-goal {𝓁}
+words_of-loop-at-preserved known =
+    let inside : known.loop-at.at < length known.loop-at.words =
+      omega only (known.loop-at-test.is, known.ranges-loop-at.words-length) in
+    (omega only (known.at.is, known.loop-at-test.is),
+      written_more known.loop-at.words (words known.args.block.now) known.loop-at.at known.at.result known.at.is inside
+        (word_at known.args.block.now known.loop-at.at known.element-block.is known.element-block-2.is
+          known.element-block-3.is known.element-block-4.is ∙ ap Some (sym known.from_be_bytes-words.ensures.value.0))
+        known.loop-at.invariant.1)
+
+pub words_of-returns {𝓁} : words_of-returns-goal {𝓁}
+words_of-returns known =
+    all_written known.loop-at.words (words known.args.block.now) known.loop-at.at
+      (omega only (known.loop-at-test.is, known.ranges-loop-at.words-length))
+      (omega only (known.loop-at-test.is, length-words 16 known.args.block.now known.requires))
+      known.loop-at.invariant.1
+
+-- ---- One block
+
+pub add_block-loop-round-init {𝓁} : add_block-loop-round-init-goal {𝓁}
+add_block-loop-round-init known =
+    let block = known.args.block.now in
+    let start = known.args.state.old in
+    (omega,
+      λ n from below. ap (λ list. get_elem? list (n % 16)) known.words_of-words.ensures.value
+        ∙ at_first block known.requires n from below,
+      cc only (got start 0 known.element-state.is, got start 1 known.element-state-2.is,
+        got start 2 known.element-state-3.is, got start 3 known.element-state-4.is, got start 4 known.element-state-5.is,
+        got start 5 known.element-state-6.is, got start 6 known.element-state-7.is, got start 7 known.element-state-8.is))
+
+the_constant {𝓁} : (t : ℕ) {k : ℕ} → get_elem? (ROUNDS-value {𝓁}) t ≡ Some k → get_elem? K t ≡ Some k
+unfolding K
+the_constant t is = is
+
+pub add_block-loop-round-preserved {𝓁} : add_block-loop-round-preserved-goal {𝓁}
+add_block-loop-round-preserved known =
+    let now = known.loop-round in
+    let block = known.args.block.now in
+    let (_, window, so_far) = now.invariant in
+    let t = now.round in
+    let at = known.at.result in
+    let small : t < 64 = known.loop-round-test.is in
+    let v : Variables = record { a = now.a; b = now.b; c = now.c; d = now.d; e = now.e; f = now.f; g = now.g; h = now.h } in
+    let same_place : (at + 0) % 16 ≡ at = omega only known.at.is in
+    let here : known.element-words.value ≡ word block t =
+      seen block now.words t at 0 known.at.is omega window (ap (get_elem? now.words) same_place ∙ known.element-words.is)
+        ∙ ap (word block) omega in
+    let near = seen block now.words t at 1 known.at.is omega window known.element-words-2.is in
+    let far = seen block now.words t at 14 known.at.is omega window known.element-words-3.is in
+    let middle = seen block now.words t at 9 known.at.is omega window known.element-words-4.is in
+    let k = known.element-value.value in
+    let w = known.element-words.value in
+    let one : known.wrapping_add-one.result ≡ T₁ k w v =
+      is_T₁ v k w
+        (is_Σ₁ now.e known.ranges-loop-round.e known.rotate_right.ensures.value known.rotate_right-2.ensures.value
+          known.rotate_right-3.ensures.value)
+        known.wrapping_add.ensures.value known.wrapping_add-2.ensures.value known.wrapping_add-3.ensures.value
+        known.wrapping_add-one.ensures.value in
+    let two : known.wrapping_add-two.result ≡ T₂ v =
+      is_T₂ v
+        (is_Σ₀ now.a known.ranges-loop-round.a known.rotate_right-4.ensures.value known.rotate_right-5.ensures.value
+          known.rotate_right-6.ensures.value)
+        known.wrapping_add-two.ensures.value in
+    let e_is : known.wrapping_add-4.result ≡ (now.d + T₁ k w v) % 2 ^ 32 =
+      known.wrapping_add-4.ensures.value ∙ ap (λ n. (now.d + n) % 2 ^ 32) one in
+    let a_is : known.wrapping_add-5.result ≡ (T₁ k w v + T₂ v) % 2 ^ 32 =
+      known.wrapping_add-5.ensures.value ∙ cc only (one, two) in
+    let new : known.wrapping_add-words.result ≡ word block (t + 16) =
+      sum_of_4 _ _ _ _ known.wrapping_add-6.ensures.value known.wrapping_add-7.ensures.value
+          known.wrapping_add-words.ensures.value
+        ∙ cc only (here, middle, near, far,
+          is_σ₀ known.element-words-2.value known.ranges-words.value known.rotate_right-7.ensures.value
+            known.rotate_right-8.ensures.value,
+          is_σ₁ known.element-words-3.value known.ranges-words-2.value known.rotate_right-9.ensures.value
+            known.rotate_right-10.ensures.value)
+        ∙ sym (next_is block t known.requires small) in
+    (omega only (known.round.is, small),
+      moves_on block now.words t known.round.result at known.wrapping_add-words.result known.round.is known.at.is
+        known.ranges-loop-round.words-length new window,
+      cc only (e_is, a_is)
+        ∙ one_round block t known.round.result k w v known.requires small known.round.is (the_constant {𝓁} t known.element-value.is) here
+        ∙ so_far)
+
+one_sum : {old before new sum : ℕ} → old ≡ before → sum ≡ (before + new) % 2 ^ 32 → sum ≡ (new + old) % 2 ^ 32
+one_sum old sum = omega
+
+sum_of_8 : {a b c d e f g h a' b' c' d' e' f' g' h' : ℕ} → a ≡ a' → b ≡ b' → c ≡ c' → d ≡ d' → e ≡ e' → f ≡ f' → g ≡ g'
+    → h ≡ h' → a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ [] ≡ a' ∷ b' ∷ c' ∷ d' ∷ e' ∷ f' ∷ g' ∷ h' ∷ []
+sum_of_8 a b c d e f g h = cc only (a, b, c, d, e, f, g, h)
+
+pub add_block-returns {𝓁} : add_block-returns-goal {𝓁}
+unfolding after_block
+add_block-returns known =
+    let last = known.loop-round in
+    let block = known.args.block.now in
+    let H = known.args.state.old in
+    let v : Variables = record { a = last.a; b = last.b; c = last.c; d = last.d; e = last.e; f = last.f; g = last.g; h = last.h } in
+    let round_is : last.round ≡ 64 = omega only (known.loop-round-test.is, last.invariant.0) in
+    let ended : v ≡ rounds K (schedule block) (started H) =
+      sym (ap (λ n. rounds (drop n K) (drop n (schedule block)) v) round_is ∙ no_round (drop 64 (schedule block)) v)
+        ∙ last.invariant.2 in
+    known.end-state
+      ∙ sum_of_8
+        (one_sum (got H 0 known.element-state.is) known.wrapping_add-8.ensures.value)
+        (one_sum (got H 1 known.element-state-2.is) known.wrapping_add-9.ensures.value)
+        (one_sum (got H 2 known.element-state-3.is) known.wrapping_add-10.ensures.value)
+        (one_sum (got H 3 known.element-state-4.is) known.wrapping_add-11.ensures.value)
+        (one_sum (got H 4 known.element-state-5.is) known.wrapping_add-12.ensures.value)
+        (one_sum (got H 5 known.element-state-6.is) known.wrapping_add-13.ensures.value)
+        (one_sum (got H 6 known.element-state-7.is) known.wrapping_add-14.ensures.value)
+        (one_sum (got H 7 known.element-state-8.is) known.wrapping_add-15.ensures.value)
+      ∙ ap (λ v. added v H) ended
+
+-- ---- The hash
+
+pub sha256-loop-block-init {𝓁} : sha256-loop-block-init-goal {𝓁}
+sha256-loop-block-init known = 
+    let message = known.borrow-pad.new in
+    let (_, rest, size, _) = known.chunks_exact.ensures.value in
+    let whole : length message % 64 ≡ 0 =
+      ap (λ list. length list % 64) known.pad.ensures.value ∙ whole_blocks known.args.message in
+    let all : known.chunks_exact.result.chunks.rest ≡ message =
+      rest ∙ ap (λ list. take (length list - length list % 64) list) known.deref.ensures.value
+        ∙ take_of_length-le message (omega only whole) in
+    (size, ap (λ list. length list % 64) all ∙ whole, ap (hashed H₀) all)
+
+pub sha256-loop-block-preserved {𝓁} : sha256-loop-block-preserved-goal {𝓁}
+sha256-loop-block-preserved known = 
+    let before = known.loop-block.block-iterator in
+    let block = known.in-Some.field-0 in
+    let (size, whole, so_far) = known.loop-block.invariant in
+    let ((some, front, (back, same_size)), _) =
+      subst (λ it. Exactly Cuts before it known.borrow-next.new) known.in-Some.is known.next.ensures.value.lower in
+    let list = before.chunks.rest in
+    let is_front : block.now ≡ take 64 list = front ∙ ap (λ n. take n list) size in
+    let is_back : known.borrow-next.new.chunks.rest ≡ drop 64 list = back ∙ ap (λ n. drop n list) size in
+    (same_size ∙ size,
+      ap (λ list. length list % 64) is_back ∙ omega only (length-drop 64 list, whole),
+      cc only (known.add_block.ensures.value, is_front, is_back)
+        ∙ hashed_next known.loop-block.state list some whole ∙ so_far)
+
+pub sha256-loop-at-preserved {𝓁} : sha256-loop-at-preserved-goal {𝓁}
+sha256-loop-at-preserved known =
+    let inside : known.loop-at.at < length known.loop-at.out =
+      omega only (known.loop-at-test.is, known.ranges-loop-at.out-length) in
+    (omega only (known.at.is, known.loop-at-test.is),
+      written_more known.loop-at.out (word_bytes known.loop-block.state) known.loop-at.at known.at.result known.at.is inside
+        (byte_at known.loop-block.state known.loop-at.at known.element-state.is
+          (sym (ap (λ list. get_elem? list (known.loop-at.at % 4)) known.to_be_bytes-out.ensures.value)
+            ∙ known.element-value.is))
+        known.loop-at.invariant.1)
+
+pub sha256-returns {𝓁} : sha256-returns-goal {𝓁}
+unfolding digest
+sha256-returns known =
+    let before = known.loop-block.block-iterator in
+    let state = known.loop-block.state in
+    let (empty, _) =
+      (subst (λ it. Exactly Cuts before it known.borrow-next.new) known.in-None.is known.next.ensures.value.lower).0 in
+    let hash : state ≡ hashed H₀ (padded known.args.message) =
+      sym (hashed_none state before.chunks.rest empty) ∙ known.loop-block.invariant.2
+        ∙ ap (hashed H₀) known.pad.ensures.value in
+    all_written known.loop-at.out (word_bytes state) known.loop-at.at
+        (omega only (known.loop-at-test.is, known.ranges-loop-at.out-length))
+        (omega only (known.loop-at-test.is, length-word_bytes state, known.ranges-loop-block.state-length))
+        known.loop-at.invariant.1
+      ∙ ap word_bytes (hash ∙ hashed_is H₀ (padded known.args.message))

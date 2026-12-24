@@ -1,0 +1,255 @@
+-- Lemmas about texts and numbers.
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, drop_at
+from Rattle.core.specs.Numbers.Decimal use value_after
+from Rattle.core.specs.Text.Utf8 use AreScalars, IsFirst, IsUtf8, Takes, encode, encode_all
+from Rattle.resume.specs use
+    AllSpell, Distinct, First, Follows, Has, HasNone, IsCommand, IsFolder, key_argv, key_clear, key_cwd, Only, Pair,
+    Spells, before_mac
+from RattleGenerated.Prelude use
+    Bool, false, true, List, None, Option, Some, [], cond, inl, drop, length, refl, take, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌
+from Rattle.core.specs.Lemmas.Text.Characters use has_its_characters
+from Rattle.core.specs.Lemmas.Text.Utf8 use encode_ascii, took_first, took_none
+from Rattle.core.specs.Lemmas.Traits.Listing use Lists
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Str.Pattern use EndIs, NoneStarts
+from Rattle.core.specs.Traits.Iterator use Lifted
+from Rattle.core.specs.Lemmas.Traits.CmpLists use list_eq_itself, same_if_list_eq
+from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
+from Rattle.core.specs.Traits.Iterator.Drained use kept
+from Rattle.resume.types use Clear, Resume, Says, Wrong
+from RattleOwnership.References use RefValue
+from native.List use get_elem?, length-append, take_left
+from std.List use append_assoc, map
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Splitting off the hash
+
+-- Where `:mac=` is, if `rest` ends with it.
+pub mac_there : (front rest : List ℕ) → rest ≡ front ++ before_mac
+    → (5 ≤ length rest) × (get_elem? rest (length rest - 5) ≡ Some 58) × (get_elem? rest (length rest - 4) ≡ Some 109)
+      × (get_elem? rest (length rest - 3) ≡ Some 97) × (get_elem? rest (length rest - 2) ≡ Some 99)
+      × (get_elem? rest (length rest - 1) ≡ Some 61)
+mac_there front rest is =
+    let long : length rest ≡ length front + 5 = ap length is ∙ length-append front before_mac in
+    (omega only long,
+      ap (λ it. get_elem? it (length rest - 5)) is ∙ at_back front before_mac (length rest - 5) 0 (omega only long),
+      ap (λ it. get_elem? it (length rest - 4)) is ∙ at_back front before_mac (length rest - 4) 1 (omega only long),
+      ap (λ it. get_elem? it (length rest - 3)) is ∙ at_back front before_mac (length rest - 3) 2 (omega only long),
+      ap (λ it. get_elem? it (length rest - 2)) is ∙ at_back front before_mac (length rest - 2) 3 (omega only long),
+      ap (λ it. get_elem? it (length rest - 1)) is ∙ at_back front before_mac (length rest - 1) 4 (omega only long))
+
+pub rest_is : (body front mac : List ℕ) → length mac ≡ 64 → body ≡ front ++ before_mac ++ mac
+    → take (length body - 64) body ≡ front ++ before_mac
+rest_is body front mac long is =
+    let count : length body - 64 ≡ length (front ++ before_mac) =
+      omega only (long, ap length is, length-append (front ++ before_mac) mac) in
+    ap (λ n. take n body) count ∙ ap (take (length (front ++ before_mac))) is ∙ take_left (front ++ before_mac) mac
+
+-- ---- Numbers
+
+pub grows : (earlier : ℕ) (digits : List ℕ) → earlier ≤ value_after earlier digits
+grows earlier [] = omega
+grows earlier (byte ∷ rest) = omega only (grows (earlier * 10 + (byte - 48)) rest)
+
+-- ---- Pairs
+
+pub map_end : {A B : Type 0} (f : A → B) (front : List A) (x : A) → map f (front ++ x ∷ []) ≡ map f front ++ f x ∷ []
+map_end f [] x = refl
+map_end f (y ∷ rest) x = ap (λ it. f y ∷ it) (map_end f rest x)
+
+pub none_end : (key : List ℕ) (front : List Pair) (last : Pair) → HasNone key front → last.0 ≢ key
+    → HasNone key (front ++ last ∷ [])
+none_end key [] last _ other = (other, tt)
+none_end key (first ∷ rest) last (here, later) other = (here, none_end key rest last later other)
+
+pub all_end : (parts words : List (List ℕ)) (part word : List ℕ) → AllSpell parts words → Spells part word
+    → AllSpell (parts ++ part ∷ []) (words ++ word ∷ [])
+all_end [] [] part word _ last = (last, tt)
+all_end [] (_ ∷ _) part word none _ = absurd none
+all_end (_ ∷ _) [] part word none _ = absurd none
+all_end (_ ∷ parts) (_ ∷ words) part word (here, later) last = (here, all_end parts words part word later last)
+
+-- ---- Characters
+
+pub characters {ℓ} : (source text : List ℕ) → source ≡ text → IsUtf8 text
+    → Lists (Lifted {ℓ} (Takes IsFirst)) (λ x. x) source (characters_of text)
+characters source text same whole = record {
+    Has = λ it left. AreScalars left × (it ≡ encode_all left);
+    starts = let (are, is) = has_its_characters text whole in (are, same ∙ is);
+    gives = λ before left x after (scalars, is) step.
+        let (later, are, same, all) = took_first left x after scalars (subst (λ it. IsFirst it x after) is step.lower) in
+        (later, (are, same), all);
+    ends = λ before left after (scalars, is) step.
+        took_none left after scalars (subst (λ it. Takes IsFirst it None after) is step.lower);
+}
+
+pub first_byte : (text : List ℕ) (byte : ℕ) → byte < 128 → ((c : ℕ) (rest : List ℕ) → IsFirst text c rest → ¬ (c ≡ byte))
+    → get_elem? text 0 ≢ Some byte
+first_byte [] byte _ _ is = absurd (grind only is)
+first_byte (first ∷ rest) byte small none is =
+    let same : first ≡ byte = grind only is in
+    none byte rest (inl (omega only small), ap (λ it. it ∷ rest) same ∙ ap (λ it. it ++ rest) (sym (encode_ascii small))) refl
+
+pub is_first_byte : (text : List ℕ) (byte : ℕ) (rest : List ℕ) → byte < 128 → IsFirst text byte rest
+    → get_elem? text 0 ≡ Some byte
+is_first_byte text byte rest small (_, is) = ap (λ it. get_elem? it 0) (is ∙ ap (λ it. it ++ rest) (encode_ascii small))
+
+pub no_slash : (text : List ℕ) → NoneStarts (EndIs IsFirst (λ it. it ≡ 0x2f)) text 0 (length text + 1)
+    → (i : ℕ) → get_elem? text i ≢ Some 0x2f
+no_slash text none i is =
+    let inside = at_bound text i is in
+    none i omega (omega only inside) (omega only inside, λ byte _ here. grind only (is, here)) 0x2f (drop (suc i) text)
+      (inl omega, drop_at text i is ∙ ap (λ it. it ++ drop (suc i) text) (sym (encode_ascii omega))) refl
+
+-- ---- Pairs as the code has them
+
+abbrev pub seen_as : RefValue (List ℕ) × RefValue (List ℕ) → Pair
+seen_as it = (it.0.now, it.1.now)
+
+abbrev pub same_key : List ℕ → List ℕ → Bool
+same_key = list_eq (λ x y. is_eq (nat_cmp x y))
+
+pub other_key : (one other : List ℕ) → same_key one other ≡ false → one ≢ other
+other_key one other is same =
+    let itself = list_eq_itself (λ x y. is_eq (nat_cmp x y)) other (λ x. grind) in
+    absurd (grind only (itself, sym is ∙ ap (λ it. same_key it other) same))
+
+pub is_key_of : (one other : List ℕ) → same_key one other ≡ true → one ≡ other
+is_key_of one other is = same_if_list_eq (λ x y. is_eq (nat_cmp x y)) one other is (λ x y same. grind only same)
+
+none_kept : (key : List ℕ) (list : List (RefValue (List ℕ) × RefValue (List ℕ)))
+    → length (kept (λ it. same_key it.0.now key) list) ≡ 0 → HasNone key (map seen_as list)
+none_kept key [] _ = tt
+none_kept key (it ∷ rest) none = by (same_key it.0.now key) refl (none_kept key rest)
+  where
+    by : (test : Bool) → same_key it.0.now key ≡ test
+        → (length (kept (λ it. same_key it.0.now key) rest) ≡ 0 → HasNone key (map seen_as rest))
+        → HasNone key (map seen_as (it ∷ rest))
+    by true is _ = absurd (grind only (is, none))
+    by false is later = (other_key it.0.now key is, later (grind only (is, none)))
+
+pub only_one : (key : List ℕ) (list : List (RefValue (List ℕ) × RefValue (List ℕ))) (all : List Pair) (value : List ℕ)
+    → map seen_as list ≡ all → length (kept (λ it. same_key it.0.now key) list) ≡ 1 → First key all value → Only key all value
+only_one key list all value is one (before, after, whole, none) =
+    (before, after, whole, none, go list before (is ∙ whole) one none)
+  where
+    go : (list : List (RefValue (List ℕ) × RefValue (List ℕ))) (before : List Pair)
+        → map seen_as list ≡ before ++ (key, value) ∷ after → length (kept (λ it. same_key it.0.now key) list) ≡ 1
+        → HasNone key before → HasNone key after
+    go [] [] is _ _ = absurd (grind only is)
+    go [] (_ ∷ _) is _ _ = absurd (grind only is)
+    go (it ∷ rest) [] is one _ =
+        let same : it.0.now ≡ key = ap (λ (it : List Pair). elim it [ [] ↦ key | first ∷ _ ↦ first.0 ]) is in
+        let test : same_key it.0.now key ≡ true =
+          ap (λ it. same_key it key) same ∙ list_eq_itself (λ x y. is_eq (nat_cmp x y)) key (λ x. grind) in
+        subst (HasNone key) (ap (drop 1) is) (none_kept key rest (grind only (test, one)))
+    go (it ∷ rest) (first ∷ before) is one (other, none) =
+        let same : it.0.now ≡ first.0 = ap (λ (it : List Pair). elim it [ [] ↦ key | first ∷ _ ↦ first.0 ]) is in
+        by (same_key it.0.now key) refl same (λ one. go rest before (ap (drop 1) is) one none)
+      where
+        by : (test : Bool) → same_key it.0.now key ≡ test → it.0.now ≡ first.0
+            → (length (kept (λ it. same_key it.0.now key) rest) ≡ 1 → HasNone key after) → HasNone key after
+        by true test same _ = absurd (other (sym same ∙ is_key_of it.0.now key test))
+        by false test _ later = later (grind only (test, one))
+
+pub chosen : (all : List Pair) (found : Option Says) → ((it : Says) → found ≡ Some it → Follows all it)
+    → Follows all (elim found [ Some value ↦ value | None ↦ Wrong ])
+chosen all None _ = tt
+chosen all (Some it) follows = follows it refl
+
+-- ---- What the pairs so far say
+
+abbrev pub State : List Pair → Option (List (List ℕ)) → Option (List ℕ) → Bool → Type 0
+State all argv cwd clear =
+    elim argv [ None ↦ HasNone key_argv all | Some words ↦ (value : List ℕ) × Has key_argv all value × IsCommand value words ]
+    × IsFolder all cwd
+    × cond clear (Has key_clear all (0x31 ∷ [])) (HasNone key_clear all)
+
+has_more : (key value : List ℕ) (all : List Pair) (last : Pair) → Has key all value → Has key (all ++ last ∷ []) value
+has_more key value all last (before, after, is) =
+    (before, after ++ last ∷ [],
+      ap (λ it. it ++ last ∷ []) is ∙ append_assoc before ((key, value) ∷ after) (last ∷ []))
+
+has_last : (key : List ℕ) (all : List Pair) (last : Pair) → last.0 ≡ key → Has key (all ++ last ∷ []) last.1
+has_last key all last is = (all, [], ap (λ it. all ++ (it, last.1) ∷ []) is)
+
+argv_more : (all : List Pair) (last : Pair) (argv : Option (List (List ℕ))) → last.0 ≢ key_argv
+    → elim argv [ None ↦ HasNone key_argv all | Some words ↦ (value : List ℕ) × Has key_argv all value × IsCommand value words ]
+    → elim argv [
+        | None ↦ HasNone key_argv (all ++ last ∷ [])
+        | Some words ↦ (value : List ℕ) × Has key_argv (all ++ last ∷ []) value × IsCommand value words
+      ]
+argv_more all last None other none = none_end key_argv all last none other
+argv_more all last (Some words) _ (value, has, is) = (value, has_more key_argv value all last has, is)
+
+cwd_more : (all : List Pair) (last : Pair) (cwd : Option (List ℕ)) → last.0 ≢ key_cwd → IsFolder all cwd
+    → IsFolder (all ++ last ∷ []) cwd
+cwd_more all last None other none = none_end key_cwd all last none other
+cwd_more all last (Some path) _ (value, has, spells, is) = (value, has_more key_cwd value all last has, spells, is)
+
+clear_more : (all : List Pair) (last : Pair) (clear : Bool) → last.0 ≢ key_clear
+    → cond clear (Has key_clear all (0x31 ∷ [])) (HasNone key_clear all)
+    → cond clear (Has key_clear (all ++ last ∷ []) (0x31 ∷ [])) (HasNone key_clear (all ++ last ∷ []))
+clear_more all last false other none = none_end key_clear all last none other
+clear_more all last true _ has = has_more key_clear (0x31 ∷ []) all last has
+
+pub state_same : (all : List Pair) (last : Pair) (argv : Option (List (List ℕ))) (cwd : Option (List ℕ)) (clear : Bool)
+    → last.0 ≢ key_argv → last.0 ≢ key_cwd → last.0 ≢ key_clear → State all argv cwd clear
+    → State (all ++ last ∷ []) argv cwd clear
+state_same all last argv cwd clear a b c (one, two, three) =
+    (argv_more all last argv a one, cwd_more all last cwd b two, clear_more all last clear c three)
+
+pub state_argv : (all : List Pair) (last : Pair) (argv : Option (List (List ℕ))) (cwd : Option (List ℕ)) (clear : Bool)
+    (words : List (List ℕ)) → last.0 ≡ key_argv → IsCommand last.1 words → State all argv cwd clear
+    → State (all ++ last ∷ []) (Some words) cwd clear
+state_argv all last argv cwd clear words is command (_, two, three) =
+    ((last.1, has_last key_argv all last is, command),
+      cwd_more all last cwd (λ same. absurd (grind only (sym is ∙ same))) two,
+      clear_more all last clear (λ same. absurd (grind only (sym is ∙ same))) three)
+
+pub state_cwd : (all : List Pair) (last : Pair) (argv : Option (List (List ℕ))) (cwd : Option (List ℕ)) (clear : Bool)
+    (path : List ℕ) → last.0 ≡ key_cwd → Spells last.1 path → get_elem? path 0 ≡ Some 0x2f → State all argv cwd clear
+    → State (all ++ last ∷ []) argv (Some path) clear
+state_cwd all last argv cwd clear path is spells starts (one, _, three) =
+    (argv_more all last argv (λ same. absurd (grind only (sym is ∙ same))) one,
+      (last.1, has_last key_cwd all last is, spells, starts),
+      clear_more all last clear (λ same. absurd (grind only (sym is ∙ same))) three)
+
+pub state_clear : (all : List Pair) (last : Pair) (argv : Option (List (List ℕ))) (cwd : Option (List ℕ)) (clear : Bool)
+    → last.0 ≡ key_clear → last.1 ≡ 0x31 ∷ [] → State all argv cwd clear → State (all ++ last ∷ []) argv cwd true
+state_clear all last argv cwd clear is one_is (one, two, _) =
+    (argv_more all last argv (λ same. absurd (grind only (sym is ∙ same))) one,
+      cwd_more all last cwd (λ same. absurd (grind only (sym is ∙ same))) two,
+      subst (Has key_clear (all ++ last ∷ [])) one_is (has_last key_clear all last is))
+
+pub distinct_end : (all : List Pair) (last : Pair) → Distinct all → HasNone last.0 all → Distinct (all ++ last ∷ [])
+distinct_end [] last _ _ = (tt, tt)
+distinct_end (first ∷ rest) last (here, later) (other, none) =
+    (none_end first.0 rest last here (λ same. other (sym same)), distinct_end rest last later none)
+
+pub not_seen : (key : List ℕ) (seen : List (RefValue (List ℕ))) (done : List Pair)
+    → map (λ it. it.now) seen ≡ map (λ it. it.0) done
+    → ((i : ℕ) (x : RefValue (List ℕ)) → get_elem? seen i ≡ Some x → ¬ (same_key x.now key ≡ true)) → HasNone key done
+not_seen key [] [] _ _ = tt
+not_seen key [] (_ ∷ _) is _ = absurd (grind only is)
+not_seen key (_ ∷ _) [] is _ = absurd (grind only is)
+not_seen key (one ∷ seen) (first ∷ done) is none =
+    let same : one.now ≡ first.0 = ap (λ (it : List (List ℕ)). elim it [ [] ↦ key | first ∷ _ ↦ first ]) is in
+    (λ equal. none 0 one refl
+        (ap (λ it. same_key it key) (same ∙ equal) ∙ list_eq_itself (λ x y. is_eq (nat_cmp x y)) key (λ x. grind)),
+      not_seen key seen done (ap (drop 1) is) (λ i x at. none (suc i) x at))
+
+pub follows_resume : (all : List Pair) (argv : Option (List (List ℕ))) (cwd : Option (List ℕ)) (clear : Bool)
+    (words : List (List ℕ)) → argv ≡ Some words → clear ≡ false → Distinct all → State all argv cwd clear
+    → Follows all (Resume words cwd)
+follows_resume all None _ _ _ is _ _ _ = absurd (grind only is)
+follows_resume all _ _ true _ _ is _ _ = absurd (grind only is)
+follows_resume all (Some those) cwd false words is _ distinct (one, two, three) =
+    (distinct, (subst (λ words. (value : List ℕ) × Has key_argv all value × IsCommand value words) (grind only is) one, two, three))
+
+pub follows_clear : (all : List Pair) (argv : Option (List (List ℕ))) (cwd : Option (List ℕ)) (clear : Bool)
+    → argv ≡ None → clear ≡ true → Distinct all → State all argv cwd clear → Follows all Clear
+follows_clear all (Some _) _ _ is _ _ _ = absurd (grind only is)
+follows_clear all None _ false _ is _ _ = absurd (grind only is)
+follows_clear all None cwd true _ _ distinct (one, _, three) = (distinct, (three, one))

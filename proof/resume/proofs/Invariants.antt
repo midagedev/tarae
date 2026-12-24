@@ -1,0 +1,94 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌, ◌^◌, ◌%◌, ◌+◌
+from Rattle.core.specs.Numbers.Decimal use AreDigits, value_after
+from Rattle.resume.crate.given use
+    base64-given, hex-given, number-given, pairs-given, value_of-given, command-given, says-given, add_block-given,
+    pad-given, sha256-given, words_of-given
+from Rattle.resume.crate.proofs.Bytes use hashed
+from Rattle.resume.crate.proofs.Cutting use parts_of
+from Rattle.resume.crate.proofs.Groups use after, filled, gathered
+from Rattle.resume.crate.proofs.Reading use State, seen_as
+from Rattle.resume.crate.proofs.Schedule use Window
+from Rattle.resume.specs use HasNone, Pair, pair, pairs as pairs_of, parts, AllSpell, Distinct, hex as hex_of
+from Rattle.resume.specs.Sha256 use H₀, K, rounds, schedule, started, word_bytes, words, zeros
+from Rattle.resume.types use MAX_ARGUMENTS
+from RattleGenerated.Prelude use drop, length, List, None, [], ◌++◌, ◌≡◌, take, ◌∷◌
+from native.List use replicate
+from std.List use map
+
+abbrev pub number {𝓁} : number-given {𝓁, _}
+number = record {
+  loop-digit = λ now. (value_after now.value now.digit-iterator ≡ value_after 0 now.args.digits.now)
+      × (AreDigits now.digit-iterator → AreDigits now.args.digits.now)
+      × (AreDigits now.args.digits.now → AreDigits now.digit-iterator);
+}
+
+abbrev pub base64 {𝓁} : base64-given {𝓁, _}
+base64 = record {
+  loop-part = λ now. (now.part-iterator.size ≡ 4) × (after now.out (filled now.part-iterator.rest) ≡ filled now.«data».now);
+  loop-at = λ now. (gathered (4 - now.at) now.bits (drop now.at now.part.now) ≡ gathered 4 0 now.part.now)
+      × (now.bits < 64 ^ now.at);
+}
+
+abbrev pub pairs {𝓁} : pairs-given {𝓁, _}
+pairs = record {
+  loop-pair = λ now. map (λ it. (it.0.now, it.1.now)) now.pairs ++ map pair (parts_of 0x3a now.pair-iterator.rest)
+      ≡ pairs_of now.args.front.now;
+}
+
+abbrev pub value_of {𝓁} : value_of-given {𝓁, _}
+value_of = record {
+  loop-key = λ now. (before : List Pair)
+      × (pairs_of now.args.front.now ≡ before ++ map (λ it. (it.0.now, it.1.now)) now.key-iterator)
+      × HasNone now.args.wanted.now before;
+}
+
+abbrev pub command {𝓁} : command-given {𝓁, _}
+command = record {
+  loop-element = λ now. (done : List (List ℕ))
+      × (parts 0x2c now.args.value.now ≡ done ++ parts_of 0x2c now.element-iterator.rest)
+      × AllSpell done now.argv × length now.argv ≤ MAX_ARGUMENTS;
+}
+
+abbrev pub says {𝓁} : says-given {𝓁, _}
+says = record {
+  loop-key = λ now. (done : List Pair)
+      × (pairs_of now.args.front.now ≡ done ++ map seen_as now.key-iterator)
+      × (map (λ it. it.now) now.seen ≡ map (λ it. it.0) done)
+      × Distinct done × State done now.argv now.cwd now.clear;
+}
+
+abbrev pub hex {𝓁} : hex-given {𝓁, _}
+hex = record { loop-byte = λ now. now.out ++ hex_of now.byte-iterator ≡ hex_of now.bytes.now }
+
+abbrev pub sha256 {𝓁} : sha256-given {𝓁, _}
+sha256 = record {
+  loop-block = λ now. (now.block-iterator.chunks.size ≡ 64) × (length now.block-iterator.chunks.rest % 64 ≡ 0)
+      × (hashed now.state now.block-iterator.chunks.rest ≡ hashed H₀ now.message);
+  loop-at = λ now. (now.at ≤ 32) × (take now.at now.out ≡ take now.at (word_bytes now.state));
+  loop-at-measure = λ now. 32 - now.at;
+}
+
+abbrev pub pad {𝓁} : pad-given {𝓁, _}
+pad = record {
+  loop-message = λ now. (done : ℕ) × (done ≤ zeros (length now.args.message.old))
+      × (now.message.old ≡ (now.args.message.old ++ 0x80 ∷ []) ++ replicate done 0);
+  loop-message-measure = λ now. (120 - length now.message % 64) % 64;
+}
+
+abbrev pub words_of {𝓁} : words_of-given {𝓁, _}
+words_of = record {
+  loop-at = λ now. (now.at ≤ 16) × (take now.at now.words ≡ take now.at (words now.block.now));
+  loop-at-measure = λ now. 16 - now.at;
+}
+
+abbrev pub add_block {𝓁} : add_block-given {𝓁, _}
+add_block = record {
+  loop-round = λ now. (now.round ≤ 64) × Window now.block.now now.words now.round
+      × (rounds (drop now.round K) (drop now.round (schedule now.block.now))
+          (record { a = now.a; b = now.b; c = now.c; d = now.d; e = now.e; f = now.f; g = now.g; h = now.h })
+        ≡ rounds K (schedule now.block.now) (started now.state.old));
+  loop-round-measure = λ now. 64 - now.round;
+}

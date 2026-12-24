@@ -1,6 +1,21 @@
-//! What reads the parts of a program's report of OSC 7577: any program can write anything there.
+//! What reads a program's report of OSC 7577: anything that is shown on a terminal can contain one.
 
+#![total]
 #![targets("aarch64-macos", "x86_64-linux")]
+
+ghost { from Rattle.core.specs.Text.Utf8 use encode };
+ghost { from std.List use map };
+
+// shared grow
+// shared Sha256
+// shared Base64
+
+impl Grow<char> for String {
+    ghost grown = { λ old item. old ++ encode item };
+
+    fn put(&mut self, item: char)
+    // body tarae-vt/src/lists.rs
+}
 
 // item tarae/src/resume.rs MAX_BODY
 // item tarae/src/resume.rs MAX_ARGUMENTS
@@ -13,77 +28,94 @@
 #[derive(Drop)]
 // item tarae/src/resume.rs Says
 
-#[partial]
-#[never_panics]
 fn split_mac(body: &[u8]) -> Option<(&[u8], &[u8])>
+    ensures gives {
+        (it : _) → result ≡ Some it
+        → (body.now ≡ it.0.now ++ specs.before_mac ++ it.1.now) × (length it.1.now ≡ 64)
+    }
+    ensures refuses {
+        result ≡ None → (front mac : List ℕ) → length mac ≡ 64 → body.now ≢ front ++ specs.before_mac ++ mac
+    }
 // body tarae/src/resume.rs
 
-#[partial]
-#[never_panics]
 fn number(digits: &[u8]) -> Option<u64>
+    ensures gives { (n : ℕ) → result ≡ Some n → specs.IsNumber digits.now n × (n < 2 ^ 64) }
+    ensures refuses { result ≡ None → (n : ℕ) → n < 2 ^ 64 → ¬ (specs.IsNumber digits.now n) }
 // body tarae/src/resume.rs
 
-#[partial]
-#[never_panics]
 fn base64(value: &[u8]) -> Option<Vec<u8>>
+    ensures { result ≡ specs.read_base64 value.now }
 // body tarae/src/resume.rs
 
-#[partial]
-#[never_panics]
 fn six(byte: u8) -> Option<u32>
+    ensures { result ≡ specs.letters.six byte }
 // body tarae/src/resume.rs
 
-#[partial]
-#[never_panics]
 fn pairs(front: &[u8]) -> Vec<(&[u8], &[u8])>
+    ensures { map (λ it. (it.0.now, it.1.now)) result ≡ specs.pairs front.now }
 // body tarae/src/resume.rs
 
-#[partial]
-#[never_panics]
 fn value_of<'a>(front: &'a [u8], wanted: &[u8]) -> Option<&'a [u8]>
+    ensures gives { (value : _) → result ≡ Some value → specs.First wanted.now (specs.pairs front.now) value.now }
+    ensures refuses { result ≡ None → specs.HasNone wanted.now (specs.pairs front.now) }
 // body tarae/src/resume.rs
 
-#[partial]
-#[never_panics]
 fn is_key(key: &[u8]) -> bool
+    ensures { result ≡ specs.is_key key.now }
 // body tarae/src/resume.rs
 
-#[partial]
-#[never_panics]
 fn is_value_byte(byte: u8) -> bool
+    ensures { result ≡ specs.is_value_byte byte }
 // body tarae/src/resume.rs
 
-#[partial]
-#[never_panics]
 fn says(front: &[u8]) -> Option<Says>
+    ensures { (it : _) → result ≡ Some it → specs.Follows (specs.pairs front.now) it }
 // body tarae/src/resume.rs
 
-#[partial]
-#[never_panics]
 fn is_known(key: &[u8]) -> bool
 // body tarae/src/resume.rs
 
-#[partial]
-#[never_panics]
 fn command(value: &[u8]) -> Option<Vec<String>>
+    ensures { (argv : _) → result ≡ Some argv → specs.IsCommand value.now argv }
 // body tarae/src/resume.rs
 
-#[partial]
-#[never_panics]
 fn text(value: &[u8]) -> Option<String>
+    ensures gives { (text : _) → result ≡ Some text → specs.Spells value.now text }
+    ensures refuses { result ≡ None → (text : _) → ¬ (specs.Spells value.now text) }
 // body tarae/src/resume.rs
 
-#[partial]
-#[never_panics]
 fn read(body: &[u8], token: &[u8], now: u64) -> Option<Report>
+    ensures {
+        (report : _) → result ≡ Some report
+        → (front : List ℕ) × specs.IsSigned body.now token.now front × specs.IsAbout (specs.pairs front) now report
+            × specs.Follows (specs.pairs front) report.says
+            × (types.MAX_BODY < length body.now → report.says ≡ types.Wrong)
+    }
 // body tarae/src/resume.rs
 
-#[partial]
-#[never_panics]
 fn hex(bytes: &[u8]) -> String
+    ensures { result ≡ specs.hex bytes.now }
 // body tarae/src/resume.rs
 
-#[partial]
-#[never_panics]
+fn hex_digit(four: u8) -> char
+    requires { four < 16 }
+    ensures { result ≡ specs.digit four }
+// body tarae/src/resume.rs
+
 fn sha256(mut message: Vec<u8>) -> [u8; 32]
+    ensures { result ≡ specs.sha256.digest message }
+// body tarae/src/resume.rs
+
+fn pad(message: &mut Vec<u8>)
+    ensures { message.new ≡ specs.sha256.padded message.old }
+// body tarae/src/resume.rs
+
+fn words_of(block: &[u8]) -> [u32; 16]
+    requires { length block.now ≡ 64 }
+    ensures { result ≡ specs.sha256.words block.now }
+// body tarae/src/resume.rs
+
+fn add_block(state: &mut [u32; 8], block: &[u8])
+    requires { length block.now ≡ 64 }
+    ensures { state.new ≡ specs.sha256.after_block state.old block.now }
 // body tarae/src/resume.rs

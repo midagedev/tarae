@@ -1,0 +1,174 @@
+-- Padding, blocks, and words as bytes.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_front, take_next, written_next
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from Rattle.resume.specs.Sha256 use after_block, after_blocks, blocks, padded, word_bytes, words, zeros
+from RattleGenerated.Prelude use
+    List, None, Option, Some, [], drop, inl, inr, length, refl, take, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from native.List use
+    get_elem?, get_or, length-append, length-drop, length-replicate, length-take, replicate, replicate-append-replicate, set,
+    take_of_length-le
+from std.List use append_assoc
+from std.Path use ap, sym, ◌∙◌
+
+pub got : (list : List ℕ) (at : ℕ) {value : ℕ} → get_elem? list at ≡ Some value → get_or list at 0 ≡ value
+got [] _ is = absurd (cc only is)
+got (_ ∷ _) zero is = cc only is
+got (_ ∷ list) (suc at) is = got list at is
+
+-- ---- Padding
+
+pub fewer : (count done : ℕ) → done ≤ zeros count → (count + 1 + done) % 64 ≢ 56 → done + 1 ≤ zeros count
+unfolding zeros
+fewer count done bound not = omega
+
+pub all_zeros : (count done : ℕ) → done ≤ zeros count → (count + 1 + done) % 64 ≡ 56 → done ≡ zeros count
+unfolding zeros
+all_zeros count done bound is = omega
+
+pub one_zero : (front : List ℕ) (done : ℕ) → (front ++ replicate done 0) ++ 0 ∷ [] ≡ front ++ replicate (done + 1) 0
+unfolding replicate
+one_zero front done =
+    append_assoc front (replicate done 0) (0 ∷ []) ∙ ap (λ it. front ++ it) (replicate-append-replicate done 1 0)
+
+pub length_so_far : (message : List ℕ) (done : ℕ)
+    → length ((message ++ 0x80 ∷ []) ++ replicate done 0) ≡ length message + 1 + done
+length_so_far message done =
+    omega (length-append (message ++ 0x80 ∷ []) (replicate done 0), length-append message (0x80 ∷ []),
+      length-replicate {A = ℕ} done 0)
+
+cons : {x y : ℕ} {xs ys : List ℕ} → x ≡ y → xs ≡ ys → x ∷ xs ≡ y ∷ ys
+cons is are = cc only (is, are)
+
+-- The length in bits is taken modulo 2 ^ 64 anyway.
+pub eight_bytes : (n : ℕ) → big_endian 8 (n % 2 ^ 64) ≡ big_endian 8 n
+eight_bytes n = cons omega (cons omega (cons omega (cons omega (cons omega (cons omega (cons omega (cons omega refl)))))))
+
+length-big_endian : (count n : ℕ) → length (big_endian count n) ≡ count
+length-big_endian zero n = refl
+length-big_endian (suc count) n = ap suc (length-big_endian count n)
+
+pub is_padded : (message : List ℕ) (done : ℕ) → done ≡ zeros (length message)
+    → ((message ++ 0x80 ∷ []) ++ replicate done 0) ++ big_endian 8 (length message * 8 % 2 ^ 64) ≡ padded message
+unfolding padded
+is_padded message done is =
+    let bits : length message * 8 ≡ 8 * length message = omega in
+    ap (λ it. ((message ++ 0x80 ∷ []) ++ replicate done 0) ++ it)
+        (eight_bytes (length message * 8) ∙ ap (big_endian 8) bits)
+      ∙ ap (λ it. ((message ++ 0x80 ∷ []) ++ replicate it 0) ++ big_endian 8 (8 * length message)) is
+
+pub whole_blocks : (message : List ℕ) → length (padded message) % 64 ≡ 0
+unfolding padded zeros
+whole_blocks message =
+    let end = big_endian 8 (8 * length message) in
+    let count = zeros (length message) in
+    omega (length-append ((message ++ 0x80 ∷ []) ++ replicate count 0) end, length_so_far message count,
+      length-big_endian 8 (8 * length message))
+
+-- ---- Blocks
+
+pub hashed : List ℕ → List ℕ → List ℕ
+hashed H bytes = after_blocks H (blocks (length bytes / 64) bytes)
+
+pub hashed_is : (H bytes : List ℕ) → hashed H bytes ≡ after_blocks H (blocks (length bytes / 64) bytes)
+unfolding hashed
+hashed_is H bytes = refl
+
+pub hashed_none : (H bytes : List ℕ) → length bytes ≡ 0 → hashed H bytes ≡ H
+unfolding hashed after_blocks blocks
+hashed_none H bytes none =
+    let zero_blocks : length bytes / 64 ≡ 0 = omega in
+    ap (λ n. after_blocks H (blocks n bytes)) zero_blocks
+
+pub hashed_next : (H bytes : List ℕ) → 0 < length bytes → length bytes % 64 ≡ 0
+    → hashed (after_block H (take 64 bytes)) (drop 64 bytes) ≡ hashed H bytes
+unfolding hashed after_blocks blocks
+hashed_next H bytes some whole =
+    let one_more : length bytes / 64 ≡ suc (length (drop 64 bytes) / 64) = omega (length-drop 64 bytes) in
+    sym (ap (λ n. after_blocks H (blocks n bytes)) one_more)
+
+-- ---- Words
+
+none_some : {x : ℕ} → None ≡ Some x → ⊥
+none_some is = cc only is
+
+pub word_at : (block : List ℕ) (at : ℕ) {a b c d : ℕ}
+    → get_elem? block (at * 4) ≡ Some a → get_elem? block (at * 4 + 1) ≡ Some b
+    → get_elem? block (at * 4 + 2) ≡ Some c → get_elem? block (at * 4 + 3) ≡ Some d
+    → get_elem? (words block) at ≡ Some (of_big_endian (a ∷ b ∷ c ∷ d ∷ []))
+word_at [] _ is _ _ _ = absurd (none_some is)
+word_at (_ ∷ []) zero _ is _ _ = absurd (none_some is)
+word_at (_ ∷ _ ∷ []) zero _ _ is _ = absurd (none_some is)
+word_at (_ ∷ _ ∷ _ ∷ []) zero _ _ _ is = absurd (none_some is)
+word_at (x ∷ y ∷ z ∷ w ∷ rest) zero {a} {b} {c} {d} is_a is_b is_c is_d =
+    let same : x * 2 ^ 24 + y * 2 ^ 16 + z * 2 ^ 8 + w ≡ of_big_endian (a ∷ b ∷ c ∷ d ∷ []) =
+      grind only (is_a, is_b, is_c, is_d) in
+    ap Some same
+word_at (_ ∷ []) (suc at) is _ _ _ = absurd (none_some (sym (ap (get_elem? (_ ∷ [])) four_more) ∙ is))
+  where
+    four_more : suc at * 4 ≡ suc (at * 4 + 3)
+    four_more = omega
+word_at (_ ∷ _ ∷ []) (suc at) is _ _ _ = absurd (none_some (sym (ap (get_elem? (_ ∷ _ ∷ [])) four_more) ∙ is))
+  where
+    four_more : suc at * 4 ≡ suc (suc (at * 4 + 2))
+    four_more = omega
+word_at (_ ∷ _ ∷ _ ∷ []) (suc at) is _ _ _ = absurd (none_some (sym (ap (get_elem? (_ ∷ _ ∷ _ ∷ [])) four_more) ∙ is))
+  where
+    four_more : suc at * 4 ≡ suc (suc (suc (at * 4 + 1)))
+    four_more = omega
+word_at (x ∷ y ∷ z ∷ w ∷ rest) (suc at) is_a is_b is_c is_d =
+    let list = x ∷ y ∷ z ∷ w ∷ rest in
+    let a_at : suc at * 4 ≡ suc (suc (suc (suc (at * 4)))) = omega in
+    let b_at : suc at * 4 + 1 ≡ suc (suc (suc (suc (at * 4 + 1)))) = omega in
+    let c_at : suc at * 4 + 2 ≡ suc (suc (suc (suc (at * 4 + 2)))) = omega in
+    let d_at : suc at * 4 + 3 ≡ suc (suc (suc (suc (at * 4 + 3)))) = omega in
+    word_at rest at (sym (ap (get_elem? list) a_at) ∙ is_a) (sym (ap (get_elem? list) b_at) ∙ is_b)
+      (sym (ap (get_elem? list) c_at) ∙ is_c) (sym (ap (get_elem? list) d_at) ∙ is_d)
+
+pub length-words : (count : ℕ) (block : List ℕ) → length block ≡ count * 4 → length (words block) ≡ count
+length-words zero [] _ = refl
+length-words zero (_ ∷ _) is = absurd omega
+length-words (suc count) [] is = absurd omega
+length-words (suc count) (_ ∷ []) is = absurd omega
+length-words (suc count) (_ ∷ _ ∷ []) is = absurd omega
+length-words (suc count) (_ ∷ _ ∷ _ ∷ []) is = absurd omega
+length-words (suc count) (_ ∷ _ ∷ _ ∷ _ ∷ rest) is = ap suc (length-words count rest omega)
+
+pub length-word_bytes : (list : List ℕ) → length (word_bytes list) ≡ length list * 4
+length-word_bytes [] = refl
+length-word_bytes (word ∷ rest) =
+    omega (length-append (big_endian 4 word) (word_bytes rest), length-big_endian 4 word, length-word_bytes rest)
+
+pub byte_at : (list : List ℕ) (at : ℕ) {word byte : ℕ} → get_elem? list (at / 4) ≡ Some word
+    → get_elem? (big_endian 4 word) (at % 4) ≡ Some byte → get_elem? (word_bytes list) at ≡ Some byte
+byte_at [] _ is _ = absurd (none_some is)
+byte_at (first ∷ rest) at {word} {byte} is byte_is =
+    let long : length (big_endian 4 first) ≡ 4 = length-big_endian 4 first in
+    let cases : (at < 4) ⊎ (4 ≤ at) = omega in
+    elim cases [
+      | inl small ↦
+          let none_before : at / 4 ≡ 0 = omega in
+          let place : at % 4 ≡ at = omega in
+          let same : first ≡ word = cc only (sym (ap (get_elem? (first ∷ rest)) none_before) ∙ is) in
+          at_front (big_endian 4 first) (word_bytes rest) at (omega only (long, small))
+            ∙ ap (λ it. get_elem? (big_endian 4 it) at) same ∙ sym (ap (get_elem? (big_endian 4 word)) place) ∙ byte_is
+      | inr large ↦
+          let before : at / 4 ≡ suc ((at - 4) / 4) = omega in
+          let place : at % 4 ≡ (at - 4) % 4 = omega in
+          at_back (big_endian 4 first) (word_bytes rest) at (at - 4) (omega only (long, large))
+            ∙ byte_at rest (at - 4) (sym (ap (get_elem? (first ∷ rest)) before) ∙ is)
+              (sym (ap (get_elem? (big_endian 4 word)) place) ∙ byte_is)
+    ]
+
+-- ---- A list that is written from its start
+
+pub written_more : (list whole : List ℕ) (at next : ℕ) {value : ℕ} → next ≡ at + 1 → at < length list
+    → get_elem? whole at ≡ Some value → take at list ≡ take at whole → take next (set list at value) ≡ take next whole
+written_more list whole at next {value} is inside there so_far =
+    ap (λ n. take n (set list at value)) is ∙ written_next list at value inside
+      ∙ ap (λ it. it ++ value ∷ []) so_far ∙ sym (take_next whole at there) ∙ sym (ap (λ n. take n whole) is)
+
+pub all_written : (list whole : List ℕ) (at : ℕ) → length list ≤ at → length whole ≤ at → take at list ≡ take at whole
+    → list ≡ whole
+all_written list whole at one other so_far =
+    sym (take_of_length-le list one) ∙ so_far ∙ take_of_length-le whole other

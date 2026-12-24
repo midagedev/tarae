@@ -44,19 +44,20 @@ pub fn new_token() -> Option<String> {
 }
 
 fn hex(bytes: &[u8]) -> String {
-    let digit = |four: u8| {
-        char::from(if four < 10 {
-            b'0' + four
-        } else {
-            b'a' + four - 10
-        })
-    };
     let mut out = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
-        out.put(digit(byte >> 4));
-        out.put(digit(byte & 15));
+        out.put(hex_digit(byte >> 4));
+        out.put(hex_digit(byte & 15));
     }
     out
+}
+
+fn hex_digit(four: u8) -> char {
+    char::from(if four < 10 {
+        b'0' + four
+    } else {
+        b'a' + four - 10
+    })
 }
 
 // ---- Reading a report
@@ -115,28 +116,31 @@ fn read(body: &[u8], token: &[u8], now: u64) -> Option<Report> {
 /// What comes before the final `:mac=`, and the hash after it.
 fn split_mac(body: &[u8]) -> Option<(&[u8], &[u8])> {
     let (rest, mac) = body.split_last_chunk::<64>()?;
-    let front = rest.strip_suffix(b":mac=")?;
-    Some((front, mac))
+    match rest {
+        [front @ .., b':', b'm', b'a', b'c', b'='] => Some((front, mac)),
+        _ => None,
+    }
 }
 
 /// The pairs, each cut at its first `=`. One without that has an empty key, which no rule allows.
 fn pairs(front: &[u8]) -> Vec<(&[u8], &[u8])> {
     let mut pairs = Vec::new();
     for pair in front.split(|byte| *byte == b':') {
-        let mut parts = pair.splitn(2, |byte| *byte == b'=');
-        pairs.put(match (parts.next(), parts.next()) {
-            (Some(key), Some(value)) => (key, value),
-            _ => (&[][..], pair),
+        pairs.put(match pair.iter().position(|byte| *byte == b'=') {
+            Some(at) => (&pair[..at], &pair[at + 1..]),
+            None => (&[][..], pair),
         });
     }
     pairs
 }
 
 fn value_of<'a>(front: &'a [u8], wanted: &[u8]) -> Option<&'a [u8]> {
-    pairs(front)
-        .into_iter()
-        .find(|(key, _)| *key == wanted)
-        .map(|(_, value)| value)
+    for (key, value) in pairs(front) {
+        if key == wanted {
+            return Some(value);
+        }
+    }
+    None
 }
 
 /// `[1-9][0-9]*`, if it isn't too large.
@@ -222,10 +226,10 @@ fn text(value: &[u8]) -> Option<String> {
 /// The standard alphabet. Padding may be left out, and is right if it is there.
 fn base64(value: &[u8]) -> Option<Vec<u8>> {
     let data = match value {
-        [data @ .., b'=', b'='] | [data @ .., b'='] if value.len() & 3 == 0 => data,
+        [data @ .., b'=', b'='] | [data @ .., b'='] if value.len().is_multiple_of(4) => data,
         _ => value,
     };
-    if data.len() & 3 == 1 {
+    if data.len() % 4 == 1 {
         return None;
     }
     let mut out = Vec::with_capacity(data.len() / 4 * 3 + 3);
@@ -234,8 +238,7 @@ fn base64(value: &[u8]) -> Option<Vec<u8>> {
         for at in 0..4 {
             bits = bits << 6 | part.get(at).map_or(Some(0), |byte| six(*byte))?;
         }
-        let [_, bytes @ ..] = bits.to_be_bytes();
-        out.extend(bytes);
+        out.extend_from_slice(&bits.to_be_bytes()[1..]);
     }
     // The last part may stand for one or two bytes only.
     out.truncate(data.len() / 4 * 3 + data.len() % 4 * 3 / 4);
@@ -321,12 +324,7 @@ const ROUNDS: [u32; 64] = [
 ];
 
 fn sha256(mut message: Vec<u8>) -> [u8; 32] {
-    let bits = (message.len() as u64).wrapping_mul(8);
-    message.put(0x80);
-    while message.len() % 64 != 56 {
-        message.put(0);
-    }
-    message.extend_from_slice(&bits.to_be_bytes());
+    pad(&mut message);
     let mut state = [
         0x6a09_e667u32,
         0xbb67_ae85,
@@ -338,40 +336,78 @@ fn sha256(mut message: Vec<u8>) -> [u8; 32] {
         0x5be0_cd19,
     ];
     for block in message.chunks_exact(64) {
-        // The last sixteen words of the schedule.
-        let mut words = [0u32; 16];
-        for (at, byte) in block.iter().enumerate() {
-            let word = &mut words[at / 4 % 16];
-            *word = *word << 8 | u32::from(*byte);
-        }
-        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = state;
-        for (at, round) in ROUNDS.iter().enumerate() {
-            let at = at % 16;
-            let word = words[at];
-            let one = h
-                .wrapping_add(e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25))
-                .wrapping_add((e & f) ^ (!e & g))
-                .wrapping_add(*round)
-                .wrapping_add(word);
-            let two = (a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22))
-                .wrapping_add((a & b) ^ (a & c) ^ (b & c));
-            (h, g, f, e) = (g, f, e, d.wrapping_add(one));
-            (d, c, b, a) = (c, b, a, one.wrapping_add(two));
-            let (near, far) = (words[(at + 1) % 16], words[(at + 14) % 16]);
-            words[at] = word
-                .wrapping_add(near.rotate_right(7) ^ near.rotate_right(18) ^ (near >> 3))
-                .wrapping_add(words[(at + 9) % 16])
-                .wrapping_add(far.rotate_right(17) ^ far.rotate_right(19) ^ (far >> 10));
-        }
-        for (sum, value) in state.iter_mut().zip([a, b, c, d, e, f, g, h]) {
-            *sum = sum.wrapping_add(value);
-        }
+        add_block(&mut state, block);
     }
     let mut out = [0; 32];
-    for (at, byte) in out.iter_mut().enumerate() {
-        *byte = state[at / 4 % 8].to_be_bytes()[at % 4];
+    let mut at = 0;
+    while at < 32 {
+        out[at] = state[at / 4].to_be_bytes()[at % 4];
+        at += 1;
     }
     out
+}
+
+/// Fills up the last block, with the message's length in bits at its end.
+fn pad(message: &mut Vec<u8>) {
+    let bits = (message.len() as u64).wrapping_mul(8);
+    message.put(0x80);
+    while message.len() % 64 != 56 {
+        message.put(0);
+    }
+    message.extend_from_slice(&bits.to_be_bytes());
+}
+
+fn words_of(block: &[u8]) -> [u32; 16] {
+    let mut words = [0; 16];
+    let mut at = 0;
+    while at < 16 {
+        let four = [
+            block[at * 4],
+            block[at * 4 + 1],
+            block[at * 4 + 2],
+            block[at * 4 + 3],
+        ];
+        words[at] = u32::from_be_bytes(four);
+        at += 1;
+    }
+    words
+}
+
+/// What the hash is after one more block of 64 bytes.
+fn add_block(state: &mut [u32; 8], block: &[u8]) {
+    // The next sixteen words of the schedule: number `n` is at `n % 16`.
+    let mut words = words_of(block);
+    let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
+    let mut round = 0;
+    while round < 64 {
+        let at = round % 16;
+        let word = words[at];
+        let one = h
+            .wrapping_add(e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25))
+            .wrapping_add((e & f) ^ (!e & g))
+            .wrapping_add(ROUNDS[round])
+            .wrapping_add(word);
+        let two = (a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22))
+            .wrapping_add((a & b) ^ (a & c) ^ (b & c));
+        (h, g, f, e) = (g, f, e, d.wrapping_add(one));
+        (d, c, b, a) = (c, b, a, one.wrapping_add(two));
+        let (near, far) = (words[(at + 1) % 16], words[(at + 14) % 16]);
+        words[at] = word
+            .wrapping_add(near.rotate_right(7) ^ near.rotate_right(18) ^ (near >> 3))
+            .wrapping_add(words[(at + 9) % 16])
+            .wrapping_add(far.rotate_right(17) ^ far.rotate_right(19) ^ (far >> 10));
+        round += 1;
+    }
+    *state = [
+        state[0].wrapping_add(a),
+        state[1].wrapping_add(b),
+        state[2].wrapping_add(c),
+        state[3].wrapping_add(d),
+        state[4].wrapping_add(e),
+        state[5].wrapping_add(f),
+        state[6].wrapping_add(g),
+        state[7].wrapping_add(h),
+    ];
 }
 
 // ---- What is kept of them

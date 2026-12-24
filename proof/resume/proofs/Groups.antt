@@ -1,0 +1,235 @@
+-- Base64: four letters at a time, as the code reads them, give what the specs say.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.resume.specs use is_sign, read_base64, unpadded
+from Rattle.resume.specs.Base64 use decoded, joined, six, sixes
+from RattleGenerated.Prelude use
+    List, None, Option, Some, [], bit_or, cond, drop, eqb, false, length, refl, take, ◌%◌, ◌++◌, ◌/◌, ◌∷◌, ◌≡◌, ◌≢◌
+from native.Bits use mul-two-pow-bit_or
+from native.List use drop-drop, get_elem?, length-append, take_left
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- The number that so many more letters make, after some that made `bits`. A letter that isn't there counts as 0.
+abbrev pub gathered : (left bits : ℕ) → List ℕ → Option ℕ
+gathered zero bits _ = Some bits
+gathered (suc left) bits [] = gathered left (bits * 64) []
+gathered (suc left) bits (byte ∷ rest) = elim (six byte) [ None ↦ None | Some n ↦ gathered left (bits * 64 + n) rest ]
+
+abbrev pub letter_at : List ℕ → ℕ → Option ℕ
+letter_at part at = elim (get_elem? part at) [ None ↦ Some 0 | Some byte ↦ six byte ]
+
+one_more : (left bits n : ℕ) (rest : List ℕ) → letter_at rest 0 ≡ Some n
+    → gathered (suc left) bits rest ≡ gathered left (bits * 64 + n) (drop 1 rest)
+one_more left bits n [] is = let none : n ≡ 0 = grind only is in ap (λ it. gathered left it []) (omega only none)
+one_more left bits n (byte ∷ rest) is = grind_qf only is
+
+none_more : (left bits : ℕ) (rest : List ℕ) → letter_at rest 0 ≡ None → gathered (suc left) bits rest ≡ None
+none_more left bits [] is = absurd (grind only is)
+none_more left bits (byte ∷ rest) is = grind_qf only is
+
+same_letter : (part : List ℕ) (at : ℕ) → letter_at (drop at part) 0 ≡ letter_at part at
+same_letter part zero = refl
+same_letter [] (suc at) = refl
+same_letter (_ ∷ rest) (suc at) = same_letter rest at
+
+pub gather : (part : List ℕ) (at bits n : ℕ) → at < 4 → letter_at part at ≡ Some n
+    → gathered (4 - at) bits (drop at part) ≡ gathered (4 - (at + 1)) (bits * 64 + n) (drop (at + 1) part)
+gather part at bits n small is =
+    let count : 4 - at ≡ suc (4 - (at + 1)) = omega only small in
+    ap (λ left. gathered left bits (drop at part)) count
+      ∙ one_more (4 - (at + 1)) bits n (drop at part) (same_letter part at ∙ is)
+      ∙ ap (gathered (4 - (at + 1)) (bits * 64 + n)) (drop-drop 1 at part)
+
+pub gather_none : (part : List ℕ) (at bits : ℕ) → at < 4 → letter_at part at ≡ None
+    → gathered (4 - at) bits (drop at part) ≡ None
+gather_none part at bits small is =
+    let count : 4 - at ≡ suc (4 - (at + 1)) = omega only small in
+    ap (λ left. gathered left bits (drop at part)) count
+      ∙ none_more (4 - (at + 1)) bits (drop at part) (same_letter part at ∙ is)
+
+pub six_small : (byte n : ℕ) → six byte ≡ Some n → n < 64
+six_small byte n is = grind only is
+
+pub letter_small : (part : List ℕ) (at n : ℕ) → letter_at part at ≡ Some n → n < 64
+letter_small [] at n is = grind only is
+letter_small (byte ∷ rest) zero n is = six_small byte n is
+letter_small (byte ∷ rest) (suc at) n is = letter_small rest at n is
+
+pub shifted : (at bits n : ℕ) → at < 4 → bits < 64 ^ at → n < 64
+    → (bit_or (bits * 2 ^ 6 % 2 ^ 32) n ≡ bits * 64 + n) × (bits * 64 + n < 64 ^ (at + 1))
+shifted at bits n small bound less =
+    let (fits, next) = sizes at small bound in
+    (ap (λ it. bit_or it n) (omega only fits) ∙ mul-two-pow-bit_or 6 bits n less, next)
+  where
+    sizes : (at : ℕ) → at < 4 → bits < 64 ^ at → (bits * 64 < 2 ^ 32) × (bits * 64 + n < 64 ^ (at + 1))
+    sizes zero _ bound = (omega only (bound, less), omega only (bound, less))
+    sizes (suc zero) _ bound = (omega only (bound, less), omega only (bound, less))
+    sizes (suc (suc zero)) _ bound = (omega only (bound, less), omega only (bound, less))
+    sizes (suc (suc (suc zero))) _ bound = (omega only (bound, less), omega only (bound, less))
+    sizes (suc (suc (suc (suc _)))) small _ = absurd (omega only small)
+
+-- ---- All groups, each as three bytes
+
+abbrev pub three : ℕ → List ℕ
+three bits = bits / 65536 % 256 ∷ bits / 256 % 256 ∷ bits % 256 ∷ []
+
+abbrev pub onto : Option ℕ → Option (List ℕ) → Option (List ℕ)
+onto None _ = None
+onto (Some bits) None = None
+onto (Some bits) (Some others) = Some (three bits ++ others)
+
+abbrev pub filled : List ℕ → Option (List ℕ)
+filled [] = Some []
+filled (a ∷ []) = onto (gathered 4 0 (a ∷ [])) (Some [])
+filled (a ∷ b ∷ []) = onto (gathered 4 0 (a ∷ b ∷ [])) (Some [])
+filled (a ∷ b ∷ c ∷ []) = onto (gathered 4 0 (a ∷ b ∷ c ∷ [])) (Some [])
+filled (a ∷ b ∷ c ∷ d ∷ rest) = onto (gathered 4 0 (a ∷ b ∷ c ∷ d ∷ [])) (filled rest)
+
+abbrev pub after : List ℕ → Option (List ℕ) → Option (List ℕ)
+after _ None = None
+after out (Some more) = Some (out ++ more)
+
+next_filled : (rest : List ℕ) → 0 < length rest → filled rest ≡ onto (gathered 4 0 (take 4 rest)) (filled (drop 4 rest))
+next_filled [] some = absurd (omega only some)
+next_filled (a ∷ []) _ = refl
+next_filled (a ∷ b ∷ []) _ = refl
+next_filled (a ∷ b ∷ c ∷ []) _ = refl
+next_filled (a ∷ b ∷ c ∷ d ∷ rest) _ = refl
+
+after_onto : (out : List ℕ) (bits : ℕ) (others : Option (List ℕ))
+    → after out (onto (Some bits) others) ≡ after (out ++ three bits) others
+after_onto out bits None = refl
+after_onto out bits (Some others) = ap Some (sym (append_assoc out (three bits) others))
+
+pub fill : (out rest part : List ℕ) (bits : ℕ) → 0 < length rest → part ≡ take 4 rest → gathered 4 0 part ≡ Some bits
+    → after out (filled rest) ≡ after (out ++ three bits) (filled (drop 4 rest))
+fill out rest part bits some is made =
+    ap (after out) (next_filled rest some
+      ∙ ap (λ it. onto it (filled (drop 4 rest))) (ap (gathered 4 0) (sym is) ∙ made))
+      ∙ after_onto out bits (filled (drop 4 rest))
+
+pub fill_none : (out rest part : List ℕ) → 0 < length rest → part ≡ take 4 rest → gathered 4 0 part ≡ None
+    → after out (filled rest) ≡ None
+fill_none out rest part some is made =
+    ap (after out) (next_filled rest some
+      ∙ ap (λ it. onto it (filled (drop 4 rest))) (ap (gathered 4 0) (sym is) ∙ made))
+
+pub none_after : (out : List ℕ) (more : Option (List ℕ)) → after out more ≡ None → more ≡ None
+none_after out None _ = refl
+none_after out (Some more) is = absurd (grind only is)
+
+-- ---- And without what the last group has too much
+
+abbrev pub shorter : ℕ → Option (List ℕ) → Option (List ℕ)
+shorter _ None = None
+shorter count (Some bytes) = Some (take count bytes)
+
+abbrev pub bytes_in : ℕ → ℕ
+bytes_in count = count / 4 * 3 + count % 4 * 3 / 4
+
+joins : (p q r s : ℕ) → p < 64 → q < 64 → r < 64 → s < 64
+    → three ((((0 * 64 + p) * 64 + q) * 64 + r) * 64 + s) ≡ (p * 4 + q / 16) ∷ (q % 16 * 16 + r / 4) ∷ (r % 4 * 64 + s) ∷ []
+joins p q r s a b c d =
+    let bits = (((0 * 64 + p) * 64 + q) * 64 + r) * 64 + s in
+    let one : bits / 65536 % 256 ≡ p * 4 + q / 16 = omega only (a, b, c, d) in
+    let two : bits / 256 % 256 ≡ q % 16 * 16 + r / 4 = omega only (a, b, c, d) in
+    let last : bits % 256 ≡ r % 4 * 64 + s = omega only (a, b, c, d) in
+    ap (λ it. it ∷ bits / 256 % 256 ∷ bits % 256 ∷ []) one
+      ∙ ap (λ it. (p * 4 + q / 16) ∷ it ∷ bits % 256 ∷ []) two
+      ∙ ap (λ it. (p * 4 + q / 16) ∷ (q % 16 * 16 + r / 4) ∷ it ∷ []) last
+
+abbrev numbers4 : Option ℕ → Option ℕ → Option ℕ → Option ℕ → Option (List ℕ) → Option (List ℕ)
+numbers4 (Some p) (Some q) (Some r) (Some s) (Some rest) = Some (p ∷ q ∷ r ∷ s ∷ rest)
+numbers4 _ _ _ _ _ = None
+
+pub whole_group : (a b c d : ℕ) (rest : List ℕ) (count : ℕ) → count ≡ length rest
+    → decoded rest ≡ shorter (bytes_in count) (filled rest)
+    → decoded (a ∷ b ∷ c ∷ d ∷ rest) ≡ shorter (bytes_in (4 + count)) (filled (a ∷ b ∷ c ∷ d ∷ rest))
+whole_group a b c d rest count _ others = go (six a) (six b) (six c) (six d) (sixes rest) (filled rest) refl refl refl refl refl refl
+  where
+    long : bytes_in (4 + count) ≡ suc (suc (suc (bytes_in count)))
+    long = omega
+    go : (p q r s : Option ℕ) (numbers more : Option (List ℕ)) → six a ≡ p → six b ≡ q → six c ≡ r → six d ≡ s
+        → sixes rest ≡ numbers → filled rest ≡ more
+        → decoded (a ∷ b ∷ c ∷ d ∷ rest) ≡ shorter (bytes_in (4 + count)) (filled (a ∷ b ∷ c ∷ d ∷ rest))
+    go None _ _ _ _ _ is_a _ _ _ _ _ = grind_qf only is_a
+    go (Some p) None _ _ _ _ is_a is_b _ _ _ _ = grind_qf only (is_a, is_b)
+    go (Some p) (Some q) None _ _ _ is_a is_b is_c _ _ _ = grind_qf only (is_a, is_b, is_c)
+    go (Some p) (Some q) (Some r) None _ _ is_a is_b is_c is_d _ _ = grind_qf only (is_a, is_b, is_c, is_d)
+    go (Some p) (Some q) (Some r) (Some s) None more is_a is_b is_c is_d is_n is_m =
+        grind_qf only (is_a, is_b, is_c, is_d, is_n, is_m, others)
+    go (Some p) (Some q) (Some r) (Some s) (Some numbers) None is_a is_b is_c is_d is_n is_m =
+        grind_qf only (is_a, is_b, is_c, is_d, is_n, is_m, others)
+    go (Some p) (Some q) (Some r) (Some s) (Some numbers) (Some more) is_a is_b is_c is_d is_n is_m =
+        let same : joined numbers ≡ take (bytes_in count) more = grind_qf only (is_n, is_m, others) in
+        let group = joins p q r s (six_small a p is_a) (six_small b q is_b) (six_small c r is_c) (six_small d s is_d) in
+        let left : decoded (a ∷ b ∷ c ∷ d ∷ rest)
+              ≡ Some ((p * 4 + q / 16) ∷ (q % 16 * 16 + r / 4) ∷ (r % 4 * 64 + s) ∷ joined numbers) =
+          grind_qf only (is_a, is_b, is_c, is_d, is_n) in
+        let right : filled (a ∷ b ∷ c ∷ d ∷ rest) ≡ Some (three ((((0 * 64 + p) * 64 + q) * 64 + r) * 64 + s) ++ more) =
+          grind_qf only (is_a, is_b, is_c, is_d, is_m) in
+        left ∙ ap (λ it. Some ((p * 4 + q / 16) ∷ (q % 16 * 16 + r / 4) ∷ (r % 4 * 64 + s) ∷ it)) same
+          ∙ sym (ap (shorter (bytes_in (4 + count))) (right ∙ ap (λ it. Some (it ++ more)) group)
+            ∙ ap (λ n. Some (take n ((p * 4 + q / 16) ∷ (q % 16 * 16 + r / 4) ∷ (r % 4 * 64 + s) ∷ more))) long)
+
+two_left : (a b : ℕ) → decoded (a ∷ b ∷ []) ≡ shorter 1 (filled (a ∷ b ∷ []))
+two_left a b = go (six a) (six b) refl refl
+  where
+    go : (p q : Option ℕ) → six a ≡ p → six b ≡ q → decoded (a ∷ b ∷ []) ≡ shorter 1 (filled (a ∷ b ∷ []))
+    go None _ is_a _ = grind_qf only is_a
+    go (Some p) None is_a is_b = grind_qf only (is_a, is_b)
+    go (Some p) (Some q) is_a is_b =
+        let group = joins p q 0 0 (six_small a p is_a) (six_small b q is_b) omega omega in
+        let right : filled (a ∷ b ∷ []) ≡ Some (three ((((0 * 64 + p) * 64 + q) * 64) * 64)) = grind_qf only (is_a, is_b) in
+        let left : decoded (a ∷ b ∷ []) ≡ Some ((p * 4 + q / 16) ∷ []) = grind_qf only (is_a, is_b) in
+        left ∙ sym (ap (shorter 1) (right ∙ ap (λ n. Some (three n)) omega ∙ ap Some group))
+
+three_left : (a b c : ℕ) → decoded (a ∷ b ∷ c ∷ []) ≡ shorter 2 (filled (a ∷ b ∷ c ∷ []))
+three_left a b c = go (six a) (six b) (six c) refl refl refl
+  where
+    go : (p q r : Option ℕ) → six a ≡ p → six b ≡ q → six c ≡ r
+        → decoded (a ∷ b ∷ c ∷ []) ≡ shorter 2 (filled (a ∷ b ∷ c ∷ []))
+    go None _ _ is_a _ _ = grind_qf only is_a
+    go (Some p) None _ is_a is_b _ = grind_qf only (is_a, is_b)
+    go (Some p) (Some q) None is_a is_b is_c = grind_qf only (is_a, is_b, is_c)
+    go (Some p) (Some q) (Some r) is_a is_b is_c =
+        let group = joins p q r 0 (six_small a p is_a) (six_small b q is_b) (six_small c r is_c) omega in
+        let right : filled (a ∷ b ∷ c ∷ []) ≡ Some (three ((((0 * 64 + p) * 64 + q) * 64 + r) * 64)) =
+          grind_qf only (is_a, is_b, is_c) in
+        let left : decoded (a ∷ b ∷ c ∷ []) ≡ Some ((p * 4 + q / 16) ∷ (q % 16 * 16 + r / 4) ∷ []) =
+          grind_qf only (is_a, is_b, is_c) in
+        left ∙ sym (ap (shorter 2) (right ∙ ap (λ n. Some (three n)) omega ∙ ap Some group))
+
+pub decoded_is : (text : List ℕ) → length text % 4 ≢ 1 → decoded text ≡ shorter (bytes_in (length text)) (filled text)
+decoded_is [] _ = refl
+decoded_is (a ∷ []) not_one = absurd (not_one refl)
+decoded_is (a ∷ b ∷ []) _ = two_left a b
+decoded_is (a ∷ b ∷ c ∷ []) _ = three_left a b c
+decoded_is (a ∷ b ∷ c ∷ d ∷ rest) not_one =
+    whole_group a b c d rest (length rest) refl (decoded_is rest (λ one. not_one (omega only one)))
+      ∙ ap (λ n. shorter (bytes_in n) (filled (a ∷ b ∷ c ∷ d ∷ rest))) omega
+
+pub front_is : (whole front back : List ℕ) (count : ℕ) → length front + count ≡ length whole → whole ≡ front ++ back
+    → front ≡ take (length whole - count) whole
+front_is whole front back count long is =
+    sym (ap (λ n. take n whole) (omega only long) ∙ ap (take (length front)) is ∙ take_left front back)
+
+-- ---- What is given in the end
+
+pub given_back : (value text out all : List ℕ) (count : ℕ) → text ≡ unpadded value → ¬ (length text % 4 ≡ 1)
+    → after all (Some []) ≡ filled text → count ≡ bytes_in (length text) → out ≡ take count all
+    → Some out ≡ read_base64 value
+given_back value text out all count same not_one is long cut =
+    let whole : filled text ≡ Some all = sym is ∙ ap Some (append-nil all) in
+    let gives : decoded text ≡ Some out =
+      decoded_is text not_one ∙ ap (shorter (bytes_in (length text))) whole
+        ∙ ap Some (ap (λ n. take n all) (sym long) ∙ sym cut) in
+    let test : eqb (length (unpadded value) % 4) 1 ≡ false = grind only (same, not_one) in
+    sym (ap (λ it. cond it None (decoded (unpadded value))) test ∙ ap decoded (sym same) ∙ gives)
+
+pub refused : (value text : List ℕ) → text ≡ unpadded value → ¬ (length text % 4 ≡ 1) → filled text ≡ None
+    → None ≡ read_base64 value
+refused value text same not_one is =
+    let gives : decoded text ≡ None = decoded_is text not_one ∙ ap (shorter (bytes_in (length text))) is in
+    let test : eqb (length (unpadded value) % 4) 1 ≡ false = grind only (same, not_one) in
+    sym (ap (λ it. cond it None (decoded (unpadded value))) test ∙ ap decoded (sym same) ∙ gives)

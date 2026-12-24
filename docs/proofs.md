@@ -50,9 +50,9 @@ A proof of a function also means that it doesn't panic: no index out of range, n
 | `pixels_to_set` in the keeper | after the two frames of a size in pixels the terminal has both the cells and the pixels, whatever it had before; a plain size other than the one remembered sets the pixels to 0; the cells are right after each: `proof/talk/proofs/Told.antt`, a model of the terminal in which setting a size doesn't fail |
 | `queue::has_room`, `limit` | input is let in as a whole or not at all, and only while less than 16 MiB wait with it; after a paste that was let in there is still room for a key |
 | `Parser::number` and what it calls | what it accepts is a number of JSON, and what it gives is worth what the text says: an integer from -2^63 to 2^64 - 1 is exact, but for -0, and anything else is the finite `f64` that is nearest. That it refuses only what is none is tested, not proved |
-| `resume::read` and what it calls | no report of OSC 7577 makes it panic, whatever is in it, and neither does the hash over it. That it refuses what the protocol wants refused, and that the hash is SHA-256, is tested, not proved |
+| `resume::read` and what it calls | no report of OSC 7577 makes it panic, and it always ends. What it accepts ends in the SHA-256 of what stands before it and the token, is at most a minute old or ahead, and names one process, once. A command from it has at most `MAX_ARGUMENTS` words without control characters, and starts with an absolute path or a name that is no option; a report never both sets and clears one. `sha256` is the hash of FIPS 180-4, as `proof/shared/Sha256.antt` writes it down. That nothing is refused that the protocol allows, and that unknown needs are, is tested, not proved |
 
-Each of them was also broken on purpose, in 427 places altogether that `proof/*/broken` lists, and the proof of the
+Each of them was also broken on purpose, in 468 places altogether that `proof/*/broken` lists, and the proof of the
 broken code was refused each time: a contract that says nothing would have let it pass.
 
 ## Assumed

@@ -1,1 +1,192 @@
--- Nothing yet.
+-- What a report of OSC 7577 is made of. Texts are the lists of their bytes.
+pub mod Base64
+pub mod Sha256
+pub use Rattle.resume.specs.Base64 as letters
+pub use Rattle.resume.specs.Sha256 as sha256
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Decimal use AreDigits, value_after
+from Rattle.resume.specs.Base64 use decoded
+from Rattle.core.specs.Text.Char use is_control
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.resume.types use Clear, MAX_ARGUMENTS, MAX_BODY, Report, Resume, Says, WINDOW, Wrong
+from Rattle.resume.specs.Sha256 use digest
+from RattleIntegers.Integer use pos
+from RattleGenerated.Prelude use
+    Bool, List, not, ◌≢◌, ⊤, ◌⊎◌, None, Option, Some, [], cond, drop, eqb, false, leb, length, ltb, take, true, ◌%◌, ◌&&◌, ◌++◌,
+    ◌/◌, ◌||◌, ◌∷◌, ◌≡◌
+from native.List use get_elem?
+from Rattle.core.specs.Lemmas.Traits.Listing use place_from
+from RattleLanguage.Options use all, any
+from std.List use map
+
+-- ---- The hash
+
+-- The digit for a number below 16, in lower case.
+abbrev pub digit : ℕ → ℕ
+digit four = cond (ltb four 10) (0x30 + four) (0x61 + (four - 10))
+
+-- Each byte as two digits, the higher first.
+abbrev pub hex : List ℕ → List ℕ
+hex [] = []
+hex (byte ∷ rest) = digit (byte / 16) ∷ digit (byte % 16) ∷ hex rest
+
+-- `:mac=`
+abbrev pub before_mac : List ℕ
+before_mac = 0x3a ∷ 0x6d ∷ 0x61 ∷ 0x63 ∷ 0x3d ∷ []
+
+-- ---- Numbers
+
+-- `[1-9][0-9]*`, and what it is worth.
+abbrev pub IsNumber : List ℕ → ℕ → Type 0
+IsNumber text n = (first : ℕ) × (rest : List ℕ) × (text ≡ first ∷ rest) × (0x30 < first) × AreDigits text × (value_after 0 text ≡ n)
+
+-- ---- Base64
+
+abbrev pub is_sign : Option ℕ → Bool
+is_sign None = false
+is_sign (Some byte) = eqb byte 0x3d
+
+-- The letters without the padding. It is one only where it fills a part of four, and at most two signs are.
+abbrev pub unpadded : List ℕ → List ℕ
+unpadded text =
+    cond (eqb (length text % 4) 0 && is_sign (get_elem? text (length text - 1)))
+      (cond (is_sign (get_elem? text (length text - 2))) (take (length text - 2) text) (take (length text - 1) text)) text
+
+-- What a text of base64 stands for, if it is one. No count of bytes takes one letter more than a multiple of four.
+abbrev pub read_base64 : List ℕ → Option (List ℕ)
+read_base64 text = cond (eqb (length (unpadded text) % 4) 1) None (decoded (unpadded text))
+
+-- ---- Keys and values
+
+abbrev pub is_lower : ℕ → Bool
+is_lower byte = leb 0x61 byte && leb byte 0x7a
+
+abbrev pub is_key : List ℕ → Bool
+is_key key = not (eqb (length key) 0) && all is_lower key
+
+-- Letters, digits and `_.,+/=-`.
+abbrev pub is_value_byte : ℕ → Bool
+is_value_byte byte =
+    is_lower byte || (leb 0x41 byte && leb byte 0x5a) || (leb 0x30 byte && leb byte 0x39)
+      || eqb byte 0x5f || eqb byte 0x2e || eqb byte 0x2c || eqb byte 0x2b || eqb byte 0x2f || eqb byte 0x3d || eqb byte 0x2d
+
+-- The parts between the bytes that are `mark`. There is always one more of them than marks.
+abbrev pub onto_first : ℕ → List (List ℕ) → List (List ℕ)
+onto_first byte [] = (byte ∷ []) ∷ []
+onto_first byte (part ∷ rest) = (byte ∷ part) ∷ rest
+
+abbrev pub parts : (mark : ℕ) → List ℕ → List (List ℕ)
+parts _ [] = [] ∷ []
+parts mark (byte ∷ rest) = cond (eqb byte mark) ([] ∷ parts mark rest) (onto_first byte (parts mark rest))
+
+abbrev pub Pair : Type 0
+Pair = List ℕ × List ℕ
+
+-- Cut at the first `=`. Without one the key is empty.
+abbrev pub pair : List ℕ → Pair
+pair part = elim (place_from 0 part (λ byte. eqb byte 0x3d)) [
+  | None ↦ ([], part)
+  | Some at ↦ (take at part, drop (at + 1) part)
+]
+
+abbrev pub pairs : List ℕ → List Pair
+pairs front = map pair (parts 0x3a front)
+
+abbrev pub HasNone : List ℕ → List Pair → Type 0
+HasNone _ [] = ⊤
+HasNone key ((other, _) ∷ rest) = (other ≢ key) × HasNone key rest
+
+-- The value of the first pair with this key.
+abbrev pub First : List ℕ → List Pair → List ℕ → Type 0
+First key all value =
+    (before : List Pair) × (after : List Pair) × (all ≡ before ++ (key, value) ∷ after) × HasNone key before
+
+-- The value of the only one.
+abbrev pub Only : List ℕ → List Pair → List ℕ → Type 0
+Only key all value =
+    (before : List Pair) × (after : List Pair) × (all ≡ before ++ (key, value) ∷ after) × HasNone key before
+    × HasNone key after
+
+-- ---- Text and commands
+
+-- UTF-8 without control characters: none of U+0000 to U+001F and U+007F to U+009F.
+abbrev pub IsPlain : List ℕ → Type 0
+IsPlain text = IsUtf8 text × (any is_control (characters_of text) ≡ false)
+
+-- `part` is base64 of the text `word`.
+abbrev pub Spells : (part word : List ℕ) → Type 0
+Spells part word = (read_base64 part ≡ Some word) × IsPlain word
+
+abbrev pub AllSpell : (parts words : List (List ℕ)) → Type 0
+AllSpell [] [] = ⊤
+AllSpell (part ∷ parts) (word ∷ words) = Spells part word × AllSpell parts words
+AllSpell _ _ = ⊥
+
+-- An absolute path, or a name without `/` that is no option.
+abbrev pub IsProgram : List ℕ → Type 0
+IsProgram program =
+    (get_elem? program 0 ≡ Some 0x2f)
+    ⊎ ((program ≢ []) × (get_elem? program 0 ≢ Some 0x2d) × ((i : ℕ) → get_elem? program i ≢ Some 0x2f))
+
+-- The value is these words in base64 with commas between them, not too many, and the first can be run.
+abbrev pub IsCommand : (value : List ℕ) (argv : List (List ℕ)) → Type 0
+IsCommand value argv =
+    AllSpell (parts 0x2c value) argv × length argv ≤ MAX_ARGUMENTS
+    × (program : List ℕ) × (get_elem? argv 0 ≡ Some program) × IsProgram program
+
+-- ---- Reports
+
+abbrev pub key_pid : List ℕ
+key_pid = 0x70 ∷ 0x69 ∷ 0x64 ∷ []
+
+abbrev pub key_time : List ℕ
+key_time = 0x74 ∷ 0x69 ∷ 0x6d ∷ 0x65 ∷ []
+
+abbrev pub key_argv : List ℕ
+key_argv = 0x61 ∷ 0x72 ∷ 0x67 ∷ 0x76 ∷ []
+
+abbrev pub key_cwd : List ℕ
+key_cwd = 0x63 ∷ 0x77 ∷ 0x64 ∷ []
+
+abbrev pub key_clear : List ℕ
+key_clear = 0x63 ∷ 0x6c ∷ 0x65 ∷ 0x61 ∷ 0x72 ∷ []
+
+-- No key is there twice.
+abbrev pub Distinct : List Pair → Type 0
+Distinct [] = ⊤
+Distinct ((key, _) ∷ rest) = HasNone key rest × Distinct rest
+
+-- One of the pairs is this one.
+abbrev pub Has : List ℕ → List Pair → List ℕ → Type 0
+Has key all value = (before : List Pair) × (after : List Pair) × (all ≡ before ++ (key, value) ∷ after)
+
+abbrev pub IsFolder : List Pair → Option (List ℕ) → Type 0
+IsFolder all None = HasNone key_cwd all
+IsFolder all (Some path) = (value : List ℕ) × Has key_cwd all value × Spells value path × (get_elem? path 0 ≡ Some 0x2f)
+
+-- It has a command that can be run, and `clear` isn't there.
+abbrev pub Resumes : List Pair → (argv : List (List ℕ)) → (cwd : Option (List ℕ)) → Type 0
+Resumes all argv cwd =
+    ((value : List ℕ) × Has key_argv all value × IsCommand value argv) × IsFolder all cwd × HasNone key_clear all
+
+-- It has `clear=1` and no command.
+abbrev pub Clears : List Pair → Type 0
+Clears all = Has key_clear all (0x31 ∷ []) × HasNone key_argv all
+
+abbrev pub Follows : List Pair → Says → Type 0
+Follows all (Resume argv cwd) = Distinct all × Resumes all argv cwd
+Follows all Clear = Distinct all × Clears all
+Follows all Wrong = ⊤
+
+-- What stands before the hash gives this process and a time at most a minute from `now`.
+abbrev pub IsAbout : List Pair → (now : ℕ) → Report → Type 0
+IsAbout all now report =
+    ((digits : List ℕ) × First key_time all digits × IsNumber digits report.time)
+    × (report.time ≤ now + WINDOW) × (now ≤ report.time + WINDOW)
+    × (digits : List ℕ) × (n : ℕ) × Only key_pid all digits × IsNumber digits n × (report.pid ≡ pos n)
+
+-- The hash at the end is that of all before it, a colon and the token.
+abbrev pub IsSigned : (body token front : List ℕ) → Type 0
+IsSigned body token front = body ≡ front ++ before_mac ++ hex (digest (front ++ 0x3a ∷ token))
