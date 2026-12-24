@@ -46,12 +46,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Rattle at 3237c1496bb7566637d2bacf51c67d8c984d4e56, checked against this hash before it is unpacked.
-      - uses: mikamika06/rattleup@42b966a2ca8f69924090d3b66606c5a963564931
-        with:
-          version: 3237c1496
-          sha256: 71fce15c5c67b74e81a5236d9e5d1a3018adb6ad7244cd82bafa6cd810b3d78f
-          cache: "true"
+      # Rattle at 3237c1496bb7566637d2bacf51c67d8c984d4e56, from a release of our own. Its notes say what is in it.
+      - name: Rattle
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 https://github.com/midagedev/rattle-wasm-llvm/releases/download/rattle-3237c1496/rattle-3237c1496-x86_64-linux.tar.gz -o rattle.tar.gz
+          echo "e7e6dad7d8a4ef12e2917f84b36c2e97c9a08ac0431539a080a760a063cd9054  rattle.tar.gz" | sha256sum -c
+          tar xzf rattle.tar.gz
+          echo "RATTLE_HOME=$RUNNER_TEMP/rattle" >> "$GITHUB_ENV"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -149,11 +151,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: mikamika06/rattleup@42b966a2ca8f69924090d3b66606c5a963564931
-        with:
-          version: 3237c1496
-          sha256: 71fce15c5c67b74e81a5236d9e5d1a3018adb6ad7244cd82bafa6cd810b3d78f
-          cache: "true"
+      - name: Rattle
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 https://github.com/midagedev/rattle-wasm-llvm/releases/download/rattle-3237c1496/rattle-3237c1496-x86_64-linux.tar.gz -o rattle.tar.gz
+          echo "e7e6dad7d8a4ef12e2917f84b36c2e97c9a08ac0431539a080a760a063cd9054  rattle.tar.gz" | sha256sum -c
+          tar xzf rattle.tar.gz
+          echo "RATTLE_HOME=$RUNNER_TEMP/rattle" >> "$GITHUB_ENV"
       - name: Compile
         run: |
           mkdir -p bin/rattle bin/rustc bin/rustc-v3

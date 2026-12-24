@@ -6,7 +6,7 @@
 #   throughput                  an example of tarae-vt
 #   same                        an example of tarae
 #
-# RATTLE_HOME is a prebuilt Rattle distribution with bin/, lib/ and toolchain/ (default: /opt/rattle). It runs on
+# RATTLE_HOME is a prebuilt Rattle distribution with bin/ and lib/ (default: /opt/rattle). It runs on
 # x86-64 Linux. TARAE_KEEPER_PROGRAM, if set, is the program that the daemon starts as its keeper.
 #
 # tarae calls C, so `rattle build` isn't enough: the system's linker makes an image of what Rattle imports from
@@ -17,10 +17,7 @@ out=$2
 shift 2
 here=$(cd "$(dirname "$0")/.." && pwd)
 home=${RATTLE_HOME:-/opt/rattle}
-toolchain=$home/toolchain
-setting() { sed -n "s/^$1=//p" "$toolchain/steps/layout"; }
-library=$(setting LIBRARY)
-built=$toolchain/root/$(setting BIN)/library
+library=core,os,access,heap,global,alloc,std
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -43,7 +40,7 @@ add() { # add STEM
   exports+=("$1.rtg")
   objects+=("$1.rto")
 }
-for it in ${library//,/ }; do add "$built/$it/$it"; done
+for it in ${library//,/ }; do add "$home/lib/$it"; done
 
 compile() { # compile NAME ROOT [OPTION]...
   local name=$1 root=$2 started=$SECONDS
