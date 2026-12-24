@@ -1,0 +1,69 @@
+//! Who gives a session its size.
+
+#![total]
+#![targets("aarch64-macos", "x86_64-linux")]
+
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+mod tarae_vt {
+    pub fn dark_report(dark: bool) -> &'static [u8]
+        ensures { result.now ≡ cond dark specs.turned_dark specs.turned_light }
+    // body tarae-vt/src/lib.rs
+}
+
+pub type Size = (u16, u16);
+
+pub mod whose {
+    // item tarae/src/loan.rs whose::HOME
+    // item tarae/src/loan.rs whose::LENT
+    // item tarae/src/loan.rs whose::YOURS
+}
+
+// item tarae/src/loan.rs Loan
+
+impl Loan {
+    pub fn joins(&mut self) -> (u64, Arc<AtomicBool>)
+        requires numbered { specs.Numbered self.old }
+        requires few { self.old.next < 2 ^ 64 - 1 }
+        ensures new { specs.has_client result.0 self.old.clients ≡ false }
+        ensures numbered { specs.Numbered self.new }
+        ensures higher { (result.0 ≡ self.new.next) × (self.old.next < self.new.next) }
+        ensures loan {
+            self.new ≡ record self.old { next = self.new.next; clients = self.old.clients ++ result ∷ [] }
+        }
+    // body tarae/src/loan.rs
+
+    pub fn leaves(&mut self, client: u64)
+        ensures loan { self.new ≡ record self.old { clients = specs.without client self.old.clients } }
+        ensures numbered { specs.Numbered self.old → specs.Numbered self.new }
+    // body tarae/src/loan.rs
+
+    pub fn whose(&self, client: u64) -> u8
+        ensures home { (result ≡ types.whose-HOME) ↔ (self.now.home ≡ None) }
+        ensures yours { (result ≡ types.whose-YOURS) ↔ ((self.now.home ≢ None) × (self.now.guest ≡ Some client)) }
+        ensures lent { (result ≡ types.whose-LENT) ↔ ((self.now.home ≢ None) × (self.now.guest ≢ Some client)) }
+    // body tarae/src/loan.rs
+}
+
+pub fn is_use(mut bytes: &[u8]) -> bool
+    ensures used { result ≡ true → specs.AreReports bytes.now → ⊥ }
+    ensures reports { result ≡ false → specs.AreReports bytes.now }
+// body tarae/src/loan.rs
+
+fn own_report(bytes: &[u8]) -> Option<&[u8]>
+    ensures report { (rest : _) → result ≡ Some rest → specs.Begins bytes.now rest.now }
+    ensures none { result ≡ None → (rest : List ℕ) → specs.Begins bytes.now rest → ⊥ }
+// body tarae/src/loan.rs
+
+fn is_motion(button: u32) -> bool
+    ensures { result ≡ specs.is_motion button }
+// body tarae/src/loan.rs
+
+fn button_of(report: &[u8]) -> u32
+    ensures { result ≡ specs.button_of report.now }
+// body tarae/src/loan.rs
+
+fn after_end(report: &[u8]) -> &[u8]
+    ensures { result.now ≡ specs.after_end report.now }
+// body tarae/src/loan.rs

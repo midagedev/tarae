@@ -1,0 +1,90 @@
+-- What a terminal reports by itself, and who follows the output.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.loan.types use Loan
+from RattleGenerated.Prelude use
+    Bool, List, [], bit_and, cond, eqb, false, leb, not, true, ⊤, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌, ◌⊎◌
+
+-- `ESC [ I` and `ESC [ O`: the terminal has the focus, or has lost it.
+abbrev pub focus_in : List ℕ
+focus_in = 27 ∷ 91 ∷ 73 ∷ []
+
+abbrev pub focus_out : List ℕ
+focus_out = 27 ∷ 91 ∷ 79 ∷ []
+
+-- `ESC [ ? 9 9 7 ; 1 n` and `ESC [ ? 9 9 7 ; 2 n`
+abbrev pub turned_dark : List ℕ
+turned_dark = 27 ∷ 91 ∷ 63 ∷ 57 ∷ 57 ∷ 55 ∷ 59 ∷ 49 ∷ 110 ∷ []
+
+abbrev pub turned_light : List ℕ
+turned_light = 27 ∷ 91 ∷ 63 ∷ 57 ∷ 57 ∷ 55 ∷ 59 ∷ 50 ∷ 110 ∷ []
+
+-- The mouse moved: 32 is in the button's number. With 64 it would be the wheel.
+abbrev pub is_motion : ℕ → Bool
+is_motion button = not (eqb (bit_and button 32) 0) && eqb (bit_and button 64) 0
+
+-- `M` or `m`
+abbrev pub is_end : ℕ → Bool
+is_end byte = eqb byte 77 || eqb byte 109
+
+abbrev pub has_end : List ℕ → Bool
+has_end [] = false
+has_end (byte ∷ rest) = is_end byte || has_end rest
+
+abbrev pub is_digit : ℕ → Bool
+is_digit byte = leb 48 byte && leb byte 57
+
+-- The number that `most` digits at most give, after those that gave `so_far`.
+abbrev pub number : (most so_far : ℕ) → List ℕ → ℕ
+number zero so_far _ = so_far
+number (suc most) so_far [] = so_far
+number (suc most) so_far (byte ∷ rest) =
+    cond (is_digit byte) (number most (so_far * 10 + (byte - 48)) rest) so_far
+
+abbrev pub button_of : List ℕ → ℕ
+button_of report = number 4 0 report
+
+abbrev pub after_end : List ℕ → List ℕ
+after_end [] = []
+after_end (byte ∷ rest) = cond (is_end byte) rest (after_end rest)
+
+-- A whole report.
+-- The mouse's is `ESC [ < button ; x ; y M`, or `m` at the end. Nothing is asked of what stands between the button and the end.
+-- Its old form is `ESC [ M` and three bytes, of which the first is the button and 32.
+abbrev pub IsReport : List ℕ → Type 0
+IsReport bytes =
+    (bytes ≡ focus_in) ⊎ (bytes ≡ focus_out) ⊎ (bytes ≡ turned_dark) ⊎ (bytes ≡ turned_light)
+      ⊎ ((body : List ℕ) × (last : ℕ) × (bytes ≡ 27 ∷ 91 ∷ 60 ∷ (body ++ last ∷ []))
+        × (has_end body ≡ false) × (is_end last ≡ true) × (is_motion (button_of body) ≡ true))
+      ⊎ ((button x y : ℕ) × (bytes ≡ 27 ∷ 91 ∷ 77 ∷ button ∷ x ∷ y ∷ []) × (is_motion (button - 32) ≡ true))
+
+-- A report of the mouse that is cut off after its button.
+abbrev pub IsCut : List ℕ → Type 0
+IsCut bytes =
+    ((body : List ℕ) × (bytes ≡ 27 ∷ 91 ∷ 60 ∷ body) × (has_end body ≡ false) × (is_motion (button_of body) ≡ true))
+      ⊎ ((button : ℕ) × (bytes ≡ 27 ∷ 91 ∷ 77 ∷ button ∷ []) × (is_motion (button - 32) ≡ true))
+      ⊎ ((button x : ℕ) × (bytes ≡ 27 ∷ 91 ∷ 77 ∷ button ∷ x ∷ []) × (is_motion (button - 32) ≡ true))
+
+-- `bytes` are a report and then `rest`, or one that is cut off.
+abbrev pub Begins : (bytes rest : List ℕ) → Type 0
+Begins bytes rest = ((report : List ℕ) × IsReport report × (bytes ≡ report ++ rest)) ⊎ (IsCut bytes × (rest ≡ []))
+
+-- Reports one after the other and nothing else, of which the last may be cut off.
+pub data AreReports : List ℕ → Type 0 where
+  nothing : AreReports []
+  first : (bytes rest : List ℕ) → Begins bytes rest → AreReports rest → AreReports bytes
+
+abbrev pub has_client : ℕ → List (ℕ × ⊤) → Bool
+has_client _ [] = false
+has_client number (client ∷ rest) = eqb client.0 number || has_client number rest
+
+abbrev pub without : ℕ → List (ℕ × ⊤) → List (ℕ × ⊤)
+without _ [] = []
+without number (client ∷ rest) = cond (eqb client.0 number) (without number rest) (client ∷ without number rest)
+
+abbrev pub AllUpTo : ℕ → List (ℕ × ⊤) → Type 0
+AllUpTo _ [] = ⊤
+AllUpTo most (client ∷ rest) = (client.0 ≤ most) × AllUpTo most rest
+
+-- No client has a number that wasn't given yet.
+abbrev pub Numbered : Loan → Type 0
+Numbered loan = AllUpTo loan.next loan.clients

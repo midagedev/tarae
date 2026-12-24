@@ -1,0 +1,117 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Clients
+pub mod Reports
+
+from Rattle.core.specs.Lemmas.Auto use auto, with_lists
+from Rattle.loan.crate.closures use impl-Loan-leaves-closure-1-FnMut-call_mut-post
+from Rattle.loan.crate.needs use
+    button_of-loop-b-preserved-goal, impl-Loan-joins-returns-clause-new-goal, impl-Loan-joins-returns-clause-numbered-goal,
+    impl-Loan-leaves-returns-clause-loan-goal, impl-Loan-leaves-returns-clause-numbered-goal, is_use-loop-bytes-preserved-goal, is_use-loop-bytes-smaller-goal,
+    is_use-returns-clause-reports-goal, is_use-returns-in-None-clause-used-goal, own_report-returns-clause-report-goal,
+    own_report-returns-in-Some-2-clause-report-goal, own_report-returns-in-Some-clause-report-goal
+from Rattle.loan.crate.proofs.Clients use fewer, is_new, kept_without, with_new
+from Rattle.loan.crate.proofs.Reports use begins_as, first_four, mouse_begins, old_mouse_begins, rest_too, some_first, takes_some
+from Rattle.loan.specs use AreReports, after_end, first, focus_in, focus_out, nothing, turned_dark, turned_light
+from RattleGenerated.Prelude use List, [], drop, inl, inr, refl, take, ◌++◌, ◌∷◌, ◌≡◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from native.List use take-append-drop
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto, first_four)
+
+pub impl-Loan-joins-returns-clause-new {𝓁} : impl-Loan-joins-returns-clause-new-goal {𝓁}
+impl-Loan-joins-returns-clause-new known =
+    is_new known.args.self.old.next (known.args.self.old.next + 1) known.args.self.old.clients known.requires.numbered omega
+
+pub impl-Loan-joins-returns-clause-numbered {𝓁} : impl-Loan-joins-returns-clause-numbered-goal {𝓁}
+impl-Loan-joins-returns-clause-numbered known =
+    let old = known.args.self.old in
+    let all = with_new old.next (old.next + 1) known.clone.result old.clients known.requires.numbered omega in
+    grind only (all, known.push.ensures.value, known.end-self)
+
+pub impl-Loan-leaves-returns-clause-loan {𝓁} : impl-Loan-leaves-returns-clause-loan-goal {𝓁}
+impl-Loan-leaves-returns-clause-loan known =
+    let without_it = kept_without {gives = impl-Loan-leaves-closure-1-FnMut-call_mut-post _} _ _ _ known.retain.ensures.value in
+    let kept = without_it (λ it. it.client.now) (λ before after it stays given. grind) in
+    grind only (kept, known.end-self)
+
+pub impl-Loan-leaves-returns-clause-numbered {𝓁} : impl-Loan-leaves-returns-clause-numbered-goal {𝓁}
+impl-Loan-leaves-returns-clause-numbered known all =
+    let without_it = kept_without {gives = impl-Loan-leaves-closure-1-FnMut-call_mut-post _} _ _ _ known.retain.ensures.value in
+    let kept = without_it (λ it. it.client.now) (λ before after it stays given. grind) in
+    let still = fewer known.args.self.old.next known.args.client known.args.self.old.clients all in
+    grind only (kept, still, known.end-self)
+
+pub is_use-returns-in-None-clause-used {𝓁} : is_use-returns-in-None-clause-used-goal {𝓁}
+is_use-returns-in-None-clause-used known _ all =
+    elim (some_first known.loop-bytes.bytes.now (known.loop-bytes.invariant.0 all)) [
+      | inl empty ↦ absurd grind
+      | inr (rest, begins, _) ↦ known.own_report.ensures.none known.in-None.is rest begins
+    ]
+
+pub is_use-loop-bytes-preserved {𝓁} : is_use-loop-bytes-preserved-goal {𝓁}
+is_use-loop-bytes-preserved known =
+    let bytes = known.loop-bytes.bytes.now in
+    let rest = known.in-Some.field-0 in
+    let begins = known.own_report.ensures.report rest known.in-Some.is in
+    (λ all. rest_too bytes rest.now (known.loop-bytes.invariant.0 all) begins,
+      λ all. known.loop-bytes.invariant.1 (first bytes rest.now begins all))
+
+pub is_use-loop-bytes-smaller {𝓁} : is_use-loop-bytes-smaller-goal {𝓁}
+is_use-loop-bytes-smaller known =
+    takes_some known.loop-bytes.bytes.now known.in-Some.field-0.now
+      (known.own_report.ensures.report known.in-Some.field-0 known.in-Some.is)
+
+pub is_use-returns-clause-reports {𝓁} : is_use-returns-clause-reports-goal {𝓁}
+is_use-returns-clause-reports known _ =
+    let empty : known.loop-bytes.bytes.now ≡ [] = grind in
+    known.loop-bytes.invariant.1 (subst AreReports (sym empty) nothing)
+
+pub own_report-returns-in-Some-clause-report {𝓁} : own_report-returns-in-Some-clause-report-goal {𝓁}
+own_report-returns-in-Some-clause-report known rest found =
+    let bytes = known.args.bytes.now in
+    let front : take 9 bytes ≡ turned_dark = grind (with_lists) in
+    inl (turned_dark, inr (inr (inl refl)), grind (take-append-drop 9 bytes, front))
+
+pub own_report-returns-in-Some-2-clause-report {𝓁} : own_report-returns-in-Some-2-clause-report-goal {𝓁}
+own_report-returns-in-Some-2-clause-report known rest found =
+    let bytes = known.args.bytes.now in
+    let front : take 9 bytes ≡ turned_light = grind (with_lists) in
+    inl (turned_light, inr (inr (inr (inl refl))), grind (take-append-drop 9 bytes, front))
+
+pub own_report-returns-clause-report {𝓁} : own_report-returns-clause-report-goal {𝓁}
+own_report-returns-clause-report known rest found =
+    let bytes = known.args.bytes.now in
+    elim known.after-if-len-ge3.branch [
+      | inl way ↦ elim way.after-if-bytes-eq73.branch [
+        | inl it ↦ inl (focus_in, inl refl, grind)
+        | inr it ↦ inl (focus_out, inr (inl refl), grind)
+      ]
+      | inr (inl way) ↦ elim way.if-is_motion.branch [
+        | inl it ↦
+          let body = way.middle-report.result.now in
+          begins_as bytes (27 ∷ 91 ∷ 60 ∷ body) rest.now (after_end body) grind grind (mouse_begins body grind)
+        | inr it ↦ absurd grind
+      ]
+      | inr (inr (inl way)) ↦ elim way.if-is_motion-then-bytes-eq77.branch [
+        | inl it ↦
+          let place = way.middle-place.result.now in
+          let button = way.element-bytes-4.value in
+          begins_as bytes (27 ∷ 91 ∷ 77 ∷ button ∷ place) rest.now (drop 2 place) grind grind (old_mouse_begins button place grind)
+        | inr it ↦ absurd grind
+      ]
+      | inr (inr (inr way)) ↦ absurd grind
+    ]
+
+pub button_of-loop-b-preserved {𝓁} : button_of-loop-b-preserved-goal {𝓁}
+button_of-loop-b-preserved known =
+    let (left, fits, same, small) = known.loop-b.invariant in
+    elim small [
+      | inl it ↦ (3, grind, grind, inr (inl grind))
+      | inr (inl it) ↦ (2, grind, grind, inr (inr (inl grind)))
+      | inr (inr (inl it)) ↦ (1, grind, grind, inr (inr (inr (inl grind))))
+      | inr (inr (inr (inl it))) ↦ (0, grind, grind, inr (inr (inr (inr refl))))
+      | inr (inr (inr (inr it))) ↦ absurd grind
+    ]

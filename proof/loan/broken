@@ -1,0 +1,19 @@
+# FUNCTION: FROM @@ TO, one place of the code and what comes instead. tools/prove.py --broken expects a refusal.
+dark_report: if dark { @@ if !dark {
+joins: self.next += 1; @@ self.next += 0;
+joins: self.clients.push((self.next, @@ self.clients.push((self.turn,
+leaves: *it != client @@ *it == client
+leaves: *it != client @@ *it < client
+whose: (None, _) => whose::HOME @@ (None, _) => whose::LENT
+whose: if guest == client @@ if guest != client
+is_use: None => return true @@ None => return false
+own_report: Some(place.get(2..).unwrap_or_default()) @@ Some(place.get(3..).unwrap_or_default())
+own_report: button.saturating_sub(32) @@ button.saturating_sub(0)
+own_report: Some(after_end(report)) @@ Some(report)
+own_report: tarae_vt::dark_report(false) @@ tarae_vt::dark_report(true)
+is_motion:  && button & 64 == 0 @@ 
+is_motion: button & 32 != 0 @@ button & 32 == 0
+button_of: .min(4) @@ .min(3)
+button_of: button * 10 @@ button * 8
+after_end: b'M' | b'm' @@ b'M'
+after_end: rest = after; @@ rest = rest;

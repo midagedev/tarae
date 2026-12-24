@@ -107,29 +107,58 @@ pub fn is_use(mut bytes: &[u8]) -> bool {
 
 /// What comes after the report that `bytes` begin with, if a terminal makes such a one by itself.
 fn own_report(bytes: &[u8]) -> Option<&[u8]> {
-    let fixed = [
-        b"\x1b[I",
-        b"\x1b[O",
-        tarae_vt::dark_report(true),
-        tarae_vt::dark_report(false),
-    ];
-    if let Some(rest) = fixed.iter().find_map(|it| bytes.strip_prefix(*it)) {
+    if let Some(rest) = bytes.strip_prefix(tarae_vt::dark_report(true)) {
         return Some(rest);
     }
-    let motion = |button: u32| button & 32 != 0 && button & 64 == 0;
-    if let Some(rest) = bytes.strip_prefix(b"\x1b[<") {
-        let digits = rest.iter().take(4).take_while(|b| b.is_ascii_digit());
-        let button = digits.fold(0, |sum, b| sum * 10 + u32::from(b - b'0'));
-        // A read may end in the middle of it.
-        let end = rest.iter().position(|b| matches!(b, b'M' | b'm'));
-        return motion(button).then(|| end.map_or(&[][..], |end| &rest[end + 1..]));
+    if let Some(rest) = bytes.strip_prefix(tarae_vt::dark_report(false)) {
+        return Some(rest);
     }
-    match bytes.strip_prefix(b"\x1b[M") {
-        Some([button, rest @ ..]) if motion(u32::from(button.saturating_sub(32))) => {
-            Some(rest.get(2..).unwrap_or_default())
+    match bytes {
+        [0x1b, b'[', b'I' | b'O', rest @ ..] => Some(rest),
+        [0x1b, b'[', b'<', report @ ..] => {
+            if is_motion(button_of(report)) {
+                Some(after_end(report))
+            } else {
+                None
+            }
+        }
+        [0x1b, b'[', b'M', button, place @ ..] => {
+            if is_motion(u32::from(button.saturating_sub(32))) {
+                Some(place.get(2..).unwrap_or_default())
+            } else {
+                None
+            }
         }
         _ => None,
     }
+}
+
+fn is_motion(button: u32) -> bool {
+    button & 32 != 0 && button & 64 == 0
+}
+
+/// The number that `report` begins with, of four digits at most.
+fn button_of(report: &[u8]) -> u32 {
+    let mut button = 0;
+    for &b in &report[..report.len().min(4)] {
+        if !b.is_ascii_digit() {
+            break;
+        }
+        button = button * 10 + u32::from(b - b'0');
+    }
+    button
+}
+
+/// What comes after the `M` or `m`. A read may end before it.
+fn after_end(report: &[u8]) -> &[u8] {
+    let mut rest = report;
+    while let [b, after @ ..] = rest {
+        rest = after;
+        if matches!(*b, b'M' | b'm') {
+            break;
+        }
+    }
+    rest
 }
 
 #[cfg(test)]

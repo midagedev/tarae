@@ -1,0 +1,141 @@
+-- What begins with a report does so in one way, and what a person types is none.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.loan.specs use
+    AreReports, Begins, IsCut, IsReport, after_end, button_of, first, focus_in, focus_out, has_end, is_end, is_motion,
+    nothing, number, turned_dark, turned_light
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, inl, inr, length, refl, take, true, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from native.List use length-append
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+number_ends : (most so_far : ℕ) (body : List ℕ) (last : ℕ) (rest : List ℕ) → is_end last ≡ true
+    → number most so_far (body ++ last ∷ rest) ≡ number most so_far body
+number_ends zero so_far body last rest ends = refl
+number_ends (suc most) so_far [] last rest ends = grind
+number_ends (suc most) so_far (byte ∷ body) last rest ends = grind (number_ends most (so_far * 10 + (byte - 48)) body last rest ends)
+
+after_whole : (body : List ℕ) (last : ℕ) (rest : List ℕ) → has_end body ≡ false → is_end last ≡ true
+    → after_end (body ++ last ∷ rest) ≡ rest
+after_whole [] last rest none ends = grind
+after_whole (byte ∷ body) last rest none ends = grind (after_whole body last rest)
+
+after_cut : (body : List ℕ) → has_end body ≡ false → after_end body ≡ []
+after_cut [] none = refl
+after_cut (byte ∷ body) none = grind (after_cut body)
+
+-- Either there is no end, or this is what it cuts the bytes into.
+cut_at_end : (bytes : List ℕ) → (has_end bytes ≡ false)
+    ⊎ ((body : List ℕ) × (last : ℕ) × (bytes ≡ body ++ last ∷ after_end bytes) × (has_end body ≡ false) × (is_end last ≡ true))
+cut_at_end [] = inl refl
+cut_at_end (byte ∷ rest) = here (is_end byte) refl (cut_at_end rest)
+  where
+    here : (ends : Bool) → is_end byte ≡ ends
+        → (has_end rest ≡ false)
+          ⊎ ((body : List ℕ) × (last : ℕ) × (rest ≡ body ++ last ∷ after_end rest) × (has_end body ≡ false) × (is_end last ≡ true))
+        → (has_end (byte ∷ rest) ≡ false)
+          ⊎ ((body : List ℕ) × (last : ℕ) × (byte ∷ rest ≡ body ++ last ∷ after_end (byte ∷ rest)) × (has_end body ≡ false) × (is_end last ≡ true))
+    here true ends _ = inr ([], byte, grind, refl, ends)
+    here false ends (inl none) = inl grind
+    here false ends (inr (body, last, whole, none, end)) = inr (byte ∷ body, last, grind, grind, end)
+
+pub mouse_begins : (body : List ℕ) → is_motion (button_of body) ≡ true → Begins (27 ∷ 91 ∷ 60 ∷ body) (after_end body)
+mouse_begins body motion = elim (cut_at_end body) [
+  | inl none ↦ inr (inl (body, refl, none, motion), after_cut body none)
+  | inr (front, last, whole, none, ends) ↦
+    let same : button_of body ≡ button_of front = ap button_of whole ∙ number_ends 4 0 front last (after_end body) ends in
+    inl (27 ∷ 91 ∷ 60 ∷ (front ++ last ∷ []),
+      inr (inr (inr (inr (inl (front, last, refl, none, ends, ap is_motion (sym same) ∙ motion))))),
+      ap (λ it. 27 ∷ 91 ∷ 60 ∷ it) (whole ∙ sym (append_assoc front (last ∷ []) (after_end body))))
+]
+
+pub old_mouse_begins : (button : ℕ) (place : List ℕ) → is_motion (button - 32) ≡ true
+    → Begins (27 ∷ 91 ∷ 77 ∷ button ∷ place) (drop 2 place)
+old_mouse_begins button [] motion = inr (inr (inl (button, refl, motion)), refl)
+old_mouse_begins button (x ∷ []) motion = inr (inr (inr (button, x, refl, motion)), refl)
+old_mouse_begins button (x ∷ y ∷ rest) motion =
+    inl (27 ∷ 91 ∷ 77 ∷ button ∷ x ∷ y ∷ [], inr (inr (inr (inr (inr (button, x, y, refl, motion))))), refl)
+
+-- What comes after the report, as a function, so that there is one answer.
+old_mouse : List ℕ → List ℕ
+old_mouse [] = []
+old_mouse (button ∷ place) = drop 2 place
+
+after : List ℕ → List ℕ
+after (escape ∷ bracket ∷ kind ∷ rest) =
+    cond (eqb kind 60) (after_end rest) (cond (eqb kind 77) (old_mouse rest) (cond (eqb kind 63) (drop 6 rest) rest))
+after _ = []
+
+is_after : (bytes rest : List ℕ) → Begins bytes rest → after bytes ≡ rest
+unfolding after old_mouse
+is_after bytes rest (inl (report, inl is, whole)) = ap after (whole ∙ ap (λ it. it ++ rest) is)
+is_after bytes rest (inl (report, inr (inl is), whole)) = ap after (whole ∙ ap (λ it. it ++ rest) is)
+is_after bytes rest (inl (report, inr (inr (inl is)), whole)) = ap after (whole ∙ ap (λ it. it ++ rest) is)
+is_after bytes rest (inl (report, inr (inr (inr (inl is))), whole)) = ap after (whole ∙ ap (λ it. it ++ rest) is)
+is_after bytes rest (inl (report, inr (inr (inr (inr (inl (body, last, is, none, ends, _))))), whole)) =
+    ap after (whole ∙ ap (λ it. it ++ rest) is) ∙ ap after_end (append_assoc body (last ∷ []) rest)
+      ∙ after_whole body last rest none ends
+is_after bytes rest (inl (report, inr (inr (inr (inr (inr (button, x, y, is, _))))), whole)) =
+    ap after (whole ∙ ap (λ it. it ++ rest) is)
+is_after bytes rest (inr (inl (body, is, none, _), empty)) = ap after is ∙ after_cut body none ∙ sym empty
+is_after bytes rest (inr (inr (inl (button, is, _)), empty)) = ap after is ∙ sym empty
+is_after bytes rest (inr (inr (inr (button, x, is, _)), empty)) = ap after is ∙ sym empty
+
+escapes : (bytes rest : List ℕ) → Begins bytes rest → (more : List ℕ) × (bytes ≡ 27 ∷ more)
+escapes bytes rest (inl (report, inl is, whole)) = (_, whole ∙ ap (λ it. it ++ rest) is)
+escapes bytes rest (inl (report, inr (inl is), whole)) = (_, whole ∙ ap (λ it. it ++ rest) is)
+escapes bytes rest (inl (report, inr (inr (inl is)), whole)) = (_, whole ∙ ap (λ it. it ++ rest) is)
+escapes bytes rest (inl (report, inr (inr (inr (inl is))), whole)) = (_, whole ∙ ap (λ it. it ++ rest) is)
+escapes bytes rest (inl (report, inr (inr (inr (inr (inl (_, _, is, _, _, _))))), whole)) = (_, whole ∙ ap (λ it. it ++ rest) is)
+escapes bytes rest (inl (report, inr (inr (inr (inr (inr (_, _, _, is, _))))), whole)) = (_, whole ∙ ap (λ it. it ++ rest) is)
+escapes bytes rest (inr (inl (_, is, _, _), _)) = (_, is)
+escapes bytes rest (inr (inr (inl (_, is, _)), _)) = (_, is)
+escapes bytes rest (inr (inr (inr (_, _, is, _)), _)) = (_, is)
+
+pub some_first : (bytes : List ℕ) → AreReports bytes → (bytes ≡ []) ⊎ ((rest : List ℕ) × Begins bytes rest × AreReports rest)
+some_first _ nothing = inl refl
+some_first _ (first bytes rest begins more) = inr (rest, begins, more)
+
+-- After a report come only reports, so one in front of what a person typed doesn't hide it.
+pub rest_too : (bytes rest : List ℕ) → AreReports bytes → Begins bytes rest → AreReports rest
+rest_too bytes rest all begins = elim (some_first bytes all) [
+  | inl empty ↦ let (more, is) = escapes bytes rest begins in absurd grind
+  | inr (other, begins_too, more) ↦ subst AreReports (sym (is_after bytes other begins_too) ∙ is_after bytes rest begins) more
+]
+
+-- Typing and pasting always count: what begins with another byte than ESC is no row of reports.
+pub typed_is_use : (byte : ℕ) (rest : List ℕ) → byte ≢ 27 → AreReports (byte ∷ rest) → ⊥
+typed_is_use byte rest other all = elim (some_first (byte ∷ rest) all) [
+  | inl empty ↦ absurd grind
+  | inr (after_it, begins, _) ↦ let (more, is) = escapes (byte ∷ rest) after_it begins in absurd grind
+]
+
+pub first_four : (most so_far : ℕ) (report : List ℕ) → number most so_far (take most report) ≡ number most so_far report
+first_four zero so_far report = refl
+first_four (suc most) so_far [] = refl
+first_four (suc most) so_far (byte ∷ rest) = grind (first_four most (so_far * 10 + (byte - 48)) rest)
+
+length_after : (bytes : List ℕ) → length (after_end bytes) ≤ length bytes
+length_after [] = omega
+length_after (byte ∷ rest) = grind (length_after rest)
+
+length_drop : (count : ℕ) (bytes : List ℕ) → length (drop count bytes) ≤ length bytes
+length_drop zero bytes = omega
+length_drop (suc count) [] = omega
+length_drop (suc count) (byte ∷ rest) = grind (length_drop count rest)
+
+-- A report takes at least its ESC, so a row of them ends.
+pub takes_some : (bytes rest : List ℕ) → Begins bytes rest → length rest < length bytes
+takes_some bytes rest begins =
+    let (more, is) = escapes bytes rest begins in
+    elim begins [
+      | inl (report, is_one, whole) ↦
+        let (tail, starts) = escapes report [] (inl (report, is_one, sym (append-nil report))) in
+        grind (length-append)
+      | inr (cut, empty) ↦ grind
+    ]
+
+pub begins_as : (bytes same rest left : List ℕ) → bytes ≡ same → left ≡ rest → Begins same left → Begins bytes rest
+begins_as bytes same rest left is left_is begins =
+    subst (λ it. Begins it rest) (sym is) (subst (λ it. Begins same it) left_is begins)

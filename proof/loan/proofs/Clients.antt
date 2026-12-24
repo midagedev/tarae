@@ -1,0 +1,33 @@
+-- The numbers of those who follow the output.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.alloc.specs.Vec use Retains
+from Rattle.loan.specs use AllUpTo, has_client, without
+from RattleGenerated.Prelude use Bool, List, [], cond, eqb, false, not, refl, true, ⊤, ◌++◌, ◌∷◌, ◌≡◌
+from RattleOwnership.References use RefValue
+from std.Logic use Lift
+
+pub is_new : (most number : ℕ) (clients : List (ℕ × ⊤)) → AllUpTo most clients → most < number → has_client number clients ≡ false
+is_new most number [] all more = refl
+is_new most number (client ∷ rest) (here, all) more = grind (is_new most number rest all more)
+
+pub with_new : (most number : ℕ) (one : ⊤) (clients : List (ℕ × ⊤)) → AllUpTo most clients → most ≤ number
+    → AllUpTo number (clients ++ (number, one) ∷ [])
+with_new most number one [] all more = (omega, tt)
+with_new most number one (client ∷ rest) (here, all) more = (omega (here, more), with_new most number one rest all more)
+
+pub fewer : (most number : ℕ) (clients : List (ℕ × ⊤)) → AllUpTo most clients → AllUpTo most (without number clients)
+fewer most number [] all = tt
+fewer most number (client ∷ rest) (here, all) = grind (fewer most number rest all, here)
+
+-- What `retain` keeps, if its closure keeps all but this number and stays as it is.
+pub kept_without {𝓁} : {S : Type 0} {gives : S → RefValue (ℕ × ⊤) → Bool → S → Type 𝓁} (state : S) (clients kept : List (ℕ × ⊤))
+    → Retains gives state clients kept
+    → (number : S → ℕ)
+    → ((before after : S) (it : RefValue (ℕ × ⊤)) (stays : Bool) → gives before it stays after
+        → (stays ≡ not (eqb it.now.0 (number before))) × (after ≡ before))
+    → kept ≡ without (number state) clients
+kept_without state [] kept nothing number says = nothing.lower
+kept_without state (client ∷ rest) kept (stays, next, later, given, more, whole) number says =
+    let (answer, same) = says state next (record { now = client }) stays given in
+    let then = kept_without next rest later more number says in
+    grind only (answer, same, then, whole)
