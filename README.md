@@ -63,10 +63,10 @@ reconnected.
 
 ## Install
 
-Not released yet. macOS and Linux, Rust 1.93:
+macOS and Linux, Rust 1.93:
 
 ```sh
-cargo install --locked --git https://github.com/midagedev/tarae tarae
+cargo install --locked tarae
 ```
 
 [`skills/tarae/SKILL.md`](skills/tarae/SKILL.md) teaches an agent to drive other agents with it.

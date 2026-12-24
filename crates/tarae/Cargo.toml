@@ -1,19 +1,22 @@
 [package]
 name = "tarae"
-version = "0.0.0"
+version.workspace = true
 description = "Keeps terminal programs alive and lets other programs talk to them"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-publish = false
+repository.workspace = true
+readme = "../../README.md"
+keywords = ["terminal", "pty", "tmux", "agent", "session"]
+categories = ["command-line-utilities"]
 
 [features]
 # For a build with Rattle, whose library has functions that rustc's doesn't. rustc can't compile it.
 rattle = []
 
 [dependencies]
-tarae-ring = { path = "../tarae-ring" }
-tarae-vt = { path = "../tarae-vt" }
+tarae-ring = { path = "../tarae-ring", version = "0.1.0" }
+tarae-vt = { path = "../tarae-vt", version = "0.1.0" }
 
 [dev-dependencies]
 # What `sys/c.rs` and `json.rs` are compared with. MIT OR Apache-2.0, all three.

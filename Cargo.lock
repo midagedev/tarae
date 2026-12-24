@@ -408,7 +408,7 @@ dependencies = [
 
 [[package]]
 name = "tarae"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "libc",
  "proptest",
@@ -419,7 +419,7 @@ dependencies = [
 
 [[package]]
 name = "tarae-bench"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "libc",
  "serde_json",
@@ -429,7 +429,7 @@ dependencies = [
 
 [[package]]
 name = "tarae-ring"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "libc",
  "proptest",
@@ -437,7 +437,7 @@ dependencies = [
 
 [[package]]
 name = "tarae-vt"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "proptest",
  "yeoul",
@@ -605,7 +605,8 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 [[package]]
 name = "yeoul"
 version = "0.1.0"
-source = "git+https://github.com/midagedev/yeoul?rev=b6e6efca24ed56f6cb0a415e0c8b6fa61955e941#b6e6efca24ed56f6cb0a415e0c8b6fa61955e941"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77073bfc59e1f8656bbfaf23cf22632253f1303dda267c4761313148acb06bee"
 
 [[package]]
 name = "zmij"

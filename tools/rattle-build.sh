@@ -21,14 +21,15 @@ library=core,os,access,heap,global,alloc,std
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# The engine, at the commit that Cargo.lock has.
-source=$(sed -n 's/^source = "git+\(.*yeoul\)?rev=[0-9a-f]*#\([0-9a-f]*\)"/\1 \2/p' "$here/Cargo.lock")
-yeoul=$here/target/yeoul-${source#* }
+# The engine, as Cargo.lock has it.
+read -r engine sum < <(awk -F'"' '/^name = "yeoul"/ { in_it = 1 } in_it && /^version/ { v = $2 } in_it && /^checksum/ { print v, $2; exit }' "$here/Cargo.lock")
+yeoul=$here/target/yeoul-$engine
 if [ ! -d "$yeoul" ]; then
-  git clone --quiet "${source% *}" "$work/yeoul"
-  git -C "$work/yeoul" checkout --quiet "${source#* }"
+  curl -fsSL --retry 3 "https://static.crates.io/crates/yeoul/yeoul-$engine.crate" -o "$work/yeoul.crate"
+  echo "$sum  $work/yeoul.crate" | sha256sum -c --quiet
+  tar xzf "$work/yeoul.crate" -C "$work"
   mkdir -p "$here/target"
-  mv "$work/yeoul" "$yeoul"
+  mv "$work/yeoul-$engine" "$yeoul"
 fi
 
 rattle() { "$home/bin/rattle" "$@"; }

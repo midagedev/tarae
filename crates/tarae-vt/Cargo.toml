@@ -6,10 +6,12 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+keywords = ["terminal", "vt", "ansi", "agent"]
+categories = ["emulators"]
 
 [dependencies]
 # MIT AND Unicode-3.0. The emulator core: grid, scrollback, reflow, modes. It has no dependencies.
-yeoul = { git = "https://github.com/midagedev/yeoul", rev = "b6e6efca24ed56f6cb0a415e0c8b6fa61955e941" }
+yeoul = "0.1.0"
 
 [dev-dependencies]
 # proptest: MIT OR Apache-2.0. Random terminal programs with shrinking, for the snapshot round-trip and the
