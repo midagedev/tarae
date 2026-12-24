@@ -1,0 +1,60 @@
+-- What a swap of the next kept item to the end of the kept ones does, and what one question adds.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.alloc.specs.Vec use Retains
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, written_next
+from RattleGenerated.Prelude use
+    Bool, List, Some, [], cond, drop, false, inl, inr, length, refl, take, true, ◌++◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from RattleOwnership.References use RefValue
+from native.List use drop-drop, drop-set_of_lt, get_elem?, length-set, set, take-set_of_le
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev pub swapped : {A : Type 0} → List A → (count at : ℕ) (x y : A) → List A
+swapped items count at x y = set (set items count y) at x
+
+mod _ {A : Type 0} (items : List A) (count at : ℕ) (x y : A) where
+  pub same_length : length (swapped items count at x y) ≡ length items
+  same_length = length-set (set items count y) at x ∙ length-set items count y
+
+  pub rest_stays : count ≤ at → drop (at + 1) (swapped items count at x y) ≡ drop (at + 1) items
+  rest_stays before =
+      drop-set_of_lt (at + 1) (set items count y) at x omega ∙ drop-set_of_lt (at + 1) items count y omega
+
+  pub one_more : count ≤ at → at < length items → get_elem? items count ≡ Some x → get_elem? items at ≡ Some y
+      → take (count + 1) (swapped items count at x y) ≡ take count items ++ y ∷ []
+  one_more before inside at_count at_at =
+      let cases : (count < at) ⊎ (count ≡ at) = omega in
+      elim cases [
+        | inl less ↦ take-set_of_le (count + 1) (set items count y) at x omega ∙ written_next items count y omega
+        | inr same ↦
+          let one : x ≡ y = grind only (same, at_count, at_at) in
+          let inside_too : count < length (set items count y) = omega (length-set items count y) in
+          ap (λ n. take (count + 1) (set (set items count y) n x)) (sym same)
+            ∙ written_next (set items count y) count x inside_too
+            ∙ ap (λ it. it ++ x ∷ []) (take-set_of_le count items count y omega)
+            ∙ ap (λ it. take count items ++ it ∷ []) one
+      ]
+
+pub first_left : {A : Type 0} (all items : List A) (at : ℕ) (x : A) → drop at items ≡ drop at all → get_elem? items at ≡ Some x
+    → (drop (at + 1) items ≡ drop (at + 1) all) × (drop at all ≡ x ∷ drop (at + 1) all)
+first_left all items at x rest is =
+    let later = sym (drop-drop 1 at items) ∙ ap (drop 1) rest ∙ drop-drop 1 at all in
+    (later, sym rest ∙ drop_next items at is ∙ ap (λ it. x ∷ it) later)
+
+mod _ {𝓁} {State A : Type 0} (gives : State → RefValue A → Bool → State → Type 𝓁) (start : State) (all : List A) where
+  -- `front` was kept so far, and the closure is in `state` when it is asked about `rest`.
+  abbrev pub SoFar : State → (front rest : List A) → Type 𝓁
+  SoFar state front rest = (later : List A) → Retains gives state rest later → Retains gives start all (front ++ later)
+
+  pub kept_one : (state next : State) (front rest : List A) (x : A) → SoFar state front (x ∷ rest)
+      → gives state (record { now = x }) true next → SoFar next (front ++ x ∷ []) rest
+  kept_one state next front rest x so_far given later more =
+      subst (Retains gives start all) (sym (append_assoc front (x ∷ []) later))
+        (so_far (x ∷ later) (true, next, later, given, more, refl))
+
+  pub dropped_one : (state next : State) (front rest : List A) (x : A) → SoFar state front (x ∷ rest)
+      → gives state (record { now = x }) false next → SoFar next front rest
+  dropped_one state next front rest x so_far given later more = so_far later (false, next, later, given, more, refl)
+
+  pub asked_all : (state : State) (front : List A) → SoFar state front [] → Retains gives start all front
+  asked_all state front so_far = subst (Retains gives start all) (append-nil front) (so_far [] (record { lower = refl }))

@@ -3,6 +3,9 @@
 #![total]
 #![targets("aarch64-macos", "x86_64-linux")]
 
+// shared grow
+// shared keep
+
 use std::ffi::OsString;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
@@ -76,7 +79,7 @@ fn is_kept(pair: &[u8]) -> bool
     ensures { result ≡ specs.is_kept pair.now }
 // body tarae/src/wire.rs
 
-fn put(bytes: &[u8], out: &mut Vec<u8>)
+fn put_block(bytes: &[u8], out: &mut Vec<u8>)
     requires { length bytes.now < 2 ^ 32 }
     ensures { out.new ≡ out.old ++ specs.block bytes.now }
 // body tarae/src/wire.rs

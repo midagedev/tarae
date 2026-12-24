@@ -1,0 +1,19 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌≤◌
+from Rattle.alloc.specs.Vec use Retains
+from Rattle.lists.crate.given use lists-keep-given
+from RattleGenerated.Prelude use List, drop, length, take, ◌++◌, ◌≡◌
+
+-- The first `count` items were kept, and those from `at` on are where they were. What is between them was dropped.
+abbrev pub lists-keep {𝓁} : (g : _) → lists-keep-given {𝓁, _} g
+lists-keep g = record {
+  loop-at = λ now.
+      (now.count ≤ now.at) × (now.at-end ≡ length now.args.items.old)
+      × (length now.items.old ≡ length now.args.items.old)
+      × (drop now.at now.items.old ≡ drop now.at now.args.items.old)
+      × ((later : List g.T.Value)
+          → Retains g.impl-FnMut-FnMut.post now.is_kept (drop now.at now.args.items.old) later
+          → Retains g.impl-FnMut-FnMut.post now.args.is_kept now.args.items.old (take now.count now.items.old ++ later));
+}

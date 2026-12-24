@@ -215,9 +215,9 @@ impl Spec {
         out.extend_from_slice(&self.checkpoint_bytes.to_le_bytes());
         out.extend_from_slice(&self.cols.to_le_bytes());
         out.extend_from_slice(&self.rows.to_le_bytes());
-        put(self.socket.as_path().as_os_str().as_bytes(), &mut out);
-        put(self.ring.as_os_str().as_bytes(), &mut out);
-        put(self.cwd.as_path().as_os_str().as_bytes(), &mut out);
+        put_block(self.socket.as_path().as_os_str().as_bytes(), &mut out);
+        put_block(self.ring.as_os_str().as_bytes(), &mut out);
+        put_block(self.cwd.as_path().as_os_str().as_bytes(), &mut out);
         put_list(&self.argv, &mut out);
         put_list(&self.env, &mut out);
         out
@@ -268,16 +268,16 @@ fn is_kept(pair: &[u8]) -> bool {
 }
 
 /// Bytes with their length before them.
-fn put(bytes: &[u8], out: &mut Vec<u8>) {
+fn put_block(bytes: &[u8], out: &mut Vec<u8>) {
     out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
     out.extend_from_slice(bytes);
 }
 
-/// The number of items, with its length before it as [`put`] writes it, and the items.
+/// The number of items, with its length before it as [`put_block`] writes it, and the items.
 fn put_list(items: &[OsString], out: &mut Vec<u8>) {
-    put(&(items.len() as u32).to_le_bytes(), out);
+    put_block(&(items.len() as u32).to_le_bytes(), out);
     for item in items {
-        put(item.as_os_str().as_bytes(), out);
+        put_block(item.as_os_str().as_bytes(), out);
     }
 }
 

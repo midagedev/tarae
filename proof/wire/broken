@@ -1,6 +1,6 @@
 # FUNCTION: FROM @@ TO, one place of the code and what comes instead. tools/prove.py --broken expects a refusal.
 frame: payload.len() as u32 @@ out.len() as u32
-frame: out.push(kind); @@ out.push(0);
+frame: out.put(kind); @@ out.put(0);
 frame: debug_assert!(payload.len() <= FRAME_MAX); @@ debug_assert!(payload.len() < FRAME_MAX);
 parse: buf.len() < FRAME_HEADER @@ buf.len() < FRAME_HEADER - 1
 parse: len > FRAME_MAX @@ len >= FRAME_MAX
@@ -15,15 +15,15 @@ decode: ring_is_file != 0, @@ ring_is_file == 0,
 decode: env, @@ env: Vec::new(),
 decode: version != SPEC_VERSION @@ version == SPEC_VERSION
 decode: checkpoint_bytes, @@ checkpoint_bytes: ring_bytes,
-put: (bytes.len() as u32) @@ (bytes.len() as u32 + 1)
-put: out.extend_from_slice(bytes); @@ out.extend_from_slice(&[]);
+put_block: (bytes.len() as u32) @@ (bytes.len() as u32 + 1)
+put_block: out.extend_from_slice(bytes); @@ out.extend_from_slice(&[]);
 put_list: items.len() as u32 @@ items.len() as u8 as u32
 array: self.bytes = rest; @@
 block: self.bytes = rest; @@
 block: split_at_checked(len)? @@ split_at_checked(len + 1)?
 list: count > self.bytes.len() / 4 @@ count > self.bytes.len() / 5
 list: 0..count @@ 1..count
-forget_environment: self.env.retain( @@ self.argv.retain(
+forget_environment: &mut self.env, @@ &mut self.argv,
 forget_environment: is_kept(pair @@ !is_kept(pair
 forget_environment: self.env.len() < before @@ self.env.len() <= before
 is_kept: != b'=' @@ != b':'

@@ -1,0 +1,8 @@
+# FUNCTION: FROM @@ TO, one place of the code and what comes instead. tools/prove.py --broken expects a refusal.
+keep: && is_kept(item) @@ && !is_kept(item)
+keep: items.truncate(count); @@ items.truncate(count + 1);
+keep: swap(items, count, at); @@ swap(items, at, at);
+keep: 0..items.len() @@ 1..items.len()
+keep: let mut count = 0; @@ let mut count = 1;
+swap: a + 1 @@ b + 1
+swap: items.swap(a, b); @@ items.swap(a, a);

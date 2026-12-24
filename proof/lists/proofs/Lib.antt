@@ -1,0 +1,92 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Swapping
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.alloc.specs.Vec use Retains
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Sequences.Slice use Gets
+from Rattle.lists.crate.needs use lists-keep-loop-at-preserved-goal, lists-keep-returns-goal
+from Rattle.lists.crate.proofs.Swapping use
+    SoFar, asked_all, dropped_one, first_left, kept_one, one_more, rest_stays, same_length, swapped
+from RattleGenerated.Prelude use List, Some, [], drop, false, inl, inr, length, take, true, ◌%◌, ◌++◌, ◌∷◌, ◌≡◌
+from RattleLanguage.Target use address_space
+from native.List use drop_of_length-le, get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto)
+
+pub lists-keep-loop-at-preserved {𝓁} : lists-keep-loop-at-preserved-goal {𝓁}
+lists-keep-loop-at-preserved g known =
+    let gives = g.impl-FnMut-FnMut.post in
+    let start = known.args.is_kept in
+    let all = known.args.items.old in
+    let items = known.loop-at.items in
+    let at = known.loop-at.at in
+    let count = known.loop-at.count in
+    let before = known.loop-at.is_kept in
+    let now = known.after-match-get in
+    let next = at + 1 in
+    let (behind, ends, long, rest, so_far) = known.loop-at.invariant in
+    let lent = known.deref.result.now in
+    let same : lent ≡ items = known.deref.ensures.value in
+    let inside : at < length items = grind only (long, known.len.ensures.value, known.loop-at-test.is) in
+    let Answer = Gets (at < length lent) (λ it. get_elem? lent at ≡ Some it.now) in
+    let no_wrap : next % address_space known.target ≡ next = grind only (known.ranges-loop-at.at, known.loop-at-test.is, known.len.range) in
+    let P = λ (n : ℕ). (now.count ≤ n) × (known.len.result ≡ length all)
+      × (length now.items ≡ length all) × (drop n now.items ≡ drop n all)
+      × SoFar gives start all now.is_kept (take now.count now.items) (drop n all) in
+    subst P (sym no_wrap) (elim now.branch [
+      | inl way ↦
+        let item = way.in-Some.field-0 in
+        let is = subst (λ it. get_elem? it at ≡ Some item.now) same (subst Answer way.in-Some.is known.get.ensures.value).1 in
+        let (later, asked_of) = first_left all items at item.now rest is in
+        let (x, y, x_lent, y_lent, new) = way.swap-count.ensures.swaps in
+        let back : way.deref_mut.result.old ≡ items = way.deref_mut.ensures.before in
+        let at_count = subst (λ it. get_elem? it count ≡ Some x) back x_lent in
+        let at_at = subst (λ it. get_elem? it at ≡ Some y) back y_lent in
+        let one : y ≡ item.now = grind only (at_at, is) in
+        let items_now : now.items ≡ swapped items count at x y =
+          way.items-is ∙ sym way.deref_mut.ensures.after ∙ new ∙ ap (λ it. swapped it count at x y) back in
+        let count_now : now.count ≡ count + 1 = way.count-is ∙ way.swap-count.ensures.next in
+        let front : take now.count now.items ≡ take count items ++ item.now ∷ [] =
+          ap (λ n. take n now.items) count_now ∙ ap (take (count + 1)) items_now
+            ∙ one_more items count at x y behind inside at_count at_at ∙ ap (λ it. take count items ++ it ∷ []) one in
+        let kept = kept_one gives start all before way.borrow-is_kept.new (take count items) (drop next all) item.now
+          (subst (SoFar gives start all before (take count items)) asked_of so_far)
+          (subst (λ it. gives before item it way.borrow-is_kept.new) way.if-is_kept.is way.is_kept.ensures.value) in
+        (omega (count_now, behind), ends,
+          ap length items_now ∙ same_length items count at x y ∙ long,
+          ap (drop next) items_now ∙ rest_stays items count at x y behind ∙ later,
+          subst (λ it. SoFar gives start all it (take now.count now.items) (drop next all)) (sym way.is_kept-is)
+            (subst (λ it. SoFar gives start all way.borrow-is_kept.new it (drop next all)) (sym front) kept))
+      | inr way ↦
+        let front : take now.count now.items ≡ take count items =
+          ap (λ n. take n now.items) way.count-is ∙ ap (take count) way.items-is in
+        elim way.not-in-Some.branch [
+          | inl none ↦
+            absurd ((subst Answer none.in-None.is known.get.ensures.value) (subst (λ it. at < length it) (sym same) inside))
+          | inr some ↦
+            let item = some.in-Some.field-0 in
+            let is = subst (λ it. get_elem? it at ≡ Some item.now) same (subst Answer some.in-Some.is known.get.ensures.value).1 in
+            let (later, asked_of) = first_left all items at item.now rest is in
+            let kept = dropped_one gives start all before some.borrow-is_kept.new (take count items) (drop next all) item.now
+              (subst (SoFar gives start all before (take count items)) asked_of so_far)
+              (subst (λ it. gives before item it some.borrow-is_kept.new) some.if-is_kept.is some.is_kept.ensures.value) in
+            (omega (way.count-is, behind), ends, ap length way.items-is ∙ long, ap (drop next) way.items-is ∙ later,
+              subst (λ it. SoFar gives start all it (take now.count now.items) (drop next all)) (sym (way.is_kept-is ∙ some.is_kept-is))
+                (subst (λ it. SoFar gives start all some.borrow-is_kept.new it (drop next all)) (sym front) kept))
+        ]
+    ])
+
+pub lists-keep-returns {𝓁} : lists-keep-returns-goal {𝓁}
+lists-keep-returns g known =
+    let gives = g.impl-FnMut-FnMut.post in
+    let all = known.args.items.old in
+    let (_, ends, _, _, so_far) = known.loop-at.invariant in
+    let past : length all ≤ known.loop-at.at = grind only (ends, known.loop-at-test.is) in
+    let kept = take known.loop-at.count known.loop-at.items in
+    let asked = subst (λ it. SoFar gives known.args.is_kept all known.loop-at.is_kept kept it) (drop_of_length-le all past) so_far in
+    subst (λ it. Retains gives known.args.is_kept all it) (sym known.truncate.ensures.keeps)
+      (asked_all gives known.args.is_kept all known.loop-at.is_kept kept asked)

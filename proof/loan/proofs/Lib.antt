@@ -29,17 +29,17 @@ pub impl-Loan-joins-returns-clause-numbered {𝓁} : impl-Loan-joins-returns-cla
 impl-Loan-joins-returns-clause-numbered known =
     let old = known.args.self.old in
     let all = with_new old.next (old.next + 1) known.clone.result old.clients known.requires.numbered omega in
-    grind only (all, known.push.ensures.value, known.end-self)
+    grind only (all, known.put.ensures.value, known.end-self)
 
 pub impl-Loan-leaves-returns-clause-loan {𝓁} : impl-Loan-leaves-returns-clause-loan-goal {𝓁}
 impl-Loan-leaves-returns-clause-loan known =
-    let without_it = kept_without {gives = impl-Loan-leaves-closure-1-FnMut-call_mut-post _} _ _ _ known.retain.ensures.value in
+    let without_it = kept_without {gives = impl-Loan-leaves-closure-1-FnMut-call_mut-post _} _ _ _ known.keep.ensures.value in
     let kept = without_it (λ it. it.client.now) (λ before after it stays given. grind) in
     grind only (kept, known.end-self)
 
 pub impl-Loan-leaves-returns-clause-numbered {𝓁} : impl-Loan-leaves-returns-clause-numbered-goal {𝓁}
 impl-Loan-leaves-returns-clause-numbered known all =
-    let without_it = kept_without {gives = impl-Loan-leaves-closure-1-FnMut-call_mut-post _} _ _ _ known.retain.ensures.value in
+    let without_it = kept_without {gives = impl-Loan-leaves-closure-1-FnMut-call_mut-post _} _ _ _ known.keep.ensures.value in
     let kept = without_it (λ it. it.client.now) (λ before after it stays given. grind) in
     let still = fewer known.args.self.old.next known.args.client known.args.self.old.clients all in
     grind only (kept, still, known.end-self)

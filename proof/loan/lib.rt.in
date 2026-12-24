@@ -3,6 +3,9 @@
 #![total]
 #![targets("aarch64-macos", "x86_64-linux")]
 
+// shared grow
+// shared keep
+
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 

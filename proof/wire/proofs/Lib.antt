@@ -17,7 +17,7 @@ from Rattle.wire.crate.needs use impl-Inbox-next-returns-clause-gives-goal, impl
     is_kept-returns-then-eq-goal, is_kept-returns-goal, impl-Rest-a-array-returns-goal, impl-Rest-a-block-returns-goal,
     impl-Spec-decode-returns-in_err-block-2-goal, impl-Spec-decode-returns-in_err-block-3-goal,
     impl-Spec-decode-returns-in_err-argv-goal, impl-Spec-decode-returns-in_err-env-goal, impl-Spec-decode-returns-goal,
-    parse-returns-clause-sound-goal, parse-returns-clause-whole-goal, put-returns-goal, put_list-returns-goal,
+    parse-returns-clause-sound-goal, parse-returns-clause-whole-goal, put_block-returns-goal, put_list-returns-goal,
     impl-Rest-a-list-returns-in_err-block-goal, impl-Rest-a-list-returns-in_err-count-goal,
     impl-Rest-a-list-returns-then-count-len-goal, impl-Rest-a-list-loop-self-init-goal,
     impl-Rest-a-list-returns-in_err-block-2-goal, impl-Rest-a-list-loop-self-preserved-goal, impl-Rest-a-list-returns-goal
@@ -78,8 +78,8 @@ parse-returns-clause-whole known kind payload rest fits is =
 
 -- ---- The bytes of a spec
 
-pub put-returns {𝓁} : put-returns-goal {𝓁}
-put-returns known =
+pub put_block-returns {𝓁} : put_block-returns-goal {𝓁}
+put_block-returns known =
     equal_appends known.extend_from_slice-2.ensures.value
       ∙ ap (λ it. it ++ known.args.bytes.now) (equal_appends known.extend_from_slice.ensures.value 
         ∙ ap (λ it. known.args.out.old ++ it) (known.to_le_bytes.ensures.value ∙ ap (little_endian 4) known.len.ensures.value))
@@ -266,8 +266,8 @@ impl-Rest-a-list-loop-self-preserved known items rest fits small is =
       given _ _ _ _ _ (known.block-2.ensures.value item (blocks more ++ rest) item_fits front) known.in_ok-block-2.is in
     let value : known.from_vec.result ≡ item =
       known.from_vec.ensures.value ∙ equal_clones _ _ known.to_vec.ensures.value ∙ item_is in
-    let pushed = known.push.ensures.value ∙ ap (λ it. known.loop-self.items ++ it ∷ []) value in
-    let whole : items ≡ known.borrow-push.new ++ more =
+    let pushed = known.put.ensures.value ∙ ap (λ it. known.loop-self.items ++ it ∷ []) value in
+    let whole : items ≡ known.borrow-put.new ++ more =
       whole ∙ ap (λ it. known.loop-self.items ++ it) left_is ∙ sym (append_assoc known.loop-self.items (item ∷ []) more)
         ∙ ap (λ it. it ++ more) (sym pushed) in
     let longer : length left ≡ suc (length more) = ap length left_is in
@@ -294,7 +294,7 @@ impl-Rest-a-list-returns known items rest fits small is =
 
 pub impl-Spec-forget_environment-returns-clause-forgets {𝓁} : impl-Spec-forget_environment-returns-clause-forgets-goal {𝓁}
 impl-Spec-forget_environment-returns-clause-forgets known =
-    let retained_so = known.retain.ensures.value in
+    let retained_so = known.keep.ensures.value in
     let kept = retained_by (impl-Spec-forget_environment-closure-1-FnMut-call_mut-post (record {})) _ _ _ retained_so (λ state next pair answer gave. grind_qf only gave) in
     known.end-self ∙ ap (λ env. record known.args.self.old { env = env }) kept
 

@@ -1,0 +1,14 @@
+mod lists {
+    ghost { from Rattle.alloc.specs.Vec use Retains };
+    ghost { from Rattle.core.specs.Sequences.Slice use Swaps };
+
+    pub fn keep<T: Drop>(items: &mut Vec<T>, mut is_kept: impl FnMut(&T) -> bool + Unconditional + Drop)
+        ensures { Retains impl-FnMut-FnMut.post is_kept items.old items.new }
+    // body tarae-vt/src/lists.rs in lists, or { items.retain(is_kept); }
+
+    fn swap<T>(items: &mut [T], a: usize, b: usize) -> usize
+        requires { a < length items.old × b < length items.old }
+        ensures swaps { Swaps items a b }
+        ensures next { result ≡ a + 1 }
+    // body tarae-vt/src/lists.rs in lists, or { items.swap(a, b); a + 1 }
+}

@@ -40,7 +40,9 @@ fn places(len: usize, order: &mut dyn FnMut(usize, usize) -> Ordering) -> Vec<us
 pub fn keep<T>(items: &mut Vec<T>, mut is_kept: impl FnMut(&T) -> bool) {
     let mut count = 0;
     for at in 0..items.len() {
-        if items.get(at).is_some_and(&mut is_kept) {
+        if let Some(item) = items.get(at)
+            && is_kept(item)
+        {
             count = swap(items, count, at);
         }
     }

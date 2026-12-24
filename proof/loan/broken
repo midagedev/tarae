@@ -1,7 +1,7 @@
 # FUNCTION: FROM @@ TO, one place of the code and what comes instead. tools/prove.py --broken expects a refusal.
 dark_report: if dark { @@ if !dark {
 joins: self.next += 1; @@ self.next += 0;
-joins: self.clients.push((self.next, @@ self.clients.push((self.turn,
+joins: self.clients.put((self.next, @@ self.clients.put((self.turn,
 leaves: *it != client @@ *it == client
 leaves: *it != client @@ *it < client
 whose: (None, _) => whose::HOME @@ (None, _) => whose::LENT
