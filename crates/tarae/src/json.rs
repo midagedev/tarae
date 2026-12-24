@@ -3,11 +3,12 @@
 //! Objects are kept and written in the order of their keys. Integers from `i64::MIN` to `u64::MAX` are exact;
 //! other numbers are `f64`. The tests hold it against `serde_json`.
 
-use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 use std::io::{self, Write as _};
 use std::ops::{Index, IndexMut};
 use std::os::unix::net::UnixStream;
+
+use tarae_vt::table::Table;
 
 /// How deep arrays and objects may nest. The parser recurses, and a request is any program's to write.
 const MAX_DEPTH: usize = 127;
@@ -29,7 +30,7 @@ pub enum Value {
     Number(Number),
     String(String),
     Array(Vec<Value>),
-    Object(BTreeMap<String, Value>),
+    Object(Table<String, Value>),
 }
 
 /// `json!({"key": value, …})` is an object, `json!(value)` a value: of anything [`Value`] is `From`.
@@ -47,7 +48,7 @@ static NULL: Value = Value::Null;
 
 impl Value {
     pub fn object<const N: usize>(entries: [(&str, Value); N]) -> Value {
-        let mut object = BTreeMap::new();
+        let mut object = Table::new();
         for (key, value) in entries {
             object.insert(key.to_owned(), value);
         }
@@ -120,10 +121,10 @@ impl Index<&str> for Value {
 impl IndexMut<&str> for Value {
     fn index_mut(&mut self, key: &str) -> &mut Value {
         if self.is_null() {
-            *self = Value::Object(BTreeMap::new());
+            *self = Value::Object(Table::new());
         }
         match self {
-            Value::Object(object) => object.entry(key.to_owned()).or_default(),
+            Value::Object(object) => object.of(key.to_owned()),
             _ => panic!("no object to put {key:?} in"),
         }
     }
@@ -407,7 +408,7 @@ impl Parser<'_> {
     /// Of entries with the same key the last one counts.
     fn object(&mut self, depth: usize) -> Parsed<Value> {
         self.at += 1;
-        let mut object = BTreeMap::new();
+        let mut object = Table::new();
         self.space();
         if self.eat(b'}') {
             return Ok(Value::Object(object));
@@ -665,7 +666,8 @@ mod tests {
         leaf.prop_recursive(5, 40, 6, |inner| {
             prop_oneof![
                 prop::collection::vec(inner.clone(), 0..6).prop_map(Value::Array),
-                prop::collection::btree_map(string(), inner, 0..6).prop_map(Value::Object),
+                prop::collection::btree_map(string(), inner, 0..6)
+                    .prop_map(|it| Value::Object(it.into_iter().collect())),
             ]
         })
     }

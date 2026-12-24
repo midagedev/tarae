@@ -339,7 +339,7 @@ fn records_are_capped_and_the_least_recently_updated_goes() {
 #[test]
 fn a_report_replaces_its_record_whole() {
     let status = after(&["state=working:progress=10:msg=aGk=", "state=working"]);
-    let root = &status.tasks[""];
+    let root = status.tasks.get("").unwrap();
     assert_eq!((root.progress, root.message.as_deref()), (None, None));
 }
 

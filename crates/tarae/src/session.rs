@@ -4,7 +4,6 @@
 //! rebuilt at any time, which is what lets the daemon crash or be upgraded under running programs.
 
 use std::cell::Cell;
-use std::collections::HashSet;
 use std::io;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
@@ -127,7 +126,7 @@ struct State {
     ended: bool,
     /// The program's helpers: descendants that were alive before a prompt was submitted, and so say nothing
     /// about whether a turn is running.
-    baseline: Option<HashSet<i32>>,
+    baseline: Option<Vec<i32>>,
     /// Counts what was put into the program, from anyone.
     inputs: u64,
     /// Counts what the daemon was told about the session: reports and labels.
@@ -583,16 +582,16 @@ impl Session {
         sys::release_kept();
     }
 
-    fn descendant_pids(&self) -> HashSet<i32> {
+    fn descendant_pids(&self) -> Vec<i32> {
         self.pids_among(&Processes::now())
     }
 
-    fn pids_among(&self, processes: &Processes) -> HashSet<i32> {
+    fn pids_among(&self, processes: &Processes) -> Vec<i32> {
         match self.reader.child() {
             ChildState::Running { pid } => {
                 processes.below(pid as i32).iter().map(|p| p.pid).collect()
             }
-            _ => HashSet::new(),
+            _ => Vec::new(),
         }
     }
 
@@ -633,10 +632,9 @@ impl Session {
         let said = state.term.status();
         let stated = said.source != StatusSource::None && said.state != SessionState::Unknown;
         if count || !stated {
-            let empty = HashSet::new();
-            let baseline = state.baseline.as_ref().unwrap_or(&empty);
+            let baseline = state.baseline.as_deref().unwrap_or(&[]);
             let running = self.pids_among(processes.get_or_insert_with(Processes::now));
-            status.busy_children = running.difference(baseline).count();
+            status.busy_children = running.iter().filter(|pid| !baseline.contains(pid)).count();
             if status.busy_children > 0 {
                 state.last_busy.set(Instant::now());
             }
@@ -1264,9 +1262,8 @@ impl Session {
             }
             if self
                 .descendant_pids()
-                .difference(&baseline)
-                .next()
-                .is_some()
+                .iter()
+                .any(|pid| !baseline.contains(pid))
             {
                 return Some("children");
             }
