@@ -1,0 +1,18 @@
+# FUNCTION: FROM @@ TO, one place of the code and what comes instead. tools/prove.py --broken expects a refusal.
+letter: bits & 63 @@ bits & 31
+letter: 0123456789+/ @@ 0123456789-_
+to_base64: u32::from(*c) @@ u32::from(*b)
+to_base64: bits >> 12 @@ bits >> 11
+to_base64: push_str("==") @@ push_str("=")
+to_base64: u32::from(*a) << 4 @@ u32::from(*a) << 6
+to_base64: bits << 2 @@ bits
+to_base64: out.push('='); @@ 
+base64: text.len() - data.len() > 2 @@ data.len() - data.len() > 2
+base64: data.len() % 4 == 1 @@ data.len() % 2 == 1
+base64: byte - b'a' + 26 @@ byte - b'a' + 27
+base64: b'/' => 63 @@ b'_' => 63
+base64: bits -= 8; @@ bits -= 7;
+base64: (acc << 6) @@ (acc << 5)
+text_field: value.len() > max_encoded @@ value.len() >= max_encoded
+text_field: text.len() > max_decoded @@ value.len() > max_decoded
+text_field: char::is_control @@ char::is_whitespace

@@ -1,0 +1,37 @@
+-- Looking for control characters among the characters and among the bytes is the same.
+from Prim.Native.Nat use suc, zero
+from Rattle.base64.specs use is_plain
+from Rattle.core.specs.Text.Char use is_control
+from Rattle.core.specs.Text.Utf8 use IsFirst, IsScalar, Takes, IsUtf8, encode
+from Rattle.core.specs.Lemmas.Text.Str use test_out
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.core.specs.Traits.Iterator use Lifted, Runs, Turn, begins, turns
+from RattleGenerated.Prelude use Bool, List, None, Some, [], false, not, refl, true, ℕ, ◌&&◌, ◌++◌, ◌∷◌, ◌≡◌, ⊤
+from std.Path use ap, sym, ◌∙◌
+
+pub first_plain : (c : ℕ) (rest : List ℕ) → IsScalar c → is_plain (encode c ++ rest) ≡ (not (is_control c) && is_plain rest)
+first_plain c rest scalar = grind only scalar
+
+-- The characters that were passed had none.
+pub passed {ℓ} : {F : Type 0} {turn : Turn {ℓ} F ⊤ ℕ} {source : List ℕ} {start : F}
+    {rest : List ℕ} {f : F} {kept : ⊤}
+    → Runs (Lifted (Takes IsFirst)) turn source start tt rest f kept
+    → ((f : F) (kept : ⊤) (c : ℕ) (next : ⊤) (g : F) → turn f kept c next g → is_control c ≡ false)
+    → is_plain rest ≡ is_plain source
+passed begins says = refl
+passed (turns rest f kept c after g next earlier gave turned) says =
+    sym (ap is_plain gave.lower.1 ∙ first_plain c after gave.lower.0
+      ∙ ap (λ it. not it && is_plain after) (says f kept c next g turned))
+      ∙ passed earlier says
+
+-- And this one is.
+pub stopped : (c : ℕ) (rest after : List ℕ) → IsFirst rest c after → is_control c ≡ true → is_plain rest ≡ false
+stopped c rest after (scalar, is) control =
+    ap is_plain is ∙ first_plain c after scalar ∙ ap (λ it. not it && is_plain after) control
+
+pub no_text : (bytes : List ℕ) → ¬ (IsUtf8 bytes) → is_utf8 bytes ≡ false
+no_text bytes none = of (is_utf8 bytes) refl
+  where
+    of : (it : Bool) → is_utf8 bytes ≡ it → it ≡ false
+    of true is = absurd (none (test_out bytes is))
+    of false _ = refl

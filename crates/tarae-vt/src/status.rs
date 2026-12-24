@@ -283,20 +283,38 @@ fn base64(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn to_base64(bytes: &[u8], out: &mut String) {
-    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    for part in bytes.chunks(3) {
-        let at = |i: usize| u32::from(part.get(i).copied().unwrap_or(0));
-        let bits = (at(0) << 16) | (at(1) << 8) | at(2);
-        for i in 0..4 {
-            let letter = LETTERS[(bits >> (18 - 6 * i)) as usize & 63];
-            out.push(if i > part.len() {
-                '='
-            } else {
-                char::from(letter)
-            });
-        }
+/// Appends the bytes as base64, padded.
+pub(crate) fn to_base64(bytes: &[u8], out: &mut String) {
+    let mut rest = bytes;
+    while let [a, b, c, after @ ..] = rest {
+        let bits = (u32::from(*a) << 16) | (u32::from(*b) << 8) | u32::from(*c);
+        out.push(letter(bits >> 18));
+        out.push(letter(bits >> 12));
+        out.push(letter(bits >> 6));
+        out.push(letter(bits));
+        rest = after;
     }
+    match rest {
+        [a] => {
+            out.push(letter(u32::from(*a) >> 2));
+            out.push(letter(u32::from(*a) << 4));
+            out.push_str("==");
+        }
+        [a, b] => {
+            let bits = (u32::from(*a) << 8) | u32::from(*b);
+            out.push(letter(bits >> 10));
+            out.push(letter(bits >> 4));
+            out.push(letter(bits << 2));
+            out.push('=');
+        }
+        _ => {}
+    }
+}
+
+/// The letter for the lowest six bits.
+fn letter(bits: u32) -> char {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    char::from(LETTERS[(bits & 63) as usize])
 }
 
 /// A base64 text field. `Err` means the whole report is to be discarded.

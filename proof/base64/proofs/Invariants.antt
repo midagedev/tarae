@@ -1,0 +1,18 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.base64.crate.given use base64-given, to_base64-given
+from Rattle.base64.crate.proofs.Decoding use IsPhase, ahead
+from Rattle.base64.specs.Base64 use decoded, encoded
+from RattleGenerated.Prelude use length, ◌++◌, ◌≡◌
+
+abbrev pub to_base64 {𝓁} : to_base64-given {𝓁, _}
+to_base64 = record {
+  loop-rest = λ now. now.out.old ++ encoded now.rest.now ≡ now.args.out.old ++ encoded now.args.bytes.now;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub base64 {𝓁} : base64-given {𝓁, _}
+base64 = record {
+  loop-byte = λ now. IsPhase now.bits × (ahead now.out now.bits now.acc now.byte-iterator ≡ decoded now.data.now);
+}

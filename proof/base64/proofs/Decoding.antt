@@ -1,0 +1,180 @@
+-- What the decoder still gives, of the bits that it holds and the letters that are left.
+from Prim.Native.Nat use suc, zero
+from Rattle.base64.specs use trimmed
+from Rattle.base64.specs.Base64 use decoded, joined, six, sixes
+from Rattle.core.specs.Text.Str.Pattern use EndIs, Matcher, Strips, StripsAll, another, drop_last, nothing
+from Rattle.core.specs.Text.Utf8 use IsLast
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], bit_and, bit_or, cond, eqb, false, inl, inr, length, ltb, refl, take, true, ℕ, ◌%◌,
+    ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌⊎◌, ◌≤◌, ◌≢◌
+from native.Bits use bit_and-two-pow-sub-one, mul-two-pow-bit_or
+from native.List use lengths, take-append_of_le, take-length
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- `carry` is the number of the last `bits` bits that no byte has yet.
+abbrev pub gives : (bits carry : ℕ) → List ℕ → List ℕ
+gives _ _ [] = []
+gives bits carry (x ∷ rest) =
+    cond (ltb bits 2) (gives (bits + 6) (carry * 64 + x) rest)
+      ((carry * 64 + x) / 2 ^ (bits - 2) ∷ gives (bits - 2) ((carry * 64 + x) % 2 ^ (bits - 2)) rest)
+
+abbrev pub after : (out : List ℕ) (bits carry : ℕ) → Option (List ℕ) → Option (List ℕ)
+after _ _ _ None = None
+after out bits carry (Some numbers) = Some (out ++ gives bits carry numbers)
+
+abbrev pub ahead : (out : List ℕ) (bits acc : ℕ) (rest : List ℕ) → Option (List ℕ)
+ahead out bits acc rest = after out bits (acc % 2 ^ bits) (sixes rest)
+
+abbrev pub IsPhase : ℕ → Type 0
+IsPhase bits = (bits ≡ 0) ⊎ (bits ≡ 2) ⊎ (bits ≡ 4) ⊎ (bits ≡ 6)
+
+pub joins : (numbers : List ℕ) → gives 0 0 numbers ≡ joined numbers
+joins [] = refl
+joins (_ ∷ []) = refl
+joins (a ∷ b ∷ []) = ap (λ it. it ∷ []) omega
+joins (a ∷ b ∷ c ∷ []) =
+    let first : ((0 * 64 + a) * 64 + b) / 2 ^ 4 ≡ a * 4 + b / 16 = omega in
+    let second : ((((0 * 64 + a) * 64 + b) % 2 ^ 4) * 64 + c) / 2 ^ 2 ≡ b % 16 * 16 + c / 4 = omega in
+    grind_qf only (first, second)
+joins (a ∷ b ∷ c ∷ d ∷ rest) =
+    let two = ((0 * 64 + a) * 64 + b) % 2 ^ 4 in
+    let three = (two * 64 + c) % 2 ^ 2 in
+    let first : ((0 * 64 + a) * 64 + b) / 2 ^ 4 ≡ a * 4 + b / 16 = omega in
+    let second : (two * 64 + c) / 2 ^ 2 ≡ b % 16 * 16 + c / 4 = omega in
+    let third : (three * 64 + d) / 2 ^ 0 ≡ c % 4 * 64 + d = omega in
+    let none_left : (three * 64 + d) % 2 ^ 0 ≡ 0 = omega in
+    grind_qf only (first, second, third, none_left, ap (λ it. gives 0 it rest) none_left, joins rest)
+
+pub begins : (text : List ℕ) → decoded text ≡ ahead [] 0 0 text
+begins text = of (sixes text)
+  where
+    of : (numbers : Option (List ℕ)) → elim numbers [ None ↦ None | Some it ↦ Some (joined it) ] ≡ after [] 0 0 numbers
+    of None = refl
+    of (Some it) = ap Some (sym (joins it))
+
+pub no_letter : (out : List ℕ) (bits acc byte : ℕ) (rest : List ℕ) → six byte ≡ None
+    → ahead out bits acc (byte ∷ rest) ≡ None
+no_letter out bits acc byte rest none = grind_qf only none
+
+pub held : (out : List ℕ) (bits acc next byte x : ℕ) (rest : List ℕ) → six byte ≡ Some x → bits < 2
+    → next % 2 ^ (bits + 6) ≡ acc % 2 ^ bits * 64 + x
+    → ahead out bits acc (byte ∷ rest) ≡ ahead out (bits + 6) next rest
+held out bits acc next byte x rest is few low =
+    ap (λ it. after out bits (acc % 2 ^ bits) (elim it [
+        | None ↦ None
+        | Some first ↦ elim (sixes rest) [ None ↦ None | Some others ↦ Some (first ∷ others) ]
+      ])) is
+      ∙ of (sixes rest) ∙ ap (λ it. after out (bits + 6) it (sixes rest)) (sym low)
+  where
+    of : (numbers : Option (List ℕ))
+        → after out bits (acc % 2 ^ bits) (elim numbers [ None ↦ None | Some others ↦ Some (x ∷ others) ])
+            ≡ after out (bits + 6) (acc % 2 ^ bits * 64 + x) numbers
+    of None = refl
+    of (Some it) = grind_qf only few
+
+pub pushed : (out : List ℕ) (bits left acc next byte x value : ℕ) (rest : List ℕ) → six byte ≡ Some x → 2 ≤ bits
+    → left ≡ bits - 2
+    → value ≡ (acc % 2 ^ bits * 64 + x) / 2 ^ left
+    → next % 2 ^ left ≡ (acc % 2 ^ bits * 64 + x) % 2 ^ left
+    → ahead out bits acc (byte ∷ rest) ≡ ahead (out ++ value ∷ []) left next rest
+pushed out bits left acc next byte x value rest is many fewer top low =
+    ap (λ it. after out bits (acc % 2 ^ bits) (elim it [
+        | None ↦ None
+        | Some first ↦ elim (sixes rest) [ None ↦ None | Some others ↦ Some (first ∷ others) ]
+      ])) is
+      ∙ of (sixes rest)
+  where
+    of : (numbers : Option (List ℕ))
+        → after out bits (acc % 2 ^ bits) (elim numbers [ None ↦ None | Some others ↦ Some (x ∷ others) ])
+            ≡ after (out ++ value ∷ []) left (next % 2 ^ left) numbers
+    of None = refl
+    of (Some it) = grind only (many, fewer, top, low, append_assoc out (value ∷ []) (gives left (next % 2 ^ left) it))
+
+-- The six bits come in below, and the highest that no longer fit are lost.
+pub shifted : (acc x : ℕ) → x < 64 → bit_or (acc * 2 ^ 6 % 2 ^ 32) x ≡ acc % 2 ^ 26 * 64 + x
+shifted acc x small =
+    let low : acc * 2 ^ 6 % 2 ^ 32 ≡ acc % 2 ^ 26 * 2 ^ 6 = omega in
+    ap (λ it. bit_or it x) low ∙ mul-two-pow-bit_or 6 (acc % 2 ^ 26) x small
+
+pub lowest_byte : (n : ℕ) → bit_and n 255 ≡ n % 256
+lowest_byte n = bit_and-two-pow-sub-one 8 n
+
+pub first_six : (acc x : ℕ) → x < 64 → (acc % 2 ^ 26 * 64 + x) % 2 ^ 6 ≡ acc % 2 ^ 0 * 64 + x
+first_six acc x small = omega
+
+pub cut : (bits left acc x : ℕ) → x < 64 → IsPhase bits → 2 ≤ bits → left ≡ bits - 2
+    → let next = acc % 2 ^ 26 * 64 + x in
+      let whole = acc % 2 ^ bits * 64 + x in
+      (next / 2 ^ left % 256 ≡ whole / 2 ^ left) × (next % 2 ^ left ≡ whole % 2 ^ left)
+cut bits left acc x small phase many is = elim phase [
+    | inl none ↦ absurd (omega only (none, many))
+    | inr (inl two) ↦ at 2 0 two (is ∙ ap (λ it. it - 2) two) (omega, omega)
+    | inr (inr (inl four)) ↦ at 4 2 four (is ∙ ap (λ it. it - 2) four) (omega, omega)
+    | inr (inr (inr all)) ↦ at 6 4 all (is ∙ ap (λ it. it - 2) all) (omega, omega)
+  ]
+  where
+    at : (b l : ℕ) → bits ≡ b → left ≡ l
+        → ((acc % 2 ^ 26 * 64 + x) / 2 ^ l % 256 ≡ (acc % 2 ^ b * 64 + x) / 2 ^ l)
+          × ((acc % 2 ^ 26 * 64 + x) % 2 ^ l ≡ (acc % 2 ^ b * 64 + x) % 2 ^ l)
+        → ((acc % 2 ^ 26 * 64 + x) / 2 ^ left % 256 ≡ (acc % 2 ^ bits * 64 + x) / 2 ^ left)
+          × ((acc % 2 ^ 26 * 64 + x) % 2 ^ left ≡ (acc % 2 ^ bits * 64 + x) % 2 ^ left)
+    at b l is_b is_l it = rw (is_b, is_l) it
+
+-- ---- The padding
+
+abbrev pub IsPad : Matcher
+IsPad = EndIs IsLast λ it. it ≡ 0x3d
+
+pub without_last : (front : List ℕ) → trimmed (front ++ 0x3d ∷ []) ≡ trimmed front
+without_last [] = refl
+without_last (byte ∷ rest) =
+    ap (λ it. elim it [ [] ↦ cond (eqb byte 0x3d) [] (byte ∷ []) | next ∷ more ↦ byte ∷ next ∷ more ]) (without_last rest)
+
+without_one : (front : List ℕ) → drop_last 1 (front ++ 0x3d ∷ []) ≡ front
+without_one front =
+    let long : length (front ++ 0x3d ∷ []) - 1 ≡ length front = grind only (lengths) in
+    ap (λ n. take n (front ++ 0x3d ∷ [])) long ∙ take-append_of_le (length front) front (0x3d ∷ []) omega ∙ take-length front
+
+pub shorter : (text : List ℕ) → length (trimmed text) ≤ length text
+shorter [] = omega
+shorter (byte ∷ rest) = of (trimmed rest) (shorter rest)
+  where
+    of : (it : List ℕ) → length it ≤ length rest
+        → length (elim it [ [] ↦ cond (eqb byte 0x3d) [] (byte ∷ []) | next ∷ more ↦ byte ∷ next ∷ more ]) ≤ suc (length rest)
+    of [] _ = grind
+    of (_ ∷ _) fits = omega
+
+pub stripped : (whole rest : List ℕ) → Strips IsPad drop_last whole rest → trimmed rest ≡ trimmed whole
+stripped whole _ nothing = refl
+stripped whole _ (another text len earlier (c, front, (_, ends), is, long)) =
+    let one : text ≡ front ++ 0x3d ∷ [] = grind only (ends, is) in
+    let single : len ≡ 1 = grind only (long, is) in
+    let cut_off : drop_last len text ≡ front =
+      ap (λ it. drop_last len it) one ∙ ap (λ it. drop_last it (front ++ 0x3d ∷ [])) single ∙ without_one front in
+    ap trimmed cut_off ∙ sym (without_last front) ∙ ap trimmed (sym one) ∙ stripped whole text earlier
+
+pub trimmed_or_not : (text : List ℕ) → (trimmed text ≡ text) ⊎ ((front : List ℕ) × (text ≡ front ++ 0x3d ∷ []))
+trimmed_or_not [] = inl refl
+trimmed_or_not (byte ∷ rest) = with_rest rest (trimmed_or_not rest)
+  where
+    with_rest : (rest : List ℕ) → (trimmed rest ≡ rest) ⊎ ((front : List ℕ) × (rest ≡ front ++ 0x3d ∷ []))
+        → (trimmed (byte ∷ rest) ≡ byte ∷ rest) ⊎ ((front : List ℕ) × (byte ∷ rest ≡ front ++ 0x3d ∷ []))
+    with_rest rest (inr (front, is)) = inr (byte ∷ front, ap (λ it. byte ∷ it) is)
+    with_rest [] (inl _) = last (eqb byte 0x3d) refl
+      where
+        last : (is : Bool) → eqb byte 0x3d ≡ is
+            → (trimmed (byte ∷ []) ≡ byte ∷ []) ⊎ ((front : List ℕ) × (byte ∷ [] ≡ front ++ 0x3d ∷ []))
+        last true is = inr ([], grind only is)
+        last false is = inl (grind only is)
+    with_rest (next ∷ more) (inl is) =
+        inl (ap (λ it. elim it [ [] ↦ cond (eqb byte 0x3d) [] (byte ∷ []) | next ∷ more ↦ byte ∷ next ∷ more ]) is)
+
+pub is_trimmed : (whole rest : List ℕ) → StripsAll IsPad drop_last whole rest → rest ≡ trimmed whole
+is_trimmed whole rest (strips, ends) = elim (trimmed_or_not rest) [
+  | inl same ↦ sym same ∙ stripped whole rest strips
+  | inr (front, more) ↦ absurd (elim ends [
+      | inl no_more ↦ no_more 0x3d front (inl omega, more) refl
+      | inr (c, _, _, is, long) ↦ grind only (is, long)
+    ])
+]

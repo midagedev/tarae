@@ -1,0 +1,113 @@
+-- What the encoder writes, the decoder reads back.
+from Prim.Native.Nat use suc, zero
+from Rattle.base64.specs use field, is_plain, read, trimmed
+from Rattle.base64.specs.Base64 use decoded, encoded, letter, letters, padding, six, sixes, joined
+from Rattle.core.specs.Text.Str use is_utf8
+from RattleGenerated.Prelude use
+    Bool, List, None, Ok, Option, Some, [], cond, eqb, false, length, ltb, refl, true, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌,
+    ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ⊤
+from std.Path use ap, sym, ◌∙◌
+
+abbrev pub AreBytes : List ℕ → Type 0
+AreBytes [] = ⊤
+AreBytes (byte ∷ rest) = byte < 256 × AreBytes rest
+
+pub six_of_letter : (n : ℕ) → n < 64 → six (letter n) ≡ Some n
+six_of_letter n small = grind only small
+
+pub no_pad : (n : ℕ) → n < 64 → letter n ≢ 0x3d
+no_pad n small = grind only small
+
+-- The numbers that the letters are for.
+abbrev numbers : List ℕ → List ℕ
+numbers [] = []
+numbers (a ∷ []) = a / 4 ∷ a % 4 * 16 ∷ []
+numbers (a ∷ b ∷ []) = a / 4 ∷ (a % 4 * 16 + b / 16) ∷ b % 16 * 4 ∷ []
+numbers (a ∷ b ∷ c ∷ rest) = a / 4 ∷ (a % 4 * 16 + b / 16) ∷ (b % 16 * 4 + c / 64) ∷ c % 64 ∷ numbers rest
+
+sixes_back : (bytes : List ℕ) → AreBytes bytes → sixes (letters bytes) ≡ Some (numbers bytes)
+sixes_back [] _ = refl
+sixes_back (a ∷ []) (first, _) =
+    let one = six_of_letter (a / 4) omega in
+    let two = six_of_letter (a % 4 * 16) omega in
+    grind_qf only (one, two)
+sixes_back (a ∷ b ∷ []) (first, (second, _)) =
+    let one = six_of_letter (a / 4) omega in
+    let two = six_of_letter (a % 4 * 16 + b / 16) omega in
+    let three = six_of_letter (b % 16 * 4) omega in
+    grind_qf only (one, two, three)
+sixes_back (a ∷ b ∷ c ∷ rest) (first, (second, (third, more))) =
+    let one = six_of_letter (a / 4) omega in
+    let two = six_of_letter (a % 4 * 16 + b / 16) omega in
+    let three = six_of_letter (b % 16 * 4 + c / 64) omega in
+    let four = six_of_letter (c % 64) omega in
+    grind_qf only (one, two, three, four, sixes_back rest more)
+
+joined_back : (bytes : List ℕ) → AreBytes bytes → joined (numbers bytes) ≡ bytes
+joined_back [] _ = refl
+joined_back (a ∷ []) (small, _) = ap (λ it. it ∷ []) omega
+joined_back (a ∷ b ∷ []) (first, (second, _)) =
+    let one : a / 4 * 4 + (a % 4 * 16 + b / 16) / 16 ≡ a = omega in
+    let two : (a % 4 * 16 + b / 16) % 16 * 16 + b % 16 * 4 / 4 ≡ b = omega in
+    grind_qf only (one, two)
+joined_back (a ∷ b ∷ c ∷ rest) (first, (second, (third, more))) =
+    let one : a / 4 * 4 + (a % 4 * 16 + b / 16) / 16 ≡ a = omega in
+    let two : (a % 4 * 16 + b / 16) % 16 * 16 + (b % 16 * 4 + c / 64) / 4 ≡ b = omega in
+    let three : (b % 16 * 4 + c / 64) % 4 * 64 + c % 64 ≡ c = omega in
+    grind_qf only (one, two, three, joined_back rest more)
+
+pub letters_back : (bytes : List ℕ) → AreBytes bytes → decoded (letters bytes) ≡ Some bytes
+letters_back bytes are =
+    ap (λ it. elim it [ None ↦ None | Some found ↦ Some (joined found) ]) (sixes_back bytes are)
+      ∙ ap Some (joined_back bytes are)
+
+kept : (byte : ℕ) (rest : List ℕ) → byte ≢ 0x3d → trimmed (byte ∷ rest) ≡ byte ∷ trimmed rest
+kept byte rest is = of (trimmed rest)
+  where
+    of : (it : List ℕ) → elim it [ [] ↦ cond (eqb byte 0x3d) [] (byte ∷ []) | next ∷ more ↦ byte ∷ next ∷ more ] ≡ byte ∷ it
+    of [] = grind only is
+    of (_ ∷ _) = refl
+
+kept_letter : (n : ℕ) (rest others : List ℕ) → n < 64 → trimmed rest ≡ others → trimmed (letter n ∷ rest) ≡ letter n ∷ others
+kept_letter n rest others small is = kept (letter n) rest (no_pad n small) ∙ ap (λ it. letter n ∷ it) is
+
+only_letters : (bytes : List ℕ) → AreBytes bytes → trimmed (encoded bytes) ≡ letters bytes
+only_letters [] _ = refl
+only_letters (a ∷ []) (first, _) =
+    let two = kept_letter (a % 4 * 16) (0x3d ∷ 0x3d ∷ []) [] omega refl in
+    kept_letter (a / 4) (letter (a % 4 * 16) ∷ 0x3d ∷ 0x3d ∷ []) (letter (a % 4 * 16) ∷ []) omega two
+only_letters (a ∷ b ∷ []) (first, (second, _)) =
+    let y = letter (a % 4 * 16 + b / 16) in
+    let z = letter (b % 16 * 4) in
+    let three = kept_letter (b % 16 * 4) (0x3d ∷ []) [] omega refl in
+    let two = kept_letter (a % 4 * 16 + b / 16) (z ∷ 0x3d ∷ []) (z ∷ []) omega three in
+    kept_letter (a / 4) (y ∷ z ∷ 0x3d ∷ []) (y ∷ z ∷ []) omega two
+only_letters (a ∷ b ∷ c ∷ rest) (first, (second, (third, more))) =
+    let x = letter (a % 4 * 16 + b / 16) in
+    let y = letter (b % 16 * 4 + c / 64) in
+    let z = letter (c % 64) in
+    let four = kept_letter (c % 64) (encoded rest) (letters rest) omega (only_letters rest more) in
+    let three = kept_letter (b % 16 * 4 + c / 64) (z ∷ encoded rest) (z ∷ letters rest) omega four in
+    let two = kept_letter (a % 4 * 16 + b / 16) (y ∷ z ∷ encoded rest) (y ∷ z ∷ letters rest) omega three in
+    kept_letter (a / 4) (x ∷ y ∷ z ∷ encoded rest) (x ∷ y ∷ z ∷ letters rest) omega two
+
+lengths_fit : (bytes : List ℕ)
+    → (length (encoded bytes) ≤ length (letters bytes) + 2) × (length (letters bytes) % 4 ≢ 1)
+lengths_fit [] = (omega, λ is. omega only is)
+lengths_fit (a ∷ []) = (omega, λ is. omega only is)
+lengths_fit (a ∷ b ∷ []) = (omega, λ is. omega only is)
+lengths_fit (a ∷ b ∷ c ∷ rest) =
+    let (few, whole) = lengths_fit rest in (grind only few, λ is. whole (grind only is))
+
+pub comes_back : (bytes : List ℕ) → AreBytes bytes → read (encoded bytes) ≡ Some bytes
+comes_back bytes are =
+    let (few, whole) = lengths_fit bytes in
+    grind_qf only (only_letters bytes are, letters_back bytes are, few, whole)
+
+-- So a message that was let in once is let in again, if it is short enough in base64 too.
+pub message_comes_back : (message : List ℕ) (max_encoded max_decoded : ℕ) → AreBytes message
+    → is_utf8 message ≡ true → is_plain message ≡ true
+    → length (encoded message) ≤ max_encoded → length message ≤ max_decoded
+    → field (encoded message) max_encoded max_decoded ≡ Ok message
+message_comes_back message max_encoded max_decoded are utf8 plain fits short =
+    grind_qf only (comes_back message are, utf8, plain, fits, short)

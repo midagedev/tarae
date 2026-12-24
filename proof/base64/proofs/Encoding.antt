@@ -1,0 +1,67 @@
+-- What the encoder's shifts and its table come to.
+from Prim.Native.Nat use suc, zero
+from Rattle.base64.specs.Base64 use letter
+from Rattle.core.specs.Text.Utf8 use encode
+from RattleGenerated.Prelude use
+    List, Some, [], bit_and, bit_or, ltb, refl, true, ◌++◌, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌
+from native.Bits use bit_and-two-pow-sub-one, mul-two-pow-bit_or
+from native.List use get_elem?
+from std.List use append_assoc
+from std.Path use ap, sym, ◌∙◌
+
+abbrev pub letters_from : (count at : ℕ) → List ℕ
+letters_from zero _ = []
+letters_from (suc count) at = letter at ∷ letters_from count (suc at)
+
+pub in_table : (count at i value : ℕ) → get_elem? (letters_from count at) i ≡ Some value → value ≡ letter (at + i)
+in_table zero at i value found = absurd (grind only found)
+in_table (suc count) at zero value found = grind only found
+in_table (suc count) at (suc i) value found = 
+    let next : suc at + i ≡ at + suc i = omega in in_table count (suc at) i value found ∙ ap letter next
+
+pub lowest_six : (bits : ℕ) → bit_and bits 63 ≡ bits % 64
+lowest_six bits = bit_and-two-pow-sub-one 6 bits
+
+pub one_byte : (n : ℕ) → n < 64 → letter n < 128
+one_byte n below = grind only below
+
+pub two : (a b : ℕ) → a < 256 → b < 256 → bit_or (a * 2 ^ 8 % 2 ^ 32) b ≡ a * 256 + b
+two a b first small =
+    let whole : a * 2 ^ 8 % 2 ^ 32 ≡ a * 2 ^ 8 = omega in
+    ap (λ it. bit_or it b) whole ∙ mul-two-pow-bit_or 8 a b small
+
+pub three : (a b c : ℕ) → a < 256 → b < 256 → c < 256
+    → bit_or (bit_or (a * 2 ^ 16 % 2 ^ 32) (b * 2 ^ 8 % 2 ^ 32)) c ≡ a * 65536 + b * 256 + c
+three a b c large middle small =
+    let first : a * 2 ^ 16 % 2 ^ 32 ≡ a * 2 ^ 16 = omega in
+    let second : b * 2 ^ 8 % 2 ^ 32 ≡ b * 2 ^ 8 = omega in
+    let same : a * 2 ^ 16 + b * 2 ^ 8 ≡ (a * 2 ^ 8 + b) * 2 ^ 8 = omega in
+    let both : bit_or (a * 2 ^ 16) (b * 2 ^ 8) ≡ (a * 2 ^ 8 + b) * 2 ^ 8 =
+      mul-two-pow-bit_or 16 a (b * 2 ^ 8) omega ∙ same in
+    ap (λ it. bit_or (bit_or it (b * 2 ^ 8 % 2 ^ 32)) c) first
+      ∙ ap (λ it. bit_or (bit_or (a * 2 ^ 16) it) c) second
+      ∙ ap (λ it. bit_or it c) both
+      ∙ mul-two-pow-bit_or 8 (a * 2 ^ 8 + b) c small
+      ∙ omega
+
+pub pushes : (six : ℕ) {old new : List ℕ} {character : ℕ} → new ≡ old ++ encode character → character ≡ letter six → six < 64
+    → new ≡ old ++ letter six ∷ []
+pushes six {old} {new} {character} is same small =
+    let short : ltb (letter six) 128 ≡ true = grind only (one_byte six small) in
+    let alone : encode (letter six) ≡ letter six ∷ [] = grind_qf only short in
+    is ∙ ap (λ it. old ++ encode it) same ∙ ap (λ it. old ++ it) alone
+
+pub four : (out more : List ℕ) (a b c d : ℕ) {first second third last : List ℕ}
+    → first ≡ out ++ a ∷ [] → second ≡ first ++ b ∷ [] → third ≡ second ++ c ∷ [] → last ≡ third ++ d ∷ []
+    → last ++ more ≡ out ++ a ∷ b ∷ c ∷ d ∷ more
+four out more a b c d {first} {second} {third} {last} first_is second_is third_is last_is =
+    ap (λ it. it ++ more) last_is ∙ append_assoc third (d ∷ []) more
+      ∙ ap (λ it. it ++ d ∷ more) third_is ∙ append_assoc second (c ∷ []) (d ∷ more)
+      ∙ ap (λ it. it ++ c ∷ d ∷ more) second_is ∙ append_assoc first (b ∷ []) (c ∷ d ∷ more)
+      ∙ ap (λ it. it ++ b ∷ c ∷ d ∷ more) first_is ∙ append_assoc out (a ∷ []) (b ∷ c ∷ d ∷ more)
+
+pub two_more : (out more : List ℕ) (a b : ℕ) {first second last : List ℕ}
+    → first ≡ out ++ a ∷ [] → second ≡ first ++ b ∷ [] → last ≡ second ++ more → last ≡ out ++ a ∷ b ∷ more
+two_more out more a b {first} {second} {last} first_is second_is last_is =
+    last_is ∙ ap (λ it. it ++ more) second_is ∙ append_assoc first (b ∷ []) more
+      ∙ ap (λ it. it ++ b ∷ more) first_is ∙ append_assoc out (a ∷ []) (b ∷ more)

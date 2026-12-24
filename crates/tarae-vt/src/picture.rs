@@ -9,6 +9,8 @@ use std::sync::Arc;
 use crate::table::Table;
 use yeoul::{Grid, Image, ImageFormat, Placement, Source};
 
+use crate::status::to_base64;
+
 /// The most base64 in one command, as the protocol has it.
 const CHUNK: usize = 4096;
 /// Numbers for pictures to which the program gave none.
@@ -135,26 +137,11 @@ fn send(out: &mut String, image: &Image, id: u32, number: u32) {
     while let Some(chunk) = chunks.next() {
         let more = u8::from(chunks.peek().is_some());
         let _ = write!(out, "{separator}m={more};");
-        base64(out, chunk);
+        to_base64(chunk, out);
         out.push_str("\x1b\\");
         if more == 1 {
             out.push_str("\x1b_G");
             separator = "";
-        }
-    }
-}
-
-fn base64(out: &mut String, bytes: &[u8]) {
-    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    for group in bytes.chunks(3) {
-        let at = |index: usize| u32::from(group.get(index).copied().unwrap_or(0));
-        let bits = at(0) << 16 | at(1) << 8 | at(2);
-        for digit in 0..4 {
-            out.push(if digit <= group.len() {
-                char::from(DIGITS[(bits >> (18 - 6 * digit)) as usize & 63])
-            } else {
-                '='
-            });
         }
     }
 }

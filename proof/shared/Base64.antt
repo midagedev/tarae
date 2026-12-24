@@ -1,0 +1,54 @@
+-- Base64 with the standard alphabet, as RFC 4648 has it, and what bytes it stands for.
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, leb, ltb, ◌%◌, ◌&&◌, ◌++◌, ◌/◌, ◌∷◌
+
+-- The letter for a number below 64.
+abbrev pub letter : ℕ → ℕ
+letter six =
+    cond (ltb six 26) (0x41 + six)
+      (cond (ltb six 52) (0x61 + (six - 26)) (cond (ltb six 62) (0x30 + (six - 52)) (cond (eqb six 62) 0x2b 0x2f)))
+
+-- The number that a byte is the letter for.
+abbrev pub six : ℕ → Option ℕ
+six byte =
+    cond (leb 0x41 byte && leb byte 0x5a) (Some (byte - 0x41))
+      (cond (leb 0x61 byte && leb byte 0x7a) (Some (byte - 0x61 + 26))
+        (cond (leb 0x30 byte && leb byte 0x39) (Some (byte - 0x30 + 52))
+          (cond (eqb byte 0x2b) (Some 62) (cond (eqb byte 0x2f) (Some 63) None))))
+
+-- The letters for these bytes, without padding.
+abbrev pub letters : List ℕ → List ℕ
+letters [] = []
+letters (a ∷ []) = letter (a / 4) ∷ letter (a % 4 * 16) ∷ []
+letters (a ∷ b ∷ []) = letter (a / 4) ∷ letter (a % 4 * 16 + b / 16) ∷ letter (b % 16 * 4) ∷ []
+letters (a ∷ b ∷ c ∷ rest) =
+    letter (a / 4) ∷ letter (a % 4 * 16 + b / 16) ∷ letter (b % 16 * 4 + c / 64) ∷ letter (c % 64) ∷ letters rest
+
+abbrev pub padding : List ℕ → List ℕ
+padding [] = []
+padding (_ ∷ []) = 0x3d ∷ 0x3d ∷ []
+padding (_ ∷ _ ∷ []) = 0x3d ∷ []
+padding (_ ∷ _ ∷ _ ∷ rest) = padding rest
+
+abbrev pub encoded : List ℕ → List ℕ
+encoded bytes = letters bytes ++ padding bytes
+
+-- The numbers that these letters are for, if each is a letter.
+abbrev pub sixes : List ℕ → Option (List ℕ)
+sixes [] = Some []
+sixes (byte ∷ rest) = elim (six byte) [
+  | None ↦ None
+  | Some first ↦ elim (sixes rest) [ None ↦ None | Some others ↦ Some (first ∷ others) ]
+]
+
+-- The bytes that four numbers each stand for. Bits that make no whole byte are dropped, and one number alone is none.
+abbrev pub joined : List ℕ → List ℕ
+joined [] = []
+joined (_ ∷ []) = []
+joined (a ∷ b ∷ []) = (a * 4 + b / 16) ∷ []
+joined (a ∷ b ∷ c ∷ []) = (a * 4 + b / 16) ∷ (b % 16 * 16 + c / 4) ∷ []
+joined (a ∷ b ∷ c ∷ d ∷ rest) = (a * 4 + b / 16) ∷ (b % 16 * 16 + c / 4) ∷ (c % 4 * 64 + d) ∷ joined rest
+
+-- What letters without padding stand for.
+abbrev pub decoded : List ℕ → Option (List ℕ)
+decoded text = elim (sixes text) [ None ↦ None | Some numbers ↦ Some (joined numbers) ]
