@@ -95,6 +95,7 @@ pub fn run() -> io::Result<()> {
         }
         std::thread::sleep(Duration::from_millis(2));
     }
+    #[cfg(not(feature = "windows"))]
     // SAFETY: ignoring signals has no preconditions. A caller that vanished mid-answer, or the terminal that
     // started the daemon closing, must not take it down.
     unsafe {
@@ -129,6 +130,7 @@ pub fn run() -> io::Result<()> {
 
 /// Only the user the daemon runs as may talk to it. The directory's mode says the same; this holds even if
 /// someone loosens that.
+#[cfg(not(feature = "windows"))]
 fn same_user(stream: &UnixStream) -> bool {
     // SAFETY: getuid has no preconditions.
     let me = unsafe { c::getuid() };
@@ -142,7 +144,13 @@ fn peer_uid(stream: &UnixStream) -> Option<c::uid_t> {
     (unsafe { c::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) } == 0).then_some(uid)
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(feature = "windows")]
+use crate::sys::user::is_ours as same_user;
+
+#[cfg(all(
+    any(target_os = "linux", target_os = "android"),
+    not(feature = "windows")
+))]
 fn peer_uid(stream: &UnixStream) -> Option<c::uid_t> {
     // SAFETY: zeroed ucred is valid; the kernel writes at most `len` bytes.
     unsafe {
@@ -188,6 +196,10 @@ impl Daemon {
             }
             match Session::recover(id.clone(), label, dir.clone(), spec, Arc::clone(&self.host)) {
                 Ok(session) => drop(self.sessions().insert(id, session)),
+                // On Windows this can also be the session of a daemon that ran as administrator.
+                Err(e)
+                    if cfg!(feature = "windows") && e.kind() == io::ErrorKind::PermissionDenied => {
+                }
                 // The ring is gone (a reboot, for a shared-memory ring): nothing of the session is left to show.
                 Err(_) => drop(std::fs::remove_dir_all(&dir)),
             }
@@ -626,9 +638,8 @@ impl Daemon {
         }
 
         let path_var = env.iter().find_map(|e| {
-            e.to_str()?
-                .strip_prefix("PATH=")
-                .map(std::ffi::OsString::from)
+            let (name, value) = e.to_str()?.split_once('=')?;
+            pty::is_same_variable(name, "PATH").then(|| std::ffi::OsString::from(value))
         });
         let program =
             pty::resolve_program(&argv[0], path_var.as_deref(), &cwd).ok_or_else(|| {
@@ -665,6 +676,8 @@ impl Daemon {
             spec.ring_is_file = true;
             keeper = start_keeper(&spec);
         }
+        #[cfg(feature = "windows")]
+        name_home(&mut spec.env);
         // The program has it now, and nobody else needs it: not the record, and not this process.
         spec.forget_environment();
         let started = keeper.and_then(|pid| {
@@ -1080,6 +1093,21 @@ fn read_meta(dir: &Path) -> Option<(Spec, Option<String>)> {
     Some((spec, std::fs::read_to_string(dir.join(LABEL_FILE)).ok()))
 }
 
+/// The record keeps `HOME`, which is another variable on Windows. The program doesn't hear of this.
+#[cfg(feature = "windows")]
+fn name_home(env: &mut Vec<std::ffi::OsString>) {
+    let has = |wanted: &str, pair: &std::ffi::OsString| {
+        let pair = pair.to_string_lossy();
+        let (name, value) = pair.split_once('=')?;
+        pty::is_same_variable(name, wanted).then(|| value.to_owned())
+    };
+    if !env.iter().any(|it| has("HOME", it).is_some())
+        && let Some(home) = env.iter().find_map(|it| has("USERPROFILE", it))
+    {
+        env.put(format!("HOME={home}").into());
+    }
+}
+
 fn signal_number(name: &str) -> Option<i32> {
     Some(match name.trim_start_matches("SIG") {
         "INT" => c::SIGINT,
@@ -1087,8 +1115,11 @@ fn signal_number(name: &str) -> Option<i32> {
         "HUP" => c::SIGHUP,
         "KILL" => c::SIGKILL,
         "QUIT" => c::SIGQUIT,
+        #[cfg(not(feature = "windows"))]
         "USR1" => c::SIGUSR1,
+        #[cfg(not(feature = "windows"))]
         "USR2" => c::SIGUSR2,
+        #[cfg(not(feature = "windows"))]
         "WINCH" => c::SIGWINCH,
         _ => return None,
     })

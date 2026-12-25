@@ -76,15 +76,22 @@
 compile_error!("tarae-ring supports 64-bit little-endian targets only");
 
 #[cfg(not(unix))]
-compile_error!("tarae-ring has no implementation of `sys` for this platform yet");
+compile_error!("tarae-ring has no implementation of `sys` for this platform and compiler, see docs/rattle.md for Windows");
 
+#[cfg(not(feature = "windows"))]
 mod c;
 mod layout;
 mod mem;
 pub mod modes;
 mod place;
 mod ring;
+#[cfg(not(feature = "windows"))]
 mod sys;
+#[cfg(feature = "windows")]
+#[path = "sys_windows.rs"]
+mod sys;
+#[cfg(feature = "windows")]
+pub mod windows;
 
 pub use layout::Layout;
 pub use modes::{ModeLatch, Modes};

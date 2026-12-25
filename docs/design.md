@@ -334,12 +334,44 @@ crates/tarae-bench    measurement tools (never published)
 ```
 
 OS specifics (pty, process tree, peer credentials, shared memory) live in one `sys` module per crate that needs
-them, shaped so a Windows implementation (ConPTY, named pipes, file mappings) can be added without touching
-callers. Windows is not in the first build.
+them. The one for Windows stands beside the one for Unix, with the same functions. Only the keeper's loop is written twice,
+since Windows can't wait for a pipe, a process and a socket in one call: `keeper_windows.rs` has a thread for each.
+
+## Windows
+
+Rattle compiles it, with the feature `windows` of tarae and tarae-ring (see [rattle.md](rattle.md)). Tried on Windows 11 only.
+
+- **Clients** connect to a unix socket, as elsewhere. Windows has them since version 1803, and asks for write access to
+  the socket's file. A named pipe would have needed another client in every program that talks to tarae. The home and each
+  directory in it are open to this user and the system only, whatever the directory above says; one that belongs to somebody
+  else is refused. Besides, the daemon and the keeper ask who is at the other end: the same user, and trusted at least as much
+  as they are. So a usual program can't have a daemon that runs as administrator start something for it. The other way round
+  works.
+- **The home** is `%USERPROFILE%\.tarae`, unless `TARAE_HOME` says otherwise.
+- **The ring** is memory without a name. Names differ from one login session to the next, and any process may try one. The file
+  `memory` in the session's directory says which process has the memory and as which handle, and the daemon takes a handle
+  of its own from that process, if it is the one that started at that time. Windows allows that to the same user and to
+  administrators. Such memory goes with the last process that has it, so a keeper stays after its program's end until `rm`.
+  If it is killed before that, the last screen is lost with it. If there is no memory the ring is a file, as elsewhere.
+- **The keeper** has no console, so it outlives the window that it was started from, and it leaves the job object of
+  whoever started it, if that lets it. If it doesn't, the keeper ends with that job.
+- **What a session started** is in a job object, not found by a walk along the parents: Windows keeps the number of a parent
+  that is gone, and gives the number to another process. The walk only says what is running now. The job isn't ended with
+  the session, so an editor that was opened from a shell stays, as on a desktop.
+- **Signals** don't exist. INT and QUIT are Ctrl-C and Ctrl-Break, typed. HUP and TERM close the console, of which each
+  program in it hears; Windows ends those that don't go. KILL ends the whole job. Others are refused. The exit is `signal`
+  if the program's code says that the console ended it, else `code`.
+- **The lock** of the daemon is `LockFileEx`, which Windows gives back when the process ends, however it does.
+- **A program's arguments** are one text on Windows. It is quoted for Microsoft's C library, and for `cmd.exe` if the program
+  is a `.cmd` or `.bat`, as those of npm are. A name is looked for in `PATH` with `.com`, `.exe`, `.bat` and `.cmd`, and not in
+  the current directory.
+- `conhost` stands between the program and the ring. It reads input at once, so nobody hears that a program doesn't read.
+  Its escape sequences aren't the program's own, but OSC 7501 and bracketed paste get through. `cmd.exe` doesn't
+  accept pastes, so it needs `send --raw`.
 
 ## Not in the first build
 
-Windows. Remote machines. Agent conversation resume across a reboot (the ring keeps the last screen; restarting the
+Remote machines. Agent conversation resume across a reboot (the ring keeps the last screen; restarting the
 agent's own conversation is the agent's protocol). Panes and layouts, ever.
 
 ## Rules

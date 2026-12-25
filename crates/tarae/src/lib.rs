@@ -16,6 +16,10 @@ pub mod home;
 mod host;
 mod inbox;
 pub mod json;
+#[cfg(not(feature = "windows"))]
+pub mod keeper;
+#[cfg(feature = "windows")]
+#[path = "keeper_windows.rs"]
 pub mod keeper;
 pub mod link;
 pub mod loan;

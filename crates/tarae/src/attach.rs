@@ -8,7 +8,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use crate::json::{self, Value, json};
+#[cfg(not(feature = "windows"))]
 use crate::sys::c;
+#[cfg(feature = "windows")]
+use crate::sys::console::{self, RawTerminal, window_size};
 
 use crate::client::Client;
 use crate::filter::QueryFilter;
@@ -148,8 +151,10 @@ fn find_detach(input: &[u8], key: u8, paste: &mut Paste) -> Option<usize> {
     None
 }
 
+#[cfg(not(feature = "windows"))]
 struct RawTerminal(c::termios);
 
+#[cfg(not(feature = "windows"))]
 impl RawTerminal {
     fn enter() -> io::Result<RawTerminal> {
         // SAFETY: zeroed termios is a valid out-parameter; both calls only touch it.
@@ -168,6 +173,7 @@ impl RawTerminal {
     }
 }
 
+#[cfg(not(feature = "windows"))]
 impl Drop for RawTerminal {
     fn drop(&mut self) {
         // The release of the detach key, or a mouse report already on its way, is not for the shell.
@@ -177,6 +183,7 @@ impl Drop for RawTerminal {
     }
 }
 
+#[cfg(not(feature = "windows"))]
 fn window_size() -> Option<(u16, u16)> {
     // SAFETY: TIOCGWINSZ writes a winsize through a valid pointer.
     let size = unsafe {
@@ -218,9 +225,17 @@ fn open(options: &Options) -> Result<(Value, std::io::BufReader<UnixStream>), St
     Ok((answer, client.into_stream()))
 }
 
-pub fn run(options: Options) -> Result<ExitCode, String> {
+#[cfg(not(feature = "windows"))]
+fn is_at_a_terminal() -> bool {
     // SAFETY: isatty only inspects the descriptor.
-    if unsafe { c::isatty(0) != 1 || c::isatty(1) != 1 } {
+    unsafe { c::isatty(0) == 1 && c::isatty(1) == 1 }
+}
+
+#[cfg(feature = "windows")]
+use console::is_here as is_at_a_terminal;
+
+pub fn run(options: Options) -> Result<ExitCode, String> {
+    if !is_at_a_terminal() {
         return Err("attach: needs a terminal; use read, send and events from a program".into());
     }
     let (joined, mut stream) = open(&options)?;
@@ -325,10 +340,48 @@ pub fn run(options: Options) -> Result<ExitCode, String> {
     })
 }
 
+/// What the keyboard has given.
+#[cfg(not(feature = "windows"))]
+struct Keys([u8; 16 << 10]);
+
+#[cfg(not(feature = "windows"))]
+impl Default for Keys {
+    fn default() -> Keys {
+        Keys([0; 16 << 10])
+    }
+}
+
+#[cfg(not(feature = "windows"))]
+impl Keys {
+    /// Whether there is something to read within so many milliseconds.
+    fn wait(millis: i32) -> bool {
+        let mut poll = c::pollfd {
+            fd: 0,
+            events: c::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one valid pollfd.
+        unsafe { c::poll(&mut poll, 1, millis) > 0 }
+    }
+
+    /// `None` at the end of the terminal.
+    fn read(&mut self) -> Option<&[u8]> {
+        match io::stdin().read(&mut self.0) {
+            Ok(0) => None,
+            Ok(n) => Some(&self.0[..n]),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => Some(&[]),
+            Err(_) => None,
+        }
+    }
+}
+
+#[cfg(feature = "windows")]
+use console::Keys;
+
 /// Reads keys until the detach key or the end of the terminal, and tells the session when the window changes.
 fn keyboard(shared: &Shared, detach: u8, read_only: bool, resize: bool) {
     let mut size = window_size();
-    let mut buf = [0u8; 16 << 10];
+    let mut keys = Keys::default();
     let mut paste = Paste::default();
     let leave = || {
         shared.detached.store(true, Ordering::Release);
@@ -339,13 +392,8 @@ fn keyboard(shared: &Shared, detach: u8, read_only: bool, resize: bool) {
             .shutdown(std::net::Shutdown::Both);
     };
     loop {
-        let mut poll = c::pollfd {
-            fd: 0,
-            events: c::POLLIN,
-            revents: 0,
-        };
-        // SAFETY: one valid pollfd. The timeout is how soon a resized window is noticed.
-        let ready = unsafe { c::poll(&mut poll, 1, 150) };
+        // How soon a resized window is noticed.
+        let ready = Keys::wait(150);
         let now = window_size();
         if resize && !read_only && now != size {
             size = now;
@@ -354,17 +402,14 @@ fn keyboard(shared: &Shared, detach: u8, read_only: bool, resize: bool) {
                 shared.send(from_client::RESIZE, &payload);
             }
         }
-        if ready <= 0 {
+        if !ready {
             continue;
         }
-        let n = match io::stdin().read(&mut buf) {
-            Ok(0) => return leave(),
-            Ok(n) => n,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(_) => return leave(),
+        let Some(read) = keys.read() else {
+            return leave();
         };
-        let cut = find_detach(&buf[..n], detach, &mut paste);
-        let typed = &buf[..cut.unwrap_or(n)];
+        let cut = find_detach(read, detach, &mut paste);
+        let typed = &read[..cut.unwrap_or(read.len())];
         if !read_only && !typed.is_empty() {
             shared.send(from_client::INPUT, typed);
         }

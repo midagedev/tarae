@@ -94,7 +94,8 @@ charges for any: 1.3 MB, where a C program that only waits has 1.2. Method and f
 
 ## Limits
 
-- Early: the interface will change, and there is no Windows build.
+- Early: the interface will change, and there is no Windows build to download. The source has one, see
+  [`docs/design.md`](docs/design.md#windows).
 - Agents tried: Claude Code 2.1.354, Codex 0.177.4 and [tongs](https://github.com/midagedev/tongs). Others should
   work as far as they use bracketed paste; whether they do has not been checked.
 - `blocked` is only as good as the agent's own report. A dialog the agent does not report is not recognised.

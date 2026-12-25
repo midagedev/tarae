@@ -33,14 +33,32 @@ const MAX_LAST: usize = 32;
 /// A new token for a session. `None` for root, whose programs nobody should bring back without being asked, and without
 /// random numbers: then the program isn't told that it can report.
 pub fn new_token() -> Option<String> {
-    // SAFETY: getuid has no preconditions.
-    if unsafe { c::getuid() } == 0 {
+    if is_root() {
         return None;
     }
     let mut bytes = [0u8; 16];
-    let mut random = std::fs::File::open("/dev/urandom").ok()?;
-    random.read_exact(&mut bytes).ok()?;
+    random(&mut bytes)?;
     Some(hex(&bytes))
+}
+
+#[cfg(not(feature = "windows"))]
+fn is_root() -> bool {
+    // SAFETY: getuid has no preconditions.
+    unsafe { c::getuid() == 0 }
+}
+
+#[cfg(not(feature = "windows"))]
+fn random(bytes: &mut [u8]) -> Option<()> {
+    let mut random = std::fs::File::open("/dev/urandom").ok()?;
+    random.read_exact(bytes).ok()
+}
+
+#[cfg(feature = "windows")]
+use crate::sys::user::is_administrator as is_root;
+
+#[cfg(feature = "windows")]
+fn random(bytes: &mut [u8]) -> Option<()> {
+    crate::sys::user::random(bytes).then_some(())
 }
 
 fn hex(bytes: &[u8]) -> String {

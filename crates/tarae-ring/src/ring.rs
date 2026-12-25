@@ -61,14 +61,14 @@ pub enum Backing {
 }
 
 impl Backing {
-    fn create(&self) -> io::Result<std::fs::File> {
+    fn create(&self) -> io::Result<sys::Object> {
         match self {
             Backing::Shm { name } => sys::create_shm(name),
             Backing::File { path } => sys::create_file(path),
         }
     }
 
-    fn open(&self, access: Access) -> io::Result<std::fs::File> {
+    fn open(&self, access: Access) -> io::Result<sys::Object> {
         match self {
             Backing::Shm { name } => sys::open_shm(name, access),
             Backing::File { path } => sys::open_file(path, access),
@@ -191,7 +191,7 @@ impl Shared {
         let file = backing.open(access)?;
         // Map what is really there, then make the header prove it fits. Never map past the object's end:
         // touching such a page is a SIGBUS, not an error.
-        let len = usize::try_from(file.metadata()?.len())
+        let len = usize::try_from(sys::size(&file)?)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "object too large to map"))?;
         if len == 0 {
             return Err(io::Error::new(
@@ -366,6 +366,13 @@ impl Writer {
     /// Removes the backing object. Processes that have it mapped keep their mapping.
     pub fn unlink(backing: &Backing) -> io::Result<()> {
         backing.unlink()
+    }
+
+    /// On Windows shared memory is gone with the last process that has it, so whoever made it stays until somebody has
+    /// removed it. This waits for that. It returns at once for a file.
+    #[cfg(feature = "windows")]
+    pub fn wait_until_unlinked(&self) {
+        self.shared.map.wait_until_unlinked();
     }
 
     /// The layout the ring was created with.

@@ -285,6 +285,11 @@ pub fn resize(master: &OwnedFd, cols: u16, rows: u16, pixels: (u16, u16)) -> io:
     Ok(())
 }
 
+/// Whether two names are of the same variable.
+pub fn is_same_variable(one: &str, other: &str) -> bool {
+    one == other
+}
+
 /// Resolves a bare program name against `PATH` the way a shell would, because `execve` does not.
 pub fn resolve_program(
     program: &OsStr,

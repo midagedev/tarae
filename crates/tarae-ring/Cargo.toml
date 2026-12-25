@@ -9,6 +9,11 @@ repository.workspace = true
 keywords = ["ring", "shared-memory", "ipc"]
 categories = ["memory-management"]
 
+[features]
+# For Windows, where only Rattle compiles it: its library has the Unix modules there, and rustc's hasn't. Rattle says
+# `target_os = "linux"` in `.rs` files whatever it compiles for, so it has to be told.
+windows = []
+
 [dev-dependencies]
 # What `c.rs` is compared with.
 libc = "0.2"

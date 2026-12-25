@@ -13,6 +13,8 @@ categories = ["command-line-utilities"]
 [features]
 # For a build with Rattle, whose library has functions that rustc's doesn't. rustc can't compile it.
 rattle = []
+# For Windows, only with Rattle. See tarae-ring.
+windows = ["tarae-ring/windows"]
 
 [dependencies]
 tarae-ring = { path = "../tarae-ring", version = "0.1.0" }

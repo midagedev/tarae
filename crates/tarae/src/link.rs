@@ -13,7 +13,9 @@ use std::time::{Duration, Instant};
 
 use crate::inbox::Inbox;
 use crate::queue::{self, INPUT_MAX, Queue};
-use crate::sys::{c, proc};
+use crate::sys::c;
+#[cfg(not(feature = "windows"))]
+use crate::sys::proc;
 use crate::unread::Unread;
 use crate::wire::{self, Parsed, to_daemon, to_keeper};
 
@@ -297,6 +299,7 @@ fn wait_for(stream: &UnixStream, events: std::ffi::c_short, millis: i32) -> bool
 
 /// For a keeper that may not be reading. The keeper can't confuse `program` with a later process of the same number,
 /// since it is the one that reaps it; from here the same follows from `program` still being the keeper's child.
+#[cfg(not(feature = "windows"))]
 fn signal_directly(keeper: &UnixStream, program: i32, signal: i32) -> bool {
     let theirs = proc::parent(program);
     if program <= 1 || theirs.is_none() || theirs != proc::peer(keeper) {
@@ -304,6 +307,12 @@ fn signal_directly(keeper: &UnixStream, program: i32, signal: i32) -> bool {
     }
     // SAFETY: the program leads its own process group, as `pty::spawn` made it do.
     unsafe { c::kill(-program, signal) == 0 }
+}
+
+/// There is no such keeper on Windows.
+#[cfg(feature = "windows")]
+fn signal_directly(_keeper: &UnixStream, _program: i32, _signal: i32) -> bool {
+    false
 }
 
 #[cfg(test)]

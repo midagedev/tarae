@@ -1,7 +1,6 @@
 //! Everything that talks to the operating system: creating and opening the backing object, and mapping it.
 //!
-//! This is the POSIX implementation (macOS, Linux). A Windows one would provide the same functions over
-//! `CreateFileMapping` / `MapViewOfFile` and nothing outside this module would change.
+//! This is the POSIX implementation (macOS, Linux). `sys_windows.rs` has the same functions for Windows.
 //!
 //! Regular files go through `std` (no `unsafe`); the C library is needed only for `shm_open`, `shm_unlink`, `mmap` and
 //! `munmap`.
@@ -18,6 +17,14 @@ use crate::c;
 
 /// Permissions of a new backing object: the owner only.
 const MODE: u32 = 0o600;
+
+/// What a ring is made of, before it is mapped.
+pub(crate) type Object = File;
+
+/// Its size in bytes.
+pub(crate) fn size(object: &Object) -> io::Result<u64> {
+    Ok(object.metadata()?.len())
+}
 
 /// How a mapping may be used.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

@@ -12,6 +12,9 @@ what works, what it took, and how the two compare.
 - On an Apple silicon Mac the same source compiles with [punnerud/rattle-macos](https://github.com/punnerud/rattle-macos)
   (release 2026-12-22b), whose compiler is a port and not Anthropic's. It keeps sessions, and 3 MB typed at once arrives
   whole. The test suites haven't run against that build. Nothing for arm64 Linux has been made with Rattle.
+- For Windows (x86-64) v0.1.0-preview.2 compiles it with `--feature tarae/windows --feature tarae_ring/windows`. The feature is
+  needed because `target_os` is `linux` in `.rs` files there too. The program has to be linked with an import library that has
+  `GetProcAddress` and `LoadLibraryExW`; `tarae_ring::windows` finds the rest with them. The test suites haven't run there.
 - The unit tests inside the crates have only run as rustc's builds. Rattle's programs are tested from outside, as below.
 
 ## What is tested
