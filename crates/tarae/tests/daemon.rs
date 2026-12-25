@@ -461,6 +461,73 @@ fn the_session_and_its_screen_outlive_a_daemon_killed_without_warning() {
 }
 
 #[test]
+fn nothing_left_in_the_home_keeps_the_next_daemon_from_starting() {
+    let home = Home::new();
+    let id = home.run("echo here; sleep 30");
+    home.until(&id, "the word", |s| s.contains("here"));
+    let kill = || {
+        // SAFETY: kills the daemon this test started.
+        unsafe { libc::kill(home.daemon_pid(), libc::SIGKILL) };
+        std::thread::sleep(Duration::from_millis(100));
+    };
+
+    kill();
+    std::fs::create_dir(home.0.join("sessions").join(u64::MAX.to_string())).unwrap();
+    assert!(home.screen(&id).contains("here"));
+    let next = home.run("sleep 30");
+    assert_eq!(next, "2");
+
+    kill();
+    let lock = home.0.join("daemon.lock");
+    let mut rights = std::fs::metadata(&lock).unwrap().permissions();
+    rights.set_readonly(true);
+    std::fs::set_permissions(&lock, rights).unwrap();
+    assert!(home.screen(&id).contains("here"));
+
+    kill();
+    let socket = home.0.join("daemon.sock");
+    std::fs::remove_file(&socket).unwrap();
+    std::fs::create_dir(&socket).unwrap();
+    assert!(home.screen(&id).contains("here"));
+}
+
+/// A daemon that cannot open the ring now, for whatever reason, may not forget a program that runs.
+#[test]
+fn a_session_whose_ring_cannot_be_opened_yet_is_there_for_a_later_daemon() {
+    let home = Home::new();
+    let id = home.run("echo here; sleep 30");
+    home.until(&id, "the word", |s| s.contains("here"));
+    let (spec, mut other) = record(&home, &id);
+    let whole = std::fs::read(&spec).unwrap();
+    let kill = || {
+        // SAFETY: kills the daemon this test started.
+        unsafe { libc::kill(home.daemon_pid(), libc::SIGKILL) };
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    other.ring_is_file = true;
+    // It is there and can't be opened as a ring.
+    other.ring = spec.clone().into();
+    kill();
+    std::fs::write(&spec, other.encode()).unwrap();
+    assert!(!home.cmd(&["get", &id]).status.success());
+    kill();
+    std::fs::write(&spec, whole).unwrap();
+    assert!(home.screen(&id).contains("here"));
+}
+
+#[test]
+fn a_size_beyond_any_screen_is_cut_down_to_one_that_can_be() {
+    let home = Home::new();
+    let id = home.run("sleep 30");
+    home.ok(&["resize", &id, "3000", "2000"]);
+    let seen = request(&home, "read", serde_json::json!({"session": id}));
+    assert_eq!(
+        (&seen["result"]["cols"], &seen["result"]["rows"]),
+        (&Value::from(1000), &Value::from(1000))
+    );
+}
+
+#[test]
 fn a_hook_can_state_the_status_from_inside_the_session() {
     let home = Home::new();
     let tarae = tarae();

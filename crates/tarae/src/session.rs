@@ -30,6 +30,9 @@ use crate::sys::{self, proc::Processes};
 use crate::wire::Spec;
 
 const SCROLLBACK_LINES: usize = 10_000;
+/// The most columns, and the most lines on the screen, that a terminal has. The console of Windows ends with its program at a
+/// size far beyond a screen, and the cells of one would take gigabytes here.
+pub const MOST_CELLS: u16 = 1000;
 /// How many lines above the screen a checkpoint carries: the first of these that fits, and the screen alone if none
 /// does.
 const CHECKPOINT_HISTORY: [usize; 6] = [2_000, 1_000, 500, 250, 125, 0];
@@ -1028,6 +1031,7 @@ impl Session {
 
     /// Whether the size is another one now.
     fn set_size(&self, (cols, rows): Size) -> io::Result<bool> {
+        let (cols, rows) = (cols.clamp(1, MOST_CELLS), rows.clamp(1, MOST_CELLS));
         let cell = self.viewers().now.cell;
         let all = |cell: u16, count: u16| cell.saturating_mul(count);
         let pixels = cell.map(|(width, height)| (all(width, cols), all(height, rows)));

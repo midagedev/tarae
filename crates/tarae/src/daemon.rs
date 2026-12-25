@@ -23,7 +23,9 @@ use crate::host::{self, Host};
 use crate::json::{self, Value, json};
 use crate::loan::{self, whose};
 use crate::resume;
-use crate::session::{Follow, LABEL_FILE, Revision, Session, View, blocked_kind, task_state};
+use crate::session::{
+    Follow, LABEL_FILE, MOST_CELLS, Revision, Session, View, blocked_kind, task_state,
+};
 use crate::sys::listener::Listener;
 use crate::sys::proc::Processes;
 use crate::sys::{self, c, pty, start};
@@ -76,11 +78,14 @@ impl From<io::Error> for Refusal {
 /// Runs the daemon in the foreground until it is told to stop. Returns an error only when it could not start.
 pub fn run() -> io::Result<()> {
     let home = home::dir()?;
+    let path = home.join("daemon.lock");
     let lock = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
-        .open(home.join("daemon.lock"))?;
+        .open(&path)
+        // Somebody may have made everything in the home read-only. Nothing is written into this one.
+        .or_else(|why| std::fs::File::open(&path).map_err(|_| why))?;
     let path = home::socket(&home);
     // One that was told to stop is gone from its socket a moment before it lets go of the lock. Whoever started this one
     // waits for it, and nobody would start another.
@@ -102,7 +107,7 @@ pub fn run() -> io::Result<()> {
         c::signal(c::SIGPIPE, c::SIG_IGN);
         c::signal(c::SIGHUP, c::SIG_IGN);
     }
-    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(&path).or_else(|_| std::fs::remove_dir(&path));
     let listener = Listener::bind(&path)?;
 
     let daemon = Arc::new(Daemon {
@@ -182,7 +187,8 @@ impl Daemon {
             let Some(id) = entry.file_name().to_str().map(str::to_owned) else {
                 continue;
             };
-            if let Ok(n) = id.parse::<u64>() {
+            // One that is near the end of the numbers isn't ours, and would leave none for the next.
+            if let Some(n) = id.parse::<u64>().ok().filter(|n| *n < u64::MAX / 2) {
                 highest = highest.max(n);
             }
             let dir = entry.path();
@@ -196,12 +202,13 @@ impl Daemon {
             }
             match Session::recover(id.clone(), label, dir.clone(), spec, Arc::clone(&self.host)) {
                 Ok(session) => drop(self.sessions().insert(id, session)),
-                // On Windows this can also be the session of a daemon that ran as administrator.
-                Err(e)
-                    if cfg!(feature = "windows") && e.kind() == io::ErrorKind::PermissionDenied => {
-                }
                 // The ring is gone (a reboot, for a shared-memory ring): nothing of the session is left to show.
-                Err(_) => drop(std::fs::remove_dir_all(&dir)),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    let _ = std::fs::remove_dir_all(&dir);
+                }
+                // Its program may well be running, and the next daemon may get to it: this one had no memory or
+                // descriptors to spare, or on Windows it was started by an administrator.
+                Err(_) => {}
             }
         }
         *self.next_id.lock().unwrap_or_else(PoisonError::into_inner) = highest + 1;
@@ -338,10 +345,12 @@ impl Daemon {
             }
             "resize" => {
                 let session = self.find(p)?;
-                let (cols, rows) = (uint(p, "cols", 0) as u16, uint(p, "rows", 0) as u16);
+                let (cols, rows) = (uint(p, "cols", 0), uint(p, "rows", 0));
                 if cols == 0 || rows == 0 {
                     return Err(refuse("bad_request", "cols and rows must be at least 1"));
                 }
+                let most = u64::from(MOST_CELLS);
+                let (cols, rows) = (cols.min(most) as u16, rows.min(most) as u16);
                 session.resize((cols, rows), None)?;
                 Ok(json!({"cols": cols, "rows": rows}))
             }
@@ -658,8 +667,8 @@ impl Daemon {
             ring_is_file: false,
             ring_bytes: RING_BYTES,
             checkpoint_bytes: CHECKPOINT_BYTES,
-            cols: uint(p, "cols", 120).clamp(2, 1000) as u16,
-            rows: uint(p, "rows", 40).clamp(2, 1000) as u16,
+            cols: uint(p, "cols", 120).clamp(2, MOST_CELLS.into()) as u16,
+            rows: uint(p, "rows", 40).clamp(2, MOST_CELLS.into()) as u16,
             cwd,
             argv,
             env,
