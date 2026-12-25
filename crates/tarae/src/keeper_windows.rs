@@ -336,8 +336,7 @@ impl Keeper {
                     return;
                 }
                 if state.keys.is_empty() {
-                    let next = state.held.next();
-                    (next[..next.len().min(WRITE_CHUNK)].to_vec(), true)
+                    (state.held.whole(WRITE_CHUNK), true)
                 } else {
                     (std::mem::take(&mut state.keys), false)
                 }

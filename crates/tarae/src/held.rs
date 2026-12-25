@@ -36,6 +36,25 @@ impl Held {
         self.bytes.as_slices().0
     }
 
+    /// Up to `most` bytes of what goes to the program next, in one piece that ends within no escape sequence as far as that
+    /// can be. A console takes an ESC that is the last of what it reads for the Escape key, and the rest for text, so
+    /// `next`, which ends where the queue's memory does, is of no use there.
+    #[cfg(any(test, feature = "windows"))]
+    pub fn whole(&self, most: usize) -> Vec<u8> {
+        /// The longest that is kept together. A mouse report has 20 bytes, and the end of a paste 6.
+        const LONGEST: usize = 32;
+        let mut piece: Vec<u8> = self.bytes.iter().take(most).copied().collect();
+        if piece.len() < self.bytes.len() {
+            let from = piece.len().saturating_sub(LONGEST);
+            if let Some(at) = piece[from..].iter().rposition(|byte| *byte == 0x1b)
+                && from + at > 0
+            {
+                piece.truncate(from + at);
+            }
+        }
+        piece
+    }
+
     /// The program took the first `count` bytes of `next`. What to tell the daemon with `TAKEN`, if it is time to.
     pub fn advance(&mut self, count: usize) -> Option<u32> {
         self.bytes.drain(..count);
@@ -109,5 +128,28 @@ mod tests {
         assert!(typed == sent[..typed.len()]);
         unread -= held.give_up().map_or(0, |said| said as usize);
         assert!(held.is_empty() && unread < wire::TAKEN_STEP);
+    }
+
+    #[test]
+    fn an_escape_sequence_is_in_one_piece() {
+        let mut held = Held::default();
+        // Enough to go round the queue's memory many times, at every place of it.
+        for number in 0..5_000_usize {
+            let bytes = [&b"x".repeat(number % 7)[..], b"\x1b[<35;10;4M", b"\x1b[I"].concat();
+            held.push(&bytes);
+            assert!(held.whole(4096) == bytes);
+            held.advance(bytes.len());
+        }
+        held.push(b"0123456789\x1b[201~more");
+        for most in 1..=10 {
+            assert_eq!(held.whole(most).len(), most);
+        }
+        for most in 11..20 {
+            assert_eq!(held.whole(most), b"0123456789");
+        }
+        assert_eq!(held.whole(100).len(), 20);
+        // One that is longer than all that may go at once.
+        held.advance(10);
+        assert_eq!(held.whole(4), b"\x1b[20");
     }
 }
