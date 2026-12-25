@@ -60,6 +60,18 @@ pub fn session_dir(home: &Path, id: &str) -> PathBuf {
     home.join("sessions").join(id)
 }
 
+/// A session's keeper listens here.
+pub fn keeper_socket(session: &Path) -> PathBuf {
+    session.join("k.sock")
+}
+
+/// Removes all that is kept of a session.
+pub fn forget(session: &Path) {
+    // Alone, as `remove_dir_all` stops at a socket on Windows. One of a keeper that ended by itself is gone already.
+    let _ = std::fs::remove_file(keeper_socket(session));
+    let _ = std::fs::remove_dir_all(session);
+}
+
 /// Where a session's ring is found, see `sys_windows.rs` of tarae-ring.
 #[cfg(feature = "windows")]
 pub fn ring_name(home: &Path, id: &str) -> String {

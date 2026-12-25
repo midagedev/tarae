@@ -10,3 +10,15 @@ pub mod proc;
 pub mod pty;
 pub mod start;
 pub mod user;
+
+/// Why there can be no sessions on this Windows, if so. To be asked before anything else, since the program ends at the first
+/// function that is missing. The pseudoconsole is the newest thing that is needed.
+pub fn too_old() -> Option<&'static str> {
+    lacks("kernel32.dll", "CreatePseudoConsole")
+}
+
+/// The same for a function that is said.
+pub fn lacks(dll: &str, function: &str) -> Option<&'static str> {
+    (tarae_ring::windows::seek(dll, function) == 0)
+        .then_some("this needs Windows 10, version 1809, or a later one")
+}

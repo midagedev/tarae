@@ -135,6 +135,10 @@ fn run(mut argv: Vec<String>) -> Result<ExitCode, String> {
         println!("tarae {}", crate::daemon::VERSION);
         return Ok(ExitCode::SUCCESS);
     }
+    #[cfg(feature = "windows")]
+    if let Some(why) = crate::sys::too_old() {
+        return Err(why.into());
+    }
     let verb = argv.remove(0);
     let mut args = Args { rest: argv };
 

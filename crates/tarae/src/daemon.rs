@@ -127,9 +127,7 @@ pub fn run() -> io::Result<()> {
             continue;
         }
         let daemon = Arc::clone(&daemon);
-        let _ = std::thread::Builder::new()
-            .name("client".into())
-            .spawn(move || daemon.serve(stream));
+        let _ = sys::thread("client").spawn(move || daemon.serve(stream));
     }
 }
 
@@ -204,7 +202,7 @@ impl Daemon {
                 Ok(session) => drop(self.sessions().insert(id, session)),
                 // The ring is gone (a reboot, for a shared-memory ring): nothing of the session is left to show.
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                    let _ = std::fs::remove_dir_all(&dir);
+                    home::forget(&dir);
                 }
                 // Its program may well be running, and the next daemon may get to it: this one had no memory or
                 // descriptors to spare, or on Windows it was started by an administrator.
@@ -402,7 +400,7 @@ impl Daemon {
                 self.sessions().remove(&session.id);
                 self.host.bell.ring();
                 let _ = Writer::unlink(&session.backing);
-                let _ = std::fs::remove_dir_all(&session.dir);
+                home::forget(&session.dir);
                 Ok(json!({"removed": &session.id}))
             }
             "label" => {
@@ -662,7 +660,7 @@ impl Daemon {
         let dir = home::session_dir(&self.home, &id);
         home::ensure_private(&dir)?;
         let mut spec = Spec {
-            socket: dir.join("k.sock"),
+            socket: home::keeper_socket(&dir),
             ring: home::ring_name(&self.home, &id).into(),
             ring_is_file: false,
             ring_bytes: RING_BYTES,
@@ -714,7 +712,7 @@ impl Daemon {
             }
             Err(e) => {
                 lists::keep(&mut self.starting(), |it| *it != id);
-                let _ = std::fs::remove_dir_all(&dir);
+                home::forget(&dir);
                 Err(refuse("spawn_failed", e.to_string()))
             }
         }
@@ -867,53 +865,49 @@ fn attach(
     {
         let (session, left) = (Arc::clone(session), Arc::clone(&left));
         let again = Arc::clone(&again);
-        std::thread::Builder::new()
-            .name("attached".into())
-            .spawn(move || {
-                let mut report = loan::Report::default();
-                while let Ok((kind, payload)) = crate::attach::read_frame(&mut requests) {
-                    let done = match (kind, payload.as_slice()) {
-                        (from_client::REPAINT, _) => {
-                            again.store(true, Ordering::Release);
-                            session.nudge();
-                            Ok(())
-                        }
-                        _ if read_only => Ok(()),
-                        (from_client::HERE, _) => {
-                            if !guest {
-                                session.is_used();
-                            }
-                            Ok(())
-                        }
-                        (from_client::INPUT, bytes) => {
-                            if !guest && report.is_use(bytes) {
-                                session.is_used();
-                            }
-                            session.typed_by_person(bytes, || left.load(Ordering::Acquire))
-                        }
-                        (from_client::RESIZE, &[a, b, c, d]) => {
-                            let (cols, rows) =
-                                (u16::from_le_bytes([a, b]), u16::from_le_bytes([c, d]));
-                            resize(&session, cols, rows)
-                        }
-                        (from_client::RESIZE_PIXELS, &[a, b, c, d, w0, w1, h0, h1]) => {
-                            let cell = (u16::from_le_bytes([w0, w1]), u16::from_le_bytes([h0, h1]));
-                            if let Some(client) = client {
-                                session.looks(client, known(cell));
-                            }
-                            let (cols, rows) =
-                                (u16::from_le_bytes([a, b]), u16::from_le_bytes([c, d]));
-                            resize(&session, cols, rows)
-                        }
-                        _ => Ok(()),
-                    };
-                    if done.is_err() {
-                        break;
+        sys::thread("attached").spawn(move || {
+            let mut report = loan::Report::default();
+            while let Ok((kind, payload)) = crate::attach::read_frame(&mut requests) {
+                let done = match (kind, payload.as_slice()) {
+                    (from_client::REPAINT, _) => {
+                        again.store(true, Ordering::Release);
+                        session.nudge();
+                        Ok(())
                     }
+                    _ if read_only => Ok(()),
+                    (from_client::HERE, _) => {
+                        if !guest {
+                            session.is_used();
+                        }
+                        Ok(())
+                    }
+                    (from_client::INPUT, bytes) => {
+                        if !guest && report.is_use(bytes) {
+                            session.is_used();
+                        }
+                        session.typed_by_person(bytes, || left.load(Ordering::Acquire))
+                    }
+                    (from_client::RESIZE, &[a, b, c, d]) => {
+                        let (cols, rows) = (u16::from_le_bytes([a, b]), u16::from_le_bytes([c, d]));
+                        resize(&session, cols, rows)
+                    }
+                    (from_client::RESIZE_PIXELS, &[a, b, c, d, w0, w1, h0, h1]) => {
+                        let cell = (u16::from_le_bytes([w0, w1]), u16::from_le_bytes([h0, h1]));
+                        if let Some(client) = client {
+                            session.looks(client, known(cell));
+                        }
+                        let (cols, rows) = (u16::from_le_bytes([a, b]), u16::from_le_bytes([c, d]));
+                        resize(&session, cols, rows)
+                    }
+                    _ => Ok(()),
+                };
+                if done.is_err() {
+                    break;
                 }
-                left.store(true, Ordering::Release);
-                session.nudge();
-            })?;
+            }
+            left.store(true, Ordering::Release);
+            session.nudge();
+        })?;
     }
 
     let mut send = |kind: u8, payload: &[u8]| {

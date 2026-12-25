@@ -27,17 +27,22 @@ pub fn wide(text: &str) -> Vec<u16> {
 
 /// The address of a function that every supported Windows has. The program ends if it is not there.
 pub fn find(dll: &str, name: &str) -> usize {
-    let dll_name = wide(dll);
-    let function: Vec<u8> = name.bytes().chain(Some(0)).collect();
-    // SAFETY: both end in zero and live until the calls return.
-    let at = unsafe {
-        match LoadLibraryExW(dll_name.as_ptr(), 0, LOAD_LIBRARY_SEARCH_SYSTEM32) {
-            0 => 0,
-            module => GetProcAddress(module, function.as_ptr()),
-        }
-    };
+    let at = seek(dll, name);
     assert!(at != 0, "Windows has no {name} in {dll}");
     at
+}
+
+/// The same, or 0 if this Windows does not have it.
+pub fn seek(dll: &str, name: &str) -> usize {
+    let dll = wide(dll);
+    let name: Vec<u8> = name.bytes().chain(Some(0)).collect();
+    // SAFETY: both end in zero and live until the calls return.
+    unsafe {
+        match LoadLibraryExW(dll.as_ptr(), 0, LOAD_LIBRARY_SEARCH_SYSTEM32) {
+            0 => 0,
+            module => GetProcAddress(module, name.as_ptr()),
+        }
+    }
 }
 
 /// The number of what went wrong in this thread's last call. To be asked at once.

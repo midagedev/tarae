@@ -342,9 +342,7 @@ impl Session {
             }),
         });
         let pump = Arc::clone(&session);
-        std::thread::Builder::new()
-            .name(format!("session-{}", session.id))
-            .spawn(move || pump.pump())?;
+        sys::thread(&format!("session-{}", session.id)).spawn(move || pump.pump())?;
         // The guest of the daemon before this one may come back, and nobody else would return its size.
         session.return_size_later();
         Ok(session)
@@ -450,12 +448,10 @@ impl Session {
             return;
         }
         let session = Arc::clone(self);
-        let waits = std::thread::Builder::new()
-            .name("resume".into())
-            .spawn(move || {
-                let goes_on = !session.wait_ended(LEAVES_WITH_ITS_TERMINAL);
-                session.resume().left(goes_on);
-            });
+        let waits = sys::thread("resume").spawn(move || {
+            let goes_on = !session.wait_ended(LEAVES_WITH_ITS_TERMINAL);
+            session.resume().left(goes_on);
+        });
         if waits.is_err() {
             self.resume().left(false);
         }
@@ -986,7 +982,7 @@ impl Session {
             loan.turn
         };
         let session = Arc::clone(self);
-        let waits = std::thread::Builder::new().spawn(move || {
+        let waits = sys::thread("size").spawn(move || {
             std::thread::sleep(loan::GRACE);
             let loan = session.loan();
             if loan.turn == turn {

@@ -13,9 +13,9 @@ use std::time::{Duration, Instant};
 
 use crate::inbox::Inbox;
 use crate::queue::{self, INPUT_MAX, Queue};
-use crate::sys::c;
 #[cfg(not(feature = "windows"))]
 use crate::sys::proc;
+use crate::sys::{self, c};
 use crate::unread::Unread;
 use crate::wire::{self, Parsed, to_daemon, to_keeper};
 
@@ -164,18 +164,16 @@ impl Link {
         out.writing = true;
         drop(out);
         let link = Arc::clone(self);
-        let started = std::thread::Builder::new()
-            .name("typing".into())
-            .spawn(move || {
-                loop {
-                    wait_for(&stream, c::POLLOUT, 500);
-                    let mut out = link.lock();
-                    if out.flush().is_err() || out.queue.left() == 0 {
-                        out.writing = false;
-                        return;
-                    }
+        let started = sys::thread("typing").spawn(move || {
+            loop {
+                wait_for(&stream, c::POLLOUT, 500);
+                let mut out = link.lock();
+                if out.flush().is_err() || out.queue.left() == 0 {
+                    out.writing = false;
+                    return;
                 }
-            });
+            }
+        });
         if started.is_err() {
             self.lock().writing = false;
         }

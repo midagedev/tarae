@@ -16,7 +16,7 @@ pub mod start;
 #[cfg(feature = "windows")]
 mod windows;
 #[cfg(feature = "windows")]
-pub use windows::{c, console, listener, proc, pty, start, user};
+pub use windows::{c, console, lacks, listener, proc, pty, start, too_old, user};
 
 /// Gives the memory that the allocator keeps for later back to the system. To be called after something large that isn't
 /// needed all the time. Rattle's allocator keeps up to 64 MiB of each freed block, and can be told. For the others there is
@@ -24,4 +24,13 @@ pub use windows::{c, console, listener, proc, pty, start, user};
 pub fn release_kept() {
     #[cfg(feature = "rattle")]
     std::alloc::release_kept();
+}
+
+/// A thread that the daemon has for a session or a caller. Windows counts the whole stack as used memory, and Rattle's library
+/// gives each thread 8 MiB. The most that was seen is 450 KiB, for a request nested as deep as `json.rs` allows.
+pub fn thread(name: &str) -> std::thread::Builder {
+    let thread = std::thread::Builder::new().name(name.into());
+    #[cfg(feature = "windows")]
+    let thread = thread.stack_size(1 << 20);
+    thread
 }
