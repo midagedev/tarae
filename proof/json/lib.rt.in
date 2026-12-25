@@ -31,6 +31,7 @@ impl Model for Value {
 }
 
 // item tarae/src/json.rs CONTROLS
+// item tarae/src/json.rs HIGH_CONTROLS
 
 fn write_string(f: &mut fmt::Formatter<'_>, text: &str) -> fmt::Result
     ensures { specs.Writes (specs.IsWritten text.now) f.old result f.new }

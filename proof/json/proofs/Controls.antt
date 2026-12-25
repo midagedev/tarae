@@ -1,9 +1,9 @@
--- What the text of the control characters holds.
+-- What the texts of the control characters holds.
 from RattleGenerated.Prelude use ThisTarget
 mod Controls {𝓁} ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌
-from Rattle.json.crate.contracts {𝓁} use CONTROLS-value
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.json.crate.contracts {𝓁} use CONTROLS-value, HIGH_CONTROLS-value
 from Rattle.json.crate.proofs.Writing use Escapes
 from RattleGenerated.Prelude use List, drop, refl, take, ◌≡◌, ⊤
 from native.List use drop-drop, drop-take
@@ -17,17 +17,17 @@ Holds (suc count) first list = Escapes first (take 6 list) × Holds count (suc f
 
 holds : Holds 32 0 CONTROLS-value.now
 holds =
-    ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega),
-    ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega),
-    ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega),
-    ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega),
-    ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega),
-    ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega),
-    ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega),
-    ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega),
-    ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega),
-    ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega),
-    ((refl, λ _. refl, refl, omega), ((refl, λ _. refl, refl, omega), tt))))))))))))))))))))))))))))))))
+    ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl),
+    ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl),
+    ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl),
+    ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl),
+    ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl),
+    ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl),
+    ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl),
+    ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl),
+    ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl),
+    ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl),
+    ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl), tt))))))))))))))))))))))))))))))))
 
 nth : (count first at : ℕ) (list : List ℕ) → Holds count first list → at < count
     → Escapes (first + at) (take 6 (drop (at * 6) list))
@@ -51,3 +51,28 @@ control byte start run small at is =
         ∙ ap (λ n. take 6 (drop n CONTROLS-value.now)) at in
     subst (Escapes byte) (sym whole) (subst (λ n. Escapes n (take 6 (drop (byte * 6) CONTROLS-value.now))) (zero-add byte)
       (nth 32 0 byte CONTROLS-value.now holds small))
+
+high_holds : Holds 32 0x80 HIGH_CONTROLS-value.now
+high_holds =
+    ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl),
+    ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl),
+    ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl),
+    ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl),
+    ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl),
+    ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl),
+    ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl),
+    ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl),
+    ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl),
+    ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl),
+    ((refl, λ _. refl, refl, refl), ((refl, λ _. refl, refl, refl), tt))))))))))))))))))))))))))))))))
+
+pub high_control : (byte start : ℕ) (run : List ℕ) → 0x80 ≤ byte → byte ≤ 0x9f → start ≡ (byte - 0x80) * 6
+    → run ≡ drop start (take (start + 6) HIGH_CONTROLS-value.now) → Escapes byte run
+high_control byte start run low high at is =
+    let back : 0x80 + (byte - 0x80) ≡ byte = omega only low in
+    let six : (start + 6) - start ≡ 6 = omega in
+    let whole : run ≡ take 6 (drop ((byte - 0x80) * 6) HIGH_CONTROLS-value.now) =
+      is ∙ drop-take start (start + 6) HIGH_CONTROLS-value.now ∙ ap (λ n. take n (drop start HIGH_CONTROLS-value.now)) six
+        ∙ ap (λ n. take 6 (drop n HIGH_CONTROLS-value.now)) at in
+    subst (Escapes byte) (sym whole) (subst (λ n. Escapes n (take 6 (drop ((byte - 0x80) * 6) HIGH_CONTROLS-value.now))) back
+      (nth 32 0x80 (byte - 0x80) HIGH_CONTROLS-value.now high_holds (omega only (low, high))))

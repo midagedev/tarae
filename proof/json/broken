@@ -43,13 +43,23 @@ number: if self.at == whole { @@ if self.at != whole {
 number: Ok(value) if value != 0 => @@ Ok(value) if value != 1 =>
 string: byte >= 0x20 && @@ byte > 0x20 &&
 string: if self.eat(b'"') @@ if self.eat(b'\'')
-write_string: from = at + 1; @@ from = at + 2;
+write_string: { at + 1 } @@ { at + 2 }
+write_string: { at + 2 } @@ { at + 1 }
 write_string: b'\\' => "\\\\" @@ b'\\' => "\\"
 write_string: b'"' => "\\\"" @@ b'"' => "\""
 write_string: 0x00..=0x1f => @@ 0x00..=0x1e =>
 write_string: text[from..at] @@ text[0..at]
 write_string: usize::from(byte) * 6 @@ usize::from(byte ^ 1) * 6
-write_string: start + 6] @@ start + 5]
+write_string: &CONTROLS[start..start + 6] @@ &CONTROLS[start..start + 5]
+write_string: &HIGH_CONTROLS[start..start + 6] @@ &HIGH_CONTROLS[start..start + 5]
+write_string: 0x7f => "\\u007f" @@ 0x7f => "\\u007e"
+write_string: 0x80..=0x9f @@ 0x80..=0x9e
+write_string: 0xc2 => match @@ 0xc3 => match
+write_string: byte != 0xc2 @@ byte != 0xc3
+write_string: byte != 0x7f @@ byte != 0x7e
+write_string: byte > b'\\' @@ byte > b'['
+write_string: next - 0x80 @@ next - 0x7f
+write_string: get(at + 1) @@ get(at)
 write_string: b'\r' => "\\r" @@ b'\r' => "\\n"
 parse: parser.at == text.len() @@ parser.at <= text.len()
 parse: parser.value(0) @@ parser.value(1)

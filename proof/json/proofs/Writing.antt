@@ -4,11 +4,12 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Unsafe.Elements use take_at
 from Rattle.core.specs.Text.Utf8 use encode
 from Rattle.json.specs use
-    Added, HasWritten, IsString, IsWritten, Quotes, Writes, all_itself, ends, escape, escaped, is_itself, itself, no_control
+    Added, HasWritten, IsString, IsWritten, Quotes, Writes, all_itself, ends, escape, escaped, is_itself, itself,
+    Pending, between, clean, no_control, half_after
 use Rattle.std.specs.Fmt as fmt
 from Rattle.std.specs.Fmt use Formatter
 from RattleGenerated.Prelude use
-    Err, List, Ok, Result, Some, [], drop, false, length, min, refl, take, true, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ⊤
+    Bool, Err, List, Ok, Result, Some, [], drop, eqb, false, inl, inr, length, min, refl, take, true, ◌&&◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ⊤, ◌⊎◌
 from native.List use get_elem?, take-append-drop, take-take
 from std.List use append-nil, append_assoc
 from std.Path use ap, subst, sym, ◌∙◌
@@ -45,11 +46,28 @@ added_both one other before middle after first second =
 
 -- ---- What stands for what
 
-pub none_above : (one other : List ℕ) → no_control one ≡ true → no_control other ≡ true → no_control (one ++ other) ≡ true
-none_above [] other _ fine = fine
-none_above (byte ∷ one) other good fine =
-    let rest = none_above one other (grind only good) fine in
-    grind only (good, rest)
+pub clean_both : (half : Bool) (one other : List ℕ)
+    → clean half (one ++ other) ≡ clean half one && clean (half_after half one) other
+clean_both half [] other = refl
+clean_both half (byte ∷ one) other = grind only (clean_both (eqb byte 0xc2) one other)
+
+pub half_both : (half : Bool) (one other : List ℕ) → half_after half (one ++ other) ≡ half_after (half_after half one) other
+half_both half [] other = refl
+half_both half (byte ∷ one) other = half_both (eqb byte 0xc2) one other
+
+-- `one` is no first half of a character, so what follows it stands for itself.
+pub none_above : (one other : List ℕ) → no_control one ≡ true → half_after false one ≡ false → no_control other ≡ true
+    → no_control (one ++ other) ≡ true
+none_above one other good closed fine =
+    clean_both false one other ∙ ap (λ it. it && clean (half_after false one) other) good
+      ∙ ap (λ half. clean half other) closed ∙ fine
+
+-- After whatever bytes, one of ASCII ends what was half.
+pub starts_plain : (byte : ℕ) (rest one : List ℕ) → byte < 128 → no_control one ≡ true → no_control (byte ∷ rest) ≡ true
+    → no_control (one ++ byte ∷ rest) ≡ true
+starts_plain byte rest one small good fine =
+    let either : clean (half_after false one) (byte ∷ rest) ≡ true = grind only (small, fine) in
+    clean_both false one (byte ∷ rest) ∙ ap (λ it. it && clean (half_after false one) (byte ∷ rest)) good ∙ either
 
 pub quotes_both : (text more run other : List ℕ) → Quotes text run → Quotes more other
     → Quotes (text ++ more) (run ++ other)
@@ -68,51 +86,46 @@ quotes_itself (byte ∷ run) good list tail rest string =
     itself byte (run ++ list) (run ++ tail) rest large not_quote not_backslash
       (quotes_itself run (grind only good) list tail rest string)
 
-pub itself_above : (run : List ℕ) → all_itself run ≡ true → no_control run ≡ true
-itself_above [] _ = refl
-itself_above (byte ∷ run) good =
-    let rest = itself_above run (grind only good) in
-    grind only (good, rest)
-
 pub all_both : (one other : List ℕ) → all_itself one ≡ true → all_itself other ≡ true → all_itself (one ++ other) ≡ true
 all_both [] other _ fine = fine
 all_both (byte ∷ one) other good fine =
     let rest = all_both one other (grind only good) fine in
     grind only (good, rest)
 
--- `run` is a backslash and what the parser takes for this byte of ASCII.
-abbrev pub Escapes : (byte : ℕ) (run : List ℕ) → Type 0
-Escapes byte run =
-    (run ≡ 0x5c ∷ drop 1 run) × ((rest : List ℕ) → escape (drop 1 run ++ rest) ≡ Some (byte, rest))
-      × (no_control run ≡ true) × (byte < 128)
+-- `run` is a backslash and what the parser takes for this character.
+abbrev pub Escapes : (char : ℕ) (run : List ℕ) → Type 0
+Escapes char run =
+    (run ≡ 0x5c ∷ drop 1 run) × ((rest : List ℕ) → escape (drop 1 run ++ rest) ≡ Some (char, rest))
+      × (no_control run ≡ true) × (half_after false run ≡ false)
 
-pub quotes_escape : (byte : ℕ) (run : List ℕ) → Escapes byte run → Quotes (byte ∷ []) run
-quotes_escape byte run (backslash, reads, _, small) list tail rest string =
-    let one : encode byte ≡ byte ∷ [] = grind only small in
-    subst (λ run. IsString (run ++ list) (byte ∷ tail) rest) (sym backslash)
-      (subst (λ front. IsString (0x5c ∷ drop 1 run ++ list) (front ++ tail) rest) one
-        (escaped byte (drop 1 run ++ list) list tail rest (reads list) string))
+pub quotes_escape : (char : ℕ) (run : List ℕ) → Escapes char run → Quotes (encode char) run
+quotes_escape char run (backslash, reads, _, _) list tail rest string =
+    subst (λ run. IsString (run ++ list) (encode char ++ tail) rest) (sym backslash)
+      (escaped char (drop 1 run ++ list) list tail rest (reads list) string)
 
 pub quote : Escapes 0x22 (0x5c ∷ 0x22 ∷ [])
-quote = (refl, λ _. refl, refl, omega)
+quote = (refl, λ _. refl, refl, refl)
 
 pub backslash : Escapes 0x5c (0x5c ∷ 0x5c ∷ [])
-backslash = (refl, λ _. refl, refl, omega)
+backslash = (refl, λ _. refl, refl, refl)
 
 pub backspace : Escapes 8 (0x5c ∷ 0x62 ∷ [])
-backspace = (refl, λ _. refl, refl, omega)
+backspace = (refl, λ _. refl, refl, refl)
 
 pub form_feed : Escapes 12 (0x5c ∷ 0x66 ∷ [])
-form_feed = (refl, λ _. refl, refl, omega)
+form_feed = (refl, λ _. refl, refl, refl)
 
 pub line_feed : Escapes 10 (0x5c ∷ 0x6e ∷ [])
-line_feed = (refl, λ _. refl, refl, omega)
+line_feed = (refl, λ _. refl, refl, refl)
 
 pub return : Escapes 13 (0x5c ∷ 0x72 ∷ [])
-return = (refl, λ _. refl, refl, omega)
+return = (refl, λ _. refl, refl, refl)
 
 pub tab : Escapes 9 (0x5c ∷ 0x74 ∷ [])
-tab = (refl, λ _. refl, refl, omega)
+tab = (refl, λ _. refl, refl, refl)
+
+pub delete : Escapes 0x7f (0x5c ∷ 0x75 ∷ 0x30 ∷ 0x30 ∷ 0x37 ∷ 0x66 ∷ [])
+delete = (refl, λ _. refl, refl, refl)
 
 -- ---- The loop
 
@@ -139,10 +152,67 @@ one_itself text from at byte order is fine good =
     let alone : all_itself (byte ∷ []) ≡ true = grind only fine in
     ap all_itself (taken_one_more text from at byte order is) ∙ all_both (drop from (take at text)) (byte ∷ []) good alone
 
-pub nothing_between : (text : List ℕ) (from : ℕ) → drop from (take from text) ≡ []
-nothing_between text zero = refl
-nothing_between [] (suc from) = refl
-nothing_between (first ∷ text) (suc from) = nothing_between text from
+pub nothing_between : (text : List ℕ) (from at : ℕ) → at ≤ from → drop from (take at text) ≡ []
+nothing_between text from zero _ = grind
+nothing_between [] from (suc at) _ = grind
+nothing_between (first ∷ text) zero (suc at) past = absurd (omega only past)
+nothing_between (first ∷ text) (suc from) (suc at) past = nothing_between text from at (omega only past)
+
+-- One byte more that needs no escape. If it is 0xc2, what follows makes no control character of it.
+pub goes_by : (text : List ℕ) (from at byte : ℕ) → get_elem? text at ≡ Some byte → is_itself byte ≡ true → byte ≢ 0x7f
+    → (byte ≡ 0xc2 → (next : ℕ) → get_elem? text (at + 1) ≡ Some next → between 0x80 0x9f next ≡ false)
+    → Pending text from at → Pending text from (at + 1)
+goes_by text from at byte is fine not_delete next (near, good, clear, half, ahead) =
+    let ways : (from ≤ at) ⊎ (from ≡ at + 1) = omega only near in
+    elim ways [
+      | inl order ↦
+          let piece = drop from (take at text) in
+          let whole = taken_one_more text from at byte order is in
+          let not_second : half_after false piece ≡ true → between 0x80 0x9f byte ≡ false = λ it. half it byte is in
+          let alone : clean (half_after false piece) (byte ∷ []) ≡ true = grind only (fine, not_delete, not_second) in
+          let last : half_after false (drop from (take (at + 1) text)) ≡ eqb byte 0xc2 =
+            ap (half_after false) whole ∙ half_both false piece (byte ∷ []) in
+          (omega only order, one_itself text from at byte order is fine good,
+            ap no_control whole ∙ clean_both false piece (byte ∷ [])
+              ∙ ap (λ it. it && clean (half_after false piece) (byte ∷ [])) clear ∙ alone,
+            λ it. next (grind only (last, it)), λ past. absurd (omega only (order, past)))
+      | inr same ↦
+          let empty = nothing_between text from (at + 1) (omega only same) in
+          (omega only same, ap all_itself empty, ap no_control empty,
+            λ it. absurd (grind only (ap (half_after false) empty, it)), λ past. absurd (omega only (same, past)))
+    ]
+
+-- All was written, up to here or to the end of a character that ends one byte further on.
+pub all_written : (text : List ℕ) (from at : ℕ) → at ≤ from → from ≤ at + 1
+    → (at < from → (byte : ℕ) → get_elem? text at ≡ Some byte → between 0x80 0x9f byte ≡ true) → Pending text from at
+all_written text from at past near ahead =
+    let empty = nothing_between text from at past in
+    (near, ap all_itself empty, ap no_control empty, λ it. absurd (grind only (ap (half_after false) empty, it)), ahead)
+
+-- Before an escape, the text up to there was written or is in the piece.
+pub nothing_ahead : (text : List ℕ) (from at byte : ℕ) → get_elem? text at ≡ Some byte → (byte < 128) ⊎ (byte ≡ 0xc2)
+    → Pending text from at → from ≤ at
+nothing_ahead text from at byte is starts (near, _, _, _, ahead) =
+    let ways : (from ≤ at) ⊎ (at < from) = omega in
+    elim ways [ inl order ↦ order | inr past ↦ absurd (grind only (ahead past byte is, starts)) ]
+
+-- A character of two bytes that ends the text up to here.
+pub two_more : (text : List ℕ) (cut byte : ℕ) → get_elem? text cut ≡ Some 0xc2 → get_elem? text (cut + 1) ≡ Some byte
+    → 0x80 ≤ byte → byte ≤ 0x9f → take (cut + 2) text ≡ take cut text ++ encode byte
+two_more text cut byte first second low high =
+    let one : cut + 1 ≡ suc cut = omega in
+    let two : cut + 2 ≡ suc (cut + 1) = omega in
+    let spelled : encode byte ≡ 0xc2 ∷ byte ∷ [] = grind only (low, high) in
+    ap (λ n. take n text) two ∙ take_at text (cut + 1) second
+      ∙ ap (λ front. front ++ byte ∷ []) (ap (λ n. take n text) one ∙ take_at text cut first)
+      ∙ append_assoc (take cut text) (0xc2 ∷ []) (byte ∷ []) ∙ ap (λ it. take cut text ++ it) (sym spelled)
+
+pub one_more : (text : List ℕ) (at byte : ℕ) → get_elem? text at ≡ Some byte → byte < 128
+    → take (at + 1) text ≡ take at text ++ encode byte
+one_more text at byte is small =
+    let next : at + 1 ≡ suc at = omega in
+    let spelled : encode byte ≡ byte ∷ [] = grind only small in
+    ap (λ n. take n text) next ∙ take_at text at is ∙ ap (λ it. take at text ++ it) (sym spelled)
 
 up_to : (text : List ℕ) (from at : ℕ) → from ≤ at → take at text ≡ take from text ++ drop from (take at text)
 up_to text from at after =
@@ -151,27 +221,37 @@ up_to text from at after =
       ∙ ap (λ front. front ++ drop from (take at text)) (take-take from at text ∙ ap (λ n. take n text) least)
 
 -- The piece that needs no escape, and one escape.
-pub goes_on : (text : List ℕ) (from at byte : ℕ) (run : List ℕ) (start before middle after : Formatter (List ℕ))
-    → from ≤ at → get_elem? text at ≡ Some byte → all_itself (drop from (take at text)) ≡ true → Escapes byte run
-    → HasWritten (take from text) start before → Added (drop from (take at text)) before middle → Added run middle after
-    → HasWritten (take (at + 1) text) start after
-goes_on text from at byte run start before middle after order is good fits (done, has, quoted, above) first second =
-    let piece = drop from (take at text) in
-    let next : at + 1 ≡ suc at = omega in
-    let whole : take (at + 1) text ≡ take from text ++ (piece ++ byte ∷ []) =
-      ap (λ n. take n text) next ∙ take_at text at is ∙ ap (λ front. front ++ byte ∷ []) (up_to text from at order)
-        ∙ append_assoc (take from text) piece (byte ∷ []) in
+pub goes_on : (text : List ℕ) (from cut next char : ℕ) (run : List ℕ) (start before middle after : Formatter (List ℕ))
+    → from ≤ cut → take next text ≡ take cut text ++ encode char → all_itself (drop from (take cut text)) ≡ true
+    → no_control (drop from (take cut text)) ≡ true → Escapes char run
+    → HasWritten (take from text) start before → Added (drop from (take cut text)) before middle → Added run middle after
+    → HasWritten (take next text) start after
+goes_on text from cut next char run start before middle after order more good clear fits (done, has, quoted, above, closed)
+    first second =
+    let piece = drop from (take cut text) in
+    let whole : take next text ≡ take from text ++ (piece ++ encode char) =
+      more ∙ ap (λ front. front ++ encode char) (up_to text from cut order)
+        ∙ append_assoc (take from text) piece (encode char) in
+    let start_of = fits.0 in
+    let clear_run : no_control (piece ++ run) ≡ true =
+      subst (λ run. no_control (piece ++ run) ≡ true) (sym start_of)
+        (starts_plain 0x5c (drop 1 run) piece omega clear (sym (ap no_control start_of) ∙ fits.2)) in
+    let shut : (half : Bool) → half_after half run ≡ false = λ half.
+      ap (half_after half) start_of ∙ sym (ap (half_after false) start_of) ∙ fits.3 in
     (done ++ (piece ++ run),
       added_both (0x22 ∷ done) (piece ++ run) start before after has (added_both piece run before middle after first second),
       subst (λ text. Quotes text (done ++ (piece ++ run))) (sym whole)
-        (quotes_both (take from text) (piece ++ byte ∷ []) done (piece ++ run) quoted
-          (quotes_both piece (byte ∷ []) piece run (quotes_itself piece good) (quotes_escape byte run fits))),
-      none_above done (piece ++ run) above (none_above piece run (itself_above piece good) fits.2))
+        (quotes_both (take from text) (piece ++ encode char) done (piece ++ run) quoted
+          (quotes_both piece (encode char) piece run (quotes_itself piece good) (quotes_escape char run fits))),
+      none_above done (piece ++ run) above closed clear_run,
+      half_both false done (piece ++ run) ∙ half_both (half_after false done) piece run
+        ∙ shut (half_after (half_after false done) piece))
 
 pub finishes : {E : Type 0} (text : List ℕ) (from : ℕ) (start before middle after : Formatter (List ℕ)) (result : Result ⊤ E)
-    → all_itself (drop from text) ≡ true → HasWritten (take from text) start before → Added (drop from text) before middle
+    → all_itself (drop from text) ≡ true → no_control (drop from text) ≡ true → HasWritten (take from text) start before → Added (drop from text) before middle
     → Added (0x22 ∷ []) middle after → result ≡ Ok tt → Writes (IsWritten text) start result after
-finishes text from start before middle after result good (done, has, quoted, above) first second fine =
+finishes text from start before middle after result good clear (done, has, quoted, above, closed)
+    first second fine =
     let piece = drop from text in
     let run = done ++ (piece ++ 0x22 ∷ []) in
     let all = added_both (0x22 ∷ done) (piece ++ 0x22 ∷ []) start before after has
@@ -186,5 +266,5 @@ finishes text from start before middle after result good (done, has, quoted, abo
     (fine, all.0, λ plain.
       let there = all.1 plain in
       (there.0, 0x22 ∷ run,
-        (run, refl, string, none_above done (piece ++ 0x22 ∷ []) above (none_above piece (0x22 ∷ []) (itself_above piece good) refl)),
+        (run, refl, string, none_above done (piece ++ 0x22 ∷ []) above closed (starts_plain 0x22 [] piece omega clear refl)),
         there.1))

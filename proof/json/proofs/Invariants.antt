@@ -8,7 +8,7 @@ from Rattle.core.specs.Numbers.Decimal use AreDigits
 from Rattle.json.specs use IsString, Reads, Remains, Steps, hex, left
 from Rattle.core.specs.Text.Str use IsBoundary
 from Rattle.json.specs use
-    Added, FieldsFrom, FieldsLeft, HasWritten, ItemsFrom, ItemsLeft, all_itself, skip
+    Added, FieldsFrom, FieldsLeft, HasWritten, ItemsFrom, ItemsLeft, Pending, skip
 from Rattle.json.types use MAX_DEPTH
 from Prim.Native.Nat use ℕ, ◌+◌
 from RattleGenerated.Prelude use List, drop, length, take, ◌++◌, ◌-◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, true
@@ -17,9 +17,9 @@ from RattleGenerated.Prelude use List, drop, length, take, ◌++◌, ◌-◌, �
 abbrev pub write_string {𝓁} : write_string-given {𝓁, _}
 write_string = record {
   loop-at = λ now.
-      (now.from ≤ now.at-iterator.count) × (now.at-iterator.count ≤ length now.text.now)
+      (now.at-iterator.count ≤ length now.text.now)
       × (now.at-iterator.source ≡ drop now.at-iterator.count now.text.now) × IsBoundary now.text.now now.from
-      × (all_itself (drop now.from (take now.at-iterator.count now.text.now)) ≡ true)
+      × Pending now.text.now now.from now.at-iterator.count
       × HasWritten (take now.from now.text.now) now.args.f.old now.f.old;
 }
 

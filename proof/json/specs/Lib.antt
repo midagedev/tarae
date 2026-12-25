@@ -10,7 +10,7 @@ from Rattle.std.specs.Collections.BTree use altered
 from Rattle.std.specs.Fmt use Formatter
 from Rattle.json.types use Float, MAX_DEPTH, Negative, Number-Type, Parser, Unsigned
 from RattleIntegers.Integer use pos, ◌+ℤ◌
-from RattleGenerated.Prelude use Bool, Err, List, Ok, Option, Result, Some, [], cond, drop, eqb, false, leb, length, ltb, not, true, ◌&&◌, ◌||◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from RattleGenerated.Prelude use Bool, Err, List, Ok, Option, Result, Some, [], cond, drop, eqb, false, leb, length, ltb, not, take, true, ◌&&◌, ◌||◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
 from native.List use get_elem?
 from std.Option use none, some
 
@@ -289,10 +289,16 @@ Finds Is list result after =
 
 -- ---- What is written
 
--- Nothing below a space: no line feed, no escape sequence of a terminal.
+-- No control character: nothing below a space, so no line feed and no escape sequence of a terminal, nor DEL, nor U+0080 to
+-- U+009F.
+-- `half` says whether 0xc2 comes just before: with it, 0x80 to 0x9f make U+0080 to U+009F.
+abbrev pub clean : (half : Bool) → List ℕ → Bool
+clean _ [] = true
+clean half (byte ∷ rest) =
+    leb 0x20 byte && not (eqb byte 0x7f) && not (between 0x80 0x9f byte && half) && clean (eqb byte 0xc2) rest
+
 abbrev pub no_control : List ℕ → Bool
-no_control [] = true
-no_control (byte ∷ rest) = leb 0x20 byte && no_control rest
+no_control = clean false
 
 -- A quote and a string of JSON that is this text, whatever comes after it.
 abbrev pub IsWritten : (text bytes : List ℕ) → Type 0
@@ -318,6 +324,20 @@ abbrev pub all_itself : List ℕ → Bool
 all_itself [] = true
 all_itself (byte ∷ rest) = is_itself byte && all_itself rest
 
+-- Whether 0xc2 is the last byte, or came before if there is none.
+abbrev pub half_after : Bool → List ℕ → Bool
+half_after half [] = half
+half_after _ (byte ∷ rest) = half_after (eqb byte 0xc2) rest
+
+-- What the loop knows of the bytes from `from` to `count`, which are not written yet: none needs an escape. If the last is
+-- 0xc2, no control character comes of it. After one that was escaped, `from` is a byte ahead, at its end.
+abbrev pub Pending : (text : List ℕ) (from count : ℕ) → Type 0
+Pending text from count =
+    let piece = drop from (take count text) in
+    (from ≤ count + 1) × (all_itself piece ≡ true) × (no_control piece ≡ true)
+      × (half_after false piece ≡ true → (byte : ℕ) → get_elem? text count ≡ Some byte → between 0x80 0x9f byte ≡ false)
+      × (count < from → (byte : ℕ) → get_elem? text count ≡ Some byte → between 0x80 0x9f byte ≡ true)
+
 abbrev pub Added : List ℕ → (before after : Formatter (List ℕ)) → Type 0
 Added bytes before after =
     (after.out.new ≡ before.out.new)
@@ -330,6 +350,7 @@ Quotes text run = (list tail rest : List ℕ) → IsString list tail rest → Is
 abbrev pub HasWritten : (text : List ℕ) (before after : Formatter (List ℕ)) → Type 0
 HasWritten text before after =
     (run : List ℕ) × Added (0x22 ∷ run) before after × Quotes text run × (no_control run ≡ true)
+      × (half_after false run ≡ false)
 
 -- ---- For the loops that read
 

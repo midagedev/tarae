@@ -1,12 +1,14 @@
 -- Between which bytes a text may be cut.
-from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌, ◌≤◌
-from Rattle.core.specs.Lemmas.Text.Str use after_ascii, before_ascii, before_suffix, test_ascii, test_cut, test_in
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Str use after_ascii, before_ascii, before_suffix, past_one, test_ascii, test_cut, test_in
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_at
 from Rattle.core.specs.Sequences.Slice use Gets, HasAt
 from Rattle.core.specs.Text.Str use IsBoundary, is_utf8
-from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.core.specs.Text.Utf8 use IsUtf8, encode
 from Rattle.core.specs.Traits.Cmp use list_eq
 from Rattle.json.specs use is_ascii
-from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], drop, eqb, length, take, true, ◌∷◌, ◌≡◌
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], drop, eqb, inl, length, take, true, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌
 from RattleOwnership.References use RefValue
 from native.List use drop-drop, get_elem?, get_elem?-eq-none
 from std.Path use ap, subst, sym, ◌∙◌
@@ -16,6 +18,26 @@ pub ascii_between : (text : List ℕ) (at byte : ℕ) → IsUtf8 text → get_el
 ascii_between text at byte valid is small =
     let next : suc at ≡ at + 1 = omega in
     (before_ascii text at byte is small, subst (IsBoundary text) next (after_ascii text at byte (test_in valid) is small))
+
+pub first_of : (text : List ℕ) (at byte : ℕ) → get_elem? text at ≡ Some byte → byte / 64 ≢ 2 → IsBoundary text at
+first_of text at byte is outside = (grind only (get_elem?-eq-none, is), λ _ _ found. grind only (is, outside, found))
+
+-- U+0080 to U+009F are two bytes, of which the first is 0xc2.
+pub high_between : (text : List ℕ) (at byte : ℕ) → IsUtf8 text → get_elem? text at ≡ Some 0xc2
+    → get_elem? text (at + 1) ≡ Some byte → 0x80 ≤ byte → byte ≤ 0x9f → IsBoundary text at × IsBoundary text (at + 2)
+high_between text at byte valid first second low high =
+    let start = first_of text at 0xc2 first (omega only) in
+    let one : suc at ≡ at + 1 = omega in
+    let two : suc (at + 1) ≡ at + 2 = omega in
+    let spelled : encode byte ≡ 0xc2 ∷ byte ∷ [] = grind only (low, high) in
+    let left : drop at text ≡ encode byte ++ drop (at + 2) text =
+      drop_at text at first ∙ ap (λ n. 0xc2 ∷ drop n text) one ∙ ap (λ it. 0xc2 ∷ it) (drop_at text (at + 1) second)
+        ∙ ap (λ n. 0xc2 ∷ byte ∷ drop n text) two ∙ ap (λ it. it ++ drop (at + 2) text) (sym spelled) in
+    let rest : is_utf8 (drop (at + 2) text) ≡ true =
+      sym (past_one byte (drop (at + 2) text) (inl (omega only high))) ∙ sym (ap is_utf8 left)
+        ∙ (test_cut at text (test_in valid) start).1 in
+    let fits : at + 1 < length text = grind only (get_elem?-eq-none, second) in
+    (start, before_suffix text (at + 2) (omega only fits) rest)
 
 pub inside : (text : List ℕ) (at byte : ℕ) → get_elem? text at ≡ Some byte → at < length text
 inside text at byte is = grind only (is, get_elem?-eq-none)

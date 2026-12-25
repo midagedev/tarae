@@ -16,7 +16,8 @@ from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Traits.Cmp use list_eq
 from Rattle.json.crate.needs use
-    write_string-loop-at-preserved-goal, write_string-loop-at-preserved-2-goal, write_string-index-requires-goal,
+    write_string-loop-at-preserved-goal, write_string-loop-at-preserved-2-goal,
+    write_string-loop-at-preserved-3-goal, write_string-loop-at-preserved-4-goal, write_string-index-requires-goal,
     write_string-returns-goal,
     impl-Parser-digits-loop-self-init-goal,
     impl-Parser-digits-loop-self-preserved-goal,
@@ -40,7 +41,7 @@ from Rattle.json.crate.needs use
 from Rattle.core.contracts use cmp-scalars-impl-PartialEq-for-u8-members, option-Option-impl-PartialEq-members
 from Rattle.core.specs.Text.Str use IsBoundary
 from Rattle.json.specs use
-    Remains, Added, HasWritten, all_itself, IsNumber, IsFraction, IsSign, IsWhole, Reads, SomeDigits, IsString, ends,
+    Pending, Remains, Added, HasWritten, all_itself, between, no_control, IsNumber, IsFraction, IsSign, IsWhole, Reads, SomeDigits, IsString, ends,
     escaped, escape, from_unit, hex, hex_digit, is_itself, is_next, left, unicode
 use Rattle.json.types as types
 from Rattle.json.types use Negative, Number-Type, Parser, Unsigned
@@ -51,16 +52,17 @@ from Rattle.json.crate.proofs.Numbers use
     sign_read, some_digits, stands_float, stands_negative, stands_unsigned, weaker, zero_read, tried_integer, tried_natural, IsSignOf, Tried
 from Rattle.core.specs.Numbers.Decimal use AreDigits
 from Rattle.json.crate.proofs.Strings use after_escape, no_escape, no_string, only_one, past_one, refused, then_remains
-from Rattle.json.crate.proofs.Controls use control
+from Rattle.json.crate.proofs.Controls use control, high_control
 from Rattle.json.crate.proofs.Writing use
     Escapes, added, backslash, backspace, finishes, first_left, form_feed, goes_on, line_feed, no_error, none_left,
-    nothing_between, one_itself, quote, return, tab
-from Rattle.json.crate.proofs.Between use after_word, ascii_between, at_end, inside, peeked
+    all_written, delete, goes_by, nothing_ahead, one_more, two_more, quote, return, tab
+from Rattle.json.crate.proofs.Between use after_word, ascii_between, at_end, first_of, high_between, inside, peeked
 from RattleGenerated.Prelude use
     Bool, List, Ok, Result, [], false, ◌++◌, None, Option, Some, drop, eqb, length, inl, inr, refl, take, true, ◌&&◌,
     ◌∷◌, ◌≡◌, ◌⊎◌
-from native.List use drop-drop, length-drop, take_of_length-le
-from Rattle.core.specs.Text.Utf8 use encode
+from native.List use drop-drop, get_elem?, length-drop, take_of_length-le
+from Rattle.core.specs.Sequences.Slice use Gets, HasAt
+from Rattle.core.specs.Text.Utf8 use IsUtf8, encode
 from std.List use append-nil, append_assoc
 from std.Path use ap, subst, sym, ◌∙◌
 
@@ -1303,93 +1305,179 @@ write_string-loop-at-preserved known =
     let text = known.args.text.now in
     let count = known.loop-at.at-iterator.count in
     let byte = known.in-Some.field-0.1.now in
-    let (order, inside, source, cut, good, written) = known.loop-at.invariant in
+    let (inside, source, cut, pending, written) = known.loop-at.invariant in
     let next : known.loop-at.at-iterator.source ≡ byte ∷ known.borrow-next.new.source =
       grind_qf only (known.next.ensures.value, known.in-Some.is) in
     let (is, rest, more) = first_left text count byte known.borrow-next.new.source (sym source ∙ next) in
     let counted : known.borrow-next.new.count ≡ count + 1 =
       grind_qf only (known.next.ensures.value, known.in-Some.is, known.ranges.text-facts, known.target-width, more) in
-    let fine : is_itself byte ≡ true = grind_qf only (known.in_default.is, known.not-then-byte-ge0.branch) in
-    (omega only (order, counted), omega only (more, counted), rest ∙ ap (λ n. drop n text) (sym counted), cut,
-      ap (λ n. all_itself (drop known.loop-at.from (take n text))) counted
-        ∙ one_itself text known.loop-at.from count byte order is fine good,
-      written)
+    let stays = goes_by text known.loop-at.from count byte is grind_qf
+      grind_qf (λ it. absurd (grind_qf (it))) pending in
+    (omega only (more, counted), rest ∙ ap (λ n. drop n text) (sym counted), cut,
+      subst (Pending text known.loop-at.from) (sym counted) stays, written)
+
+pub write_string-loop-at-preserved-2 {𝓁} : write_string-loop-at-preserved-2-goal {𝓁}
+write_string-loop-at-preserved-2 known =
+    let text = known.args.text.now in
+    let count = known.loop-at.at-iterator.count in
+    let byte = known.in-Some.field-0.1.now in
+    let (inside, source, cut, pending, written) = known.loop-at.invariant in
+    let next : known.loop-at.at-iterator.source ≡ byte ∷ known.borrow-next.new.source =
+      grind_qf only (known.next.ensures.value, known.in-Some.is) in
+    let (is, rest, more) = first_left text count byte known.borrow-next.new.source (sym source ∙ next) in
+    let here : known.in-Some.field-0.0 ≡ count = grind_qf only (known.next.ensures.value, known.in-Some.is) in
+    let found = peeked text (count + 1) known.as_bytes-in_194.result.now known.get.result
+      (elim known.get.result [ Some it ↦ Some it.now | None ↦ None ]) known.as_bytes-in_194.ensures.same
+      (subst (λ n. Gets (n + 1 < length known.as_bytes-in_194.result.now) (λ it. HasAt known.as_bytes-in_194.result.now (n + 1) it.now)
+        known.get.result) here known.get.ensures.value) refl in
+    let follows : (next : ℕ) → get_elem? text (count + 1) ≡ Some next → between 0x80 0x9f next ≡ false = λ next there.
+      grind only (known.not-in-Some.branch, found, there) in
+    let counted : known.borrow-next.new.count ≡ count + 1 =
+      grind_qf only (known.next.ensures.value, known.in-Some.is, known.ranges.text-facts, known.target-width, more) in
+    let stays = goes_by text known.loop-at.from count byte is (grind only (known.in_194.is))
+      (grind only (known.in_194.is)) (λ _. follows) pending in
+    (omega only (more, counted), rest ∙ ap (λ n. drop n text) (sym counted), cut,
+      subst (Pending text known.loop-at.from) (sym counted) stays, written)
+
+pub write_string-loop-at-preserved-3 {𝓁} : write_string-loop-at-preserved-3-goal {𝓁}
+write_string-loop-at-preserved-3 known =
+    let text = known.args.text.now in
+    let count = known.loop-at.at-iterator.count in
+    let byte = known.in-Some.field-0.1.now in
+    let (inside, source, cut, pending, written) = known.loop-at.invariant in
+    let next : known.loop-at.at-iterator.source ≡ byte ∷ known.borrow-next.new.source =
+      grind_qf only (known.next.ensures.value, known.in-Some.is) in
+    let (is, rest, more) = first_left text count byte known.borrow-next.new.source (sym source ∙ next) in
+    let counted : known.borrow-next.new.count ≡ count + 1 =
+      grind_qf only (known.next.ensures.value, known.in-Some.is, known.ranges.text-facts, known.target-width, more) in
+    let stays = goes_by text known.loop-at.from count byte is (grind_qf only (known.in_default.is, known.not-then-byte-ge0.branch))
+      (grind_qf only (known.in_default.is)) (λ it. absurd (grind_qf only (known.in_default.is, it))) pending in
+    (omega only (more, counted), rest ∙ ap (λ n. drop n text) (sym counted), cut,
+      subst (Pending text known.loop-at.from) (sym counted) stays, written)
 
 pub write_string-index-requires {𝓁} : write_string-index-requires-goal {𝓁}
 write_string-index-requires known =
     let text = known.args.text.now in
     let count = known.loop-at.at-iterator.count in
     let byte = known.in-Some.field-0.1.now in
-    let (order, inside, source, cut, good, written) = known.loop-at.invariant in
+    let (inside, source, cut, pending, written) = known.loop-at.invariant in
     let next : known.loop-at.at-iterator.source ≡ byte ∷ known.borrow-next.new.source =
       grind_qf only (known.next.ensures.value, known.in-Some.is) in
-    let here : known.in-Some.field-0.0 ≡ count = grind_qf only (known.next.ensures.value, known.in-Some.is) in
     let (is, rest, more) = first_left text count byte known.borrow-next.new.source (sym source ∙ next) in
-    let small : byte < 128 = grind_qf only (known.after-match-byte.branch) in
+    let here : known.in-Some.field-0.0 ≡ count = grind_qf only (known.next.ensures.value, known.in-Some.is) in
+    let starts : (byte < 128) ⊎ (byte ≡ 0xc2) = grind_qf only (known.after-match-byte.branch) in
+    let order = nothing_ahead text known.loop-at.from count byte is starts pending in
+    let start = first_of text count byte is (omega only starts) in
     subst (λ at. (known.loop-at.from ≤ at) × IsBoundary text known.loop-at.from × IsBoundary text at) (sym here)
-      (order, cut, (ascii_between text count byte known.as_bytes.ensures.is_utf8 is small).0)
+      (order, cut, start)
 
-pub write_string-loop-at-preserved-2 {𝓁} : write_string-loop-at-preserved-2-goal {𝓁}
-write_string-loop-at-preserved-2 known =
+-- What is escaped, and what the escape stands for: a byte of ASCII, or U+0080 to U+009F, whose first byte is 0xc2.
+abbrev Way : (text : List ℕ) (count byte : ℕ) (escape : List ℕ) (after : ℕ) → Type 0
+Way text count byte escape after =
+    ((byte < 128) × Escapes byte escape × (after ≡ count + 1))
+      ⊎ ((char : ℕ) × (byte ≡ 0xc2) × (get_elem? text (count + 1) ≡ Some char) × (0x80 ≤ char) × (char ≤ 0x9f)
+          × Escapes char escape × (after ≡ count + 2))
+
+-- The character that ends at `after` was escaped.
+abbrev Escaped-to : (text : List ℕ) (count : ℕ) (escape : List ℕ) (after : ℕ) → Type 0
+Escaped-to text count escape after =
+    IsBoundary text after × Pending text after (count + 1)
+      × ((char : ℕ) × (take after text ≡ take count text ++ encode char) × Escapes char escape)
+
+escaped_to : (text : List ℕ) (count byte : ℕ) (escape : List ℕ) (after : ℕ) → IsUtf8 text → get_elem? text count ≡ Some byte
+    → Way text count byte escape after → Escaped-to text count escape after
+escaped_to text count byte escape after valid is (inl (small, fits, at)) =
+    subst (Escaped-to text count escape) (sym at)
+      ((ascii_between text count byte valid is small).1,
+        all_written text (count + 1) (count + 1) omega omega (λ past. absurd (omega only past)),
+        (byte, one_more text count byte is small, fits))
+escaped_to text count byte escape after valid is (inr (char, lead, second, low, high, fits, at)) =
+    let first = is ∙ ap Some lead in
+    subst (Escaped-to text count escape) (sym at)
+      ((high_between text count char valid first second low high).1,
+        all_written text (count + 2) (count + 1) omega omega (λ _ byte there. grind only (second, there, low, high)),
+        (char, two_more text count char first second low high, fits))
+
+pub write_string-loop-at-preserved-4 {𝓁} : write_string-loop-at-preserved-4-goal {𝓁}
+write_string-loop-at-preserved-4 known =
     let text = known.args.text.now in
-    let from = known.loop-at.from in
     let count = known.loop-at.at-iterator.count in
     let byte = known.in-Some.field-0.1.now in
-    let escape = known.after-match-byte.escape.now in
-    let (order, inside, source, cut, good, written) = known.loop-at.invariant in
+    let (inside, source, cut, pending, written) = known.loop-at.invariant in
     let next : known.loop-at.at-iterator.source ≡ byte ∷ known.borrow-next.new.source =
       grind_qf only (known.next.ensures.value, known.in-Some.is) in
-    let here : known.in-Some.field-0.0 ≡ count = grind_qf only (known.next.ensures.value, known.in-Some.is) in
     let (is, rest, more) = first_left text count byte known.borrow-next.new.source (sym source ∙ next) in
+    let here : known.in-Some.field-0.0 ≡ count = grind_qf only (known.next.ensures.value, known.in-Some.is) in
     let counted : known.borrow-next.new.count ≡ count + 1 =
       grind_qf only (known.next.ensures.value, known.in-Some.is, known.ranges.text-facts, known.target-width, more) in
-    let after : known.from.result ≡ count + 1 = known.from.is ∙ ap (λ n. n + 1) here in
-    let fits : Escapes byte escape = elim known.after-match-byte.branch [
-      | inl way ↦ subst (λ n. Escapes n escape) (sym way.in_34.is)
-          (subst (λ it. Escapes 34 it.now) (sym way.escape-is) quote)
-      | inr (inl way) ↦ subst (λ n. Escapes n escape) (sym way.in_92.is)
-          (subst (λ it. Escapes 92 it.now) (sym way.escape-is) backslash)
-      | inr (inr (inl way)) ↦ subst (λ n. Escapes n escape) (sym way.in_8.is)
-          (subst (λ it. Escapes 8 it.now) (sym way.escape-is) backspace)
-      | inr (inr (inr (inl way))) ↦ subst (λ n. Escapes n escape) (sym way.in_12.is)
-          (subst (λ it. Escapes 12 it.now) (sym way.escape-is) form_feed)
-      | inr (inr (inr (inr (inl way)))) ↦ subst (λ n. Escapes n escape) (sym way.in_10.is)
-          (subst (λ it. Escapes 10 it.now) (sym way.escape-is) line_feed)
-      | inr (inr (inr (inr (inr (inl way))))) ↦ subst (λ n. Escapes n escape) (sym way.in_13.is)
-          (subst (λ it. Escapes 13 it.now) (sym way.escape-is) return)
-      | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ subst (λ n. Escapes n escape) (sym way.in_9.is)
-          (subst (λ it. Escapes 9 it.now) (sym way.escape-is) tab)
-      | inr (inr (inr (inr (inr (inr (inr way)))))) ↦ subst (λ it. Escapes byte it.now) (sym way.escape-is)
-          (control {𝓁} byte way.start.result way.index-escape.result.now (omega only (way.if-byte-le31.is))
-            (way.start.is ∙ ap (λ n. n * 6) way.from.ensures.value) way.index-escape.ensures.value)
+    let from = known.loop-at.from in
+    let escape = known.after-match-byte.escape.now in
+    let after = known.if-byte-eq194.value in
+    let starts : (byte < 128) ⊎ (byte ≡ 0xc2) = grind_qf only (known.after-match-byte.branch) in
+    let order = nothing_ahead text from count byte is starts pending in
+    let one : byte < 128 → after ≡ count + 1 = grind_qf only (known.if-byte-eq194.branch, here) in
+    let two : byte ≡ 0xc2 → after ≡ count + 2 = grind_qf only (known.if-byte-eq194.branch, here) in
+    let ascii : (byte < 128) → Escapes byte escape → Way text count byte escape after = λ small fits. inl (small, fits, one small) in
+    let way : Way text count byte escape after = elim known.after-match-byte.branch [
+      | inl way ↦ ascii (omega only (way.in_34.is)) (subst (λ n. Escapes n escape) (sym way.in_34.is)
+          (subst (λ it. Escapes 34 it.now) (sym way.escape-is) quote))
+      | inr (inl way) ↦ ascii (omega only (way.in_92.is)) (subst (λ n. Escapes n escape) (sym way.in_92.is)
+          (subst (λ it. Escapes 92 it.now) (sym way.escape-is) backslash))
+      | inr (inr (inl way)) ↦ ascii (omega only (way.in_8.is)) (subst (λ n. Escapes n escape) (sym way.in_8.is)
+          (subst (λ it. Escapes 8 it.now) (sym way.escape-is) backspace))
+      | inr (inr (inr (inl way))) ↦ ascii (omega only (way.in_12.is)) (subst (λ n. Escapes n escape) (sym way.in_12.is)
+          (subst (λ it. Escapes 12 it.now) (sym way.escape-is) form_feed))
+      | inr (inr (inr (inr (inl way)))) ↦ ascii (omega only (way.in_10.is)) (subst (λ n. Escapes n escape) (sym way.in_10.is)
+          (subst (λ it. Escapes 10 it.now) (sym way.escape-is) line_feed))
+      | inr (inr (inr (inr (inr (inl way))))) ↦ ascii (omega only (way.in_13.is)) (subst (λ n. Escapes n escape) (sym way.in_13.is)
+          (subst (λ it. Escapes 13 it.now) (sym way.escape-is) return))
+      | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ ascii (omega only (way.in_9.is)) (subst (λ n. Escapes n escape) (sym way.in_9.is)
+          (subst (λ it. Escapes 9 it.now) (sym way.escape-is) tab))
+      | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦ ascii (omega only (way.in_127.is)) (subst (λ n. Escapes n escape) (sym way.in_127.is)
+          (subst (λ it. Escapes 127 it.now) (sym way.escape-is) delete))
+      | inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))) ↦
+          let char = way.in-Some-get.field-0.now in
+          let found = peeked text (count + 1) way.as_bytes-in_194.result.now way.get.result
+            (elim way.get.result [ Some it ↦ Some it.now | None ↦ None ]) way.as_bytes-in_194.ensures.same
+            (subst (λ n. Gets (n + 1 < length way.as_bytes-in_194.result.now)
+              (λ it. HasAt way.as_bytes-in_194.result.now (n + 1) it.now) way.get.result) here way.get.ensures.value) refl in
+          let second : get_elem? text (count + 1) ≡ Some char = grind only (found, way.in-Some-get.is) in
+          inr (char, way.in_194.is, second, way.if-get-ge128.is, way.if-get-le159.is,
+            subst (λ it. Escapes char it.now) (sym way.escape-is)
+              (high_control {𝓁} char way.start.result way.index-escape.result.now way.if-get-ge128.is way.if-get-le159.is
+                (way.start.is ∙ ap (λ n. n * 6) way.from.ensures.value) way.index-escape.ensures.value),
+            two way.in_194.is)
+      | inr (inr (inr (inr (inr (inr (inr (inr (inr way)))))))) ↦ ascii (omega only (way.if-byte-le31.is))
+          (subst (λ it. Escapes byte it.now) (sym way.escape-is)
+            (control {𝓁} byte way.start.result way.index-escape-then-byte-le31.result.now (omega only (way.if-byte-le31.is))
+              (way.start.is ∙ ap (λ n. n * 6) way.from-then-byte-le31.ensures.value)
+              way.index-escape-then-byte-le31.ensures.value))
     ] in
+    let (start, left, (char, ends_there, fits)) = escaped_to text count byte escape after known.as_bytes.ensures.is_utf8 is way in
     let piece : known.index.result.now ≡ drop from (take count text) =
       known.index.ensures.value ∙ ap (λ n. drop from (take n text)) here in
-    let whole = goes_on text from count byte escape known.args.f.old known.loop-at.f known.borrow-write_str-2.new
-      known.borrow-write_str-3.new order is good fits written
+    let whole = goes_on text from count after char escape known.args.f.old known.loop-at.f known.borrow-write_str-2.new
+      known.borrow-write_str-3.new order ends_there pending.1 pending.2 fits written
       (subst (λ piece. Added piece known.loop-at.f known.borrow-write_str-2.new) piece
         (added known.index.result.now known.loop-at.f known.borrow-write_str-2.new known.write_str-2.result
           known.write_str-2.ensures.value))
       (added escape known.borrow-write_str-2.new known.borrow-write_str-3.new known.write_str-3.result
         known.write_str-3.ensures.value) in
-    let same : known.from.result ≡ known.borrow-next.new.count = after ∙ sym counted in
-    (omega only same, omega only (more, counted), rest ∙ ap (λ n. drop n text) (sym counted),
-      subst (IsBoundary text) (sym after) (ascii_between text count byte known.as_bytes.ensures.is_utf8 is fits.3).1,
-      ap (λ n. all_itself (drop known.from.result (take n text))) (sym same)
-        ∙ ap all_itself (nothing_between text known.from.result),
-      subst (λ n. HasWritten (take n text) known.args.f.old known.borrow-write_str-3.new) (sym after) whole)
+    (omega only (more, counted), rest ∙ ap (λ n. drop n text) (sym counted), start,
+      subst (Pending text after) (sym counted) left, whole)
 
 pub write_string-returns {𝓁} : write_string-returns-goal {𝓁}
 write_string-returns known =
     let text = known.args.text.now in
     let from = known.loop-at.from in
     let count = known.loop-at.at-iterator.count in
-    let (order, inside, source, cut, good, written) = known.loop-at.invariant in
-    let none : known.loop-at.at-iterator.source ≡ [] = grind_qf only (known.next.ensures.value, known.in-None.is) in
+    let (inside, source, cut, (_, good, clear, _, _), written) = known.loop-at.invariant in
+    let none : known.loop-at.at-iterator.source ≡ [] = grind_qf only (known.next.ensures.value, known.in-None-next.is) in
     let all : take count text ≡ text = take_of_length-le text (none_left text count (sym source ∙ none)) in
     finishes text from known.args.f.old known.loop-at.f known.borrow-write_str-4.new known.args.f.new
       known.write_str-5.result
-      (ap (λ text. all_itself (drop from text)) (sym all) ∙ good) written
+      (ap (λ text. all_itself (drop from text)) (sym all) ∙ good) (ap (λ text. no_control (drop from text)) (sym all) ∙ clear)
+      written
       (subst (λ piece. Added piece known.loop-at.f known.borrow-write_str-4.new) known.index-2.ensures.value
         (added known.index-2.result.now known.loop-at.f known.borrow-write_str-4.new known.write_str-4.result
           known.write_str-4.ensures.value))

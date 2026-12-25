@@ -265,11 +265,24 @@ const CONTROLS: &str = concat!(
     "\\u0018\\u0019\\u001a\\u001b\\u001c\\u001d\\u001e\\u001f",
 );
 
+/// The same for U+0080 to U+009F, which JSON allows as they are: some terminals take them for the start of a sequence.
+const HIGH_CONTROLS: &str = concat!(
+    "\\u0080\\u0081\\u0082\\u0083\\u0084\\u0085\\u0086\\u0087",
+    "\\u0088\\u0089\\u008a\\u008b\\u008c\\u008d\\u008e\\u008f",
+    "\\u0090\\u0091\\u0092\\u0093\\u0094\\u0095\\u0096\\u0097",
+    "\\u0098\\u0099\\u009a\\u009b\\u009c\\u009d\\u009e\\u009f",
+);
+
+/// Without any control character.
 fn write_string(f: &mut fmt::Formatter<'_>, text: &str) -> fmt::Result {
     f.write_str("\"")?;
     // Where what is not written yet starts.
     let mut from = 0;
     for (at, &byte) in text.as_bytes().iter().enumerate() {
+        // Most of what is written, in one step.
+        if byte > b'\\' && byte != 0x7f && byte != 0xc2 {
+            continue;
+        }
         let escape = match byte {
             b'"' => "\\\"",
             b'\\' => "\\\\",
@@ -282,11 +295,20 @@ fn write_string(f: &mut fmt::Formatter<'_>, text: &str) -> fmt::Result {
                 let start = usize::from(byte) * 6;
                 &CONTROLS[start..start + 6]
             }
+            0x7f => "\\u007f",
+            // With what follows it, U+0080 to U+00BF.
+            0xc2 => match text.as_bytes().get(at + 1) {
+                Some(&next @ 0x80..=0x9f) => {
+                    let start = usize::from(next - 0x80) * 6;
+                    &HIGH_CONTROLS[start..start + 6]
+                }
+                _ => continue,
+            },
             _ => continue,
         };
         f.write_str(&text[from..at])?;
         f.write_str(escape)?;
-        from = at + 1;
+        from = if byte == 0xc2 { at + 2 } else { at + 1 };
     }
     f.write_str(&text[from..])?;
     f.write_str("\"")
@@ -649,10 +671,22 @@ mod tests {
         Ok(())
     }
 
+    /// serde_json leaves DEL and U+0080 to U+009F as they are.
+    fn controls_escaped(text: &str) -> String {
+        text.chars()
+            .map(|ch| match ch {
+                '\u{7f}'..='\u{9f}' => format!("\\u{:04x}", u32::from(ch)),
+                _ => ch.to_string(),
+            })
+            .collect()
+    }
+
     fn string() -> impl Strategy<Value = String> {
         prop_oneof![
             any::<String>(),
             "[\\x00-\\x7f]{0,12}",
+            // Two bytes each, and those around them that need no escape.
+            "[\u{7e}-\u{c1}\u{7ff}\u{800}a\"\n]{0,8}",
             "[a-z\"\\\\/\u{2028}한😀]{0,8}",
         ]
     }
@@ -686,7 +720,7 @@ mod tests {
         #[test]
         fn written_like_serde_json_and_read_back(value in value()) {
             let text = value.to_string();
-            let other = theirs(&value).to_string();
+            let other = controls_escaped(&theirs(&value).to_string());
             if has_float(&value) {
                 // Halfway between two shortest forms (`….25` as `….2` or `….3`) each side has its own choice.
                 prop_assert_eq!(text.len(), other.len(), "{} and {}", text, other);
@@ -733,6 +767,30 @@ mod tests {
         fn numbers(text in "-?[0-9]{0,22}(\\.[0-9]{0,20})?([eE][+-]?[0-9]{0,3})?") {
             check(&text)?;
         }
+    }
+
+    #[test]
+    fn no_control_character_is_written() {
+        for ch in (0..0xa0)
+            .filter_map(char::from_u32)
+            .filter(|ch| ch.is_control())
+        {
+            for text in [
+                format!("{ch}"),
+                format!("a{ch}{ch}é{ch}"),
+                format!("\u{a0}{ch}한"),
+            ] {
+                let written = Value::from(text.clone()).to_string();
+                assert!(!written.contains(char::is_control), "{written:?}");
+                assert_eq!(parse(&written), Ok(Value::from(text)));
+            }
+        }
+        // Their second bytes are those of controls.
+        assert_eq!(Value::from("\u{a0}ß한😀").to_string(), "\"\u{a0}ß한😀\"");
+        assert_eq!(
+            Value::from("\u{9b}31m\u{7f}").to_string(),
+            r#""\u009b31m\u007f""#
+        );
     }
 
     #[test]
