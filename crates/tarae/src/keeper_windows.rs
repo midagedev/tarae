@@ -244,12 +244,12 @@ impl Keeper {
     fn run(self: &Arc<Self>, listener: Listener, wakes: UnixStream) {
         let of = |work: fn(&Keeper)| {
             let keeper = Arc::clone(self);
-            std::thread::spawn(move || work(&keeper))
+            start_thread(move || work(&keeper))
         };
         let end = of(Keeper::watch_program);
         of(Keeper::type_input);
         let keeper = Arc::clone(self);
-        std::thread::spawn(move || keeper.serve(&listener, &wakes));
+        start_thread(move || keeper.serve(&listener, &wakes));
 
         self.copy_output();
         let _ = end.join();
@@ -481,7 +481,7 @@ impl Keeper {
                 // On some versions this takes until the programs are gone, and a KILL may be on its way.
                 Then::End { all: false } => {
                     let keeper = Arc::clone(self);
-                    std::thread::spawn(move || keeper.console.close());
+                    start_thread(move || keeper.console.close());
                 }
                 Then::End { all: true } => {
                     call!("kernel32.dll", "TerminateJobObject", (self.job.raw() => Handle, 1 => u32) -> i32);
@@ -571,6 +571,15 @@ impl State {
         if !daemon.outbox.is_empty() {
             let _ = self.wake.write(b"!");
         }
+    }
+}
+
+/// Windows counts the whole stack of a thread as used memory, and there is a keeper for each session.
+fn start_thread(work: impl FnOnce() + Send + 'static) -> std::thread::JoinHandle<()> {
+    const STACK: usize = 256 << 10;
+    match std::thread::Builder::new().stack_size(STACK).spawn(work) {
+        Ok(thread) => thread,
+        Err(why) => panic!("no thread for the keeper: {why}"),
     }
 }
 
