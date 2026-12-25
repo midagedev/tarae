@@ -1,6 +1,6 @@
 [package]
 name = "tarae"
-version = "0.1.1"
+version = "0.1.2"
 description = "Keeps terminal programs alive and lets other programs talk to them"
 edition.workspace = true
 rust-version.workspace = true
@@ -17,8 +17,8 @@ rattle = []
 windows = ["tarae-ring/windows"]
 
 [dependencies]
-tarae-ring = { path = "../tarae-ring", version = "0.1.0" }
-tarae-vt = { path = "../tarae-vt", version = "0.1.0" }
+tarae-ring = { path = "../tarae-ring", version = "0.1.1" }
+tarae-vt = { path = "../tarae-vt", version = "0.1.1" }
 
 [dev-dependencies]
 # What `sys/c.rs` and `json.rs` are compared with. MIT OR Apache-2.0, all three.

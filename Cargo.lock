@@ -408,7 +408,7 @@ dependencies = [
 
 [[package]]
 name = "tarae"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "libc",
  "proptest",
@@ -419,7 +419,7 @@ dependencies = [
 
 [[package]]
 name = "tarae-bench"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libc",
  "serde_json",
@@ -429,7 +429,7 @@ dependencies = [
 
 [[package]]
 name = "tarae-ring"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libc",
  "proptest",
@@ -437,7 +437,7 @@ dependencies = [
 
 [[package]]
 name = "tarae-vt"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "proptest",
  "yeoul",
