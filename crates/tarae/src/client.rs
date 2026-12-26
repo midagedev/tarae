@@ -1,6 +1,7 @@
 //! The caller's side of the daemon socket.
 
-use std::io::{self, BufRead, BufReader};
+use std::io::{self, BufRead, BufReader, Read};
+use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -8,6 +9,10 @@ use std::time::{Duration, Instant};
 use crate::home;
 use crate::json::{self, Value, json};
 use crate::sys::start;
+
+/// The longest answer that is taken. One that never ends, as from another machine that isn't what it says, would otherwise be
+/// gathered until there is no memory left.
+const LONGEST: u64 = 64 << 20;
 
 pub struct Client {
     stream: BufReader<UnixStream>,
@@ -84,7 +89,8 @@ impl Client {
         let mut tries = if again { 5 } else { 0 };
         loop {
             match self.ask(method, &params) {
-                Err(_) if tries > 0 => {
+                // The next answer would be as long.
+                Err(e) if tries > 0 && e.kind() != io::ErrorKind::InvalidData => {
                     tries -= 1;
                     std::thread::sleep(Duration::from_millis(20));
                     *self = match &self.whose {
@@ -104,10 +110,18 @@ impl Client {
         let request = json!({"id": id, "method": method, "params": params});
         json::write_line(self.stream.get_mut(), &request)?;
         let mut line = String::new();
-        if self.stream.read_line(&mut line)? == 0 {
+        if (&mut self.stream).take(LONGEST).read_line(&mut line)? == 0 {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
                 "the daemon closed the connection",
+            ));
+        }
+        if !line.ends_with('\n') && line.len() as u64 >= LONGEST {
+            // What follows would be taken for the next answer.
+            let _ = self.stream.get_ref().shutdown(Shutdown::Both);
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the daemon's answer is too long",
             ));
         }
         let mut response: Value = json::parse(&line).map_err(io::Error::other)?;
@@ -143,4 +157,33 @@ pub fn reach() -> io::Result<UnixStream> {
 fn start_daemon() -> io::Result<()> {
     // Not waited for on purpose: a second starter loses the lock and exits; the winner runs on.
     start::detached(&std::env::current_exe()?, "daemon")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::os::unix::net::UnixListener;
+
+    #[test]
+    fn an_answer_that_never_ends_is_given_up() {
+        let path = std::env::temp_dir().join(format!("tarae-long-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).unwrap();
+        let endless = std::thread::spawn(move || {
+            let (mut to, _) = listener.accept().unwrap();
+            let much = vec![b' '; 1 << 20];
+            let mut sent = 0;
+            while to.write_all(&much).is_ok() {
+                sent += 1;
+            }
+            sent
+        });
+        let mut client = Client::connect_to(&path).unwrap();
+        let why = client.call("list", json!({})).unwrap_err();
+        assert_eq!(why.kind(), io::ErrorKind::InvalidData);
+        drop(client);
+        assert!(endless.join().unwrap() <= 1 + (LONGEST >> 20));
+        let _ = std::fs::remove_file(&path);
+    }
 }
