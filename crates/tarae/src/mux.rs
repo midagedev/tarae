@@ -425,7 +425,10 @@ impl Mux {
             it.may_send -= count;
             it.bell.notify_all();
             self.flow.leaves(count, self.now);
-            self.turns[usize::from(is_small)] = it.number;
+            // The favourite has a turn between those of the others, which go on where they were.
+            if !is_favourite {
+                self.turns[usize::from(is_small)] = it.number;
+            }
             self.was_small = is_small;
             if !is_small {
                 self.in_a_row = if is_favourite { self.in_a_row + 1 } else { 0 };
@@ -785,7 +788,9 @@ mod tests {
                     mux.send(it, &[1; PIECE]);
                 }
             }
-            mux.write(&mut line);
+            while mux.has_frames() {
+                mux.write(&mut line);
+            }
         }
         mux.send(a, &[1; PIECE]);
         mux.send(b, &[1; PIECE]);
@@ -870,7 +875,9 @@ mod tests {
                     near.send(it, &[1; PIECE]);
                 }
             }
-            near.write(&mut there);
+            while near.has_frames() {
+                near.write(&mut there);
+            }
             hear_all(&mut far, &mut there).unwrap();
             if let Arrived::Bytes(bytes) = far.take(other) {
                 got += bytes.len();

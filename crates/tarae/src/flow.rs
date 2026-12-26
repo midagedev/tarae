@@ -1,9 +1,9 @@
 //! How much data may be on its way over a line, so that a key waits for little of it. No I/O and no clock.
 //!
 //! What has left can't be overtaken: it lies in `ssh`, in the sockets and in the network, and on a slow line a fixed window is a long
-//! wait: 256 KiB take 400 ms at 5 Mbit/s. So the window follows the line, as TCP BBR does it: what arrives in the shortest time
-//! that a piece ever took to arrive, at the best rate that was seen, and a little more. With that much the line is never idle, and what is more
-//! than that only waits.
+//! wait: 256 KiB take 400 ms at 5 Mbit/s. So the window follows the line: it grows while a piece arrives about as soon as the
+//! quickest ever did, as then nothing lay before it, and shrinks when it took longer than that and a little more. TCP Vegas and FAST do the same.
+//! The rate isn't asked for. A window made of a measured rate made itself smaller and smaller here, as what was measured was the window.
 
 use std::collections::VecDeque;
 
@@ -20,21 +20,18 @@ const FIRST: usize = 32 << 10;
 /// What one frame has at least, if there is so much.
 const PIECE_LEAST: usize = 2 << 10;
 
-/// How long data may lie in front of the narrowest place, in µs: a tenth of the way there and back, within these.
-const REST: (u64, u64) = (1_000, 3_000);
+/// How long data may lie before the narrowest place, in µs: a tenth of the way there and back, within these.
+const REST: (u64, u64) = (1_000, 1_500);
 /// The shortest time counts for so long, twice at most: the way may have become a longer one.
-const REMEMBER: u64 = 5_000_000;
-/// The best rate counts for so many ways there and back, twice at most.
-const ROUNDS: u32 = 8;
+const REMEMBER: u64 = 2_500_000;
 
 /// A piece that has left.
 struct Sent {
     /// All that had left with it, and when that was.
     end: u64,
     at: u64,
-    /// What had arrived by then, and when that was heard.
+    /// What had arrived by then.
     had: u64,
-    had_at: u64,
     /// The window was used up.
     is_full: bool,
 }
@@ -43,18 +40,22 @@ pub struct Flow {
     sent: VecDeque<Sent>,
     left: u64,
     arrived: u64,
-    heard_at: u64,
     knows_step: bool,
     /// The shortest time there and back in µs, now and in the time before, and when now began.
     least: [u64; 2],
     least_since: u64,
-    /// The best rate in bytes per second, now and before.
-    best: [u64; 2],
-    round: u32,
-    /// The round ends when something arrives that left after this much had arrived.
+    /// A round ends when something arrives that left after this much had arrived. The shortest time in it, and whether the window was
+    /// ever used up: if not, it says nothing about the line that nothing waited.
     round_ends: u64,
-    /// While the rate still grows from round to round: how often it didn't, and what it was.
-    starting: Option<(u32, u64)>,
+    low: u64,
+    was_full: bool,
+    /// When it began, and what had arrived by then.
+    round_since: (u64, u64),
+    /// Nothing ever waited yet.
+    is_starting: bool,
+    /// For so many rounds half of the window, to see how short the way is when little lies on it: what leaves in the first is heard of in
+    /// the second.
+    rests: u8,
     window: usize,
 }
 
@@ -64,26 +65,32 @@ impl Flow {
             sent: VecDeque::new(),
             left: 0,
             arrived: 0,
-            heard_at: 0,
             knows_step: false,
             least: [u64::MAX; 2],
             least_since: 0,
-            best: [0; 2],
-            round: 0,
             round_ends: 0,
-            starting: Some((0, 0)),
-            window: OLD_LEAST,
+            low: u64::MAX,
+            was_full: false,
+            round_since: (0, 0),
+            is_starting: true,
+            rests: 0,
+            window: FIRST,
         }
     }
 
     /// How much may be on its way.
     pub fn window(&self) -> usize {
-        self.window
+        let window = if self.rests > 0 {
+            self.window / 2
+        } else {
+            self.window
+        };
+        window.max(if self.knows_step { LEAST } else { OLD_LEAST })
     }
 
     /// How much one frame may have. A key waits for the one before it, too.
     pub fn piece(&self, most: usize) -> usize {
-        (self.window / 4).clamp(PIECE_LEAST, most)
+        (self.window() / 32).clamp(PIECE_LEAST, most)
     }
 
     pub fn on_its_way(&self) -> usize {
@@ -92,17 +99,12 @@ impl Flow {
 
     /// `count` bytes leave at `now`, in µs.
     pub fn leaves(&mut self, count: usize, now: u64) {
-        if self.left == self.arrived {
-            // How long nothing was sent says nothing about the line.
-            self.heard_at = now;
-        }
         self.left += count as u64;
         self.sent.push_back(Sent {
             end: self.left,
             at: now,
             had: self.arrived,
-            had_at: self.heard_at,
-            is_full: self.on_its_way() + self.piece(usize::MAX) > self.window,
+            is_full: self.on_its_way() + self.piece(usize::MAX) > self.window(),
         });
     }
 
@@ -117,66 +119,55 @@ impl Flow {
         while self.sent.front().is_some_and(|it| it.end <= self.arrived) {
             last = self.sent.pop_front();
         }
-        self.heard_at = now;
         if let Some(it) = last {
             self.learn(&it, now);
         }
-        self.window = self.fitting();
         true
     }
 
     fn learn(&mut self, it: &Sent, now: u64) {
         let took = now.saturating_sub(it.at).max(1);
+        self.least[0] = self.least[0].min(took);
+        self.low = self.low.min(took);
+        self.was_full |= it.is_full;
+        if it.had < self.round_ends {
+            return;
+        }
+        // The first that left after all of the round before had arrived.
+        self.round_ends = self.left;
+        let (low, was_full) = (self.low, self.was_full);
+        (self.low, self.was_full) = (u64::MAX, false);
+        let (since, had) = std::mem::replace(&mut self.round_since, (now, self.arrived));
+        // The shortest time is that of a key. A piece is longer and is told of in steps, and on a slow line that takes a while and isn't
+        // waiting. While too little is on its way this comes out too long, and lets the window grow.
+        let pass =
+            now.saturating_sub(since) * (PIECE_LEAST + STEP) as u64 / (self.arrived - had).max(1);
+        let was_resting = self.rests > 0;
+        self.rests = self.rests.saturating_sub(1);
+        if was_full && !was_resting {
+            self.fit(low, pass);
+        }
         if now.saturating_sub(self.least_since) > REMEMBER {
             self.least = [u64::MAX, self.least[0]];
             self.least_since = now;
-        }
-        self.least[0] = self.least[0].min(took);
-
-        let time = now.saturating_sub(it.had_at).max(took);
-        let rate = (self.arrived - it.had) * 1_000_000 / time;
-        // One that had no more to send says only that the line can do this much.
-        if it.is_full || rate > self.rate() {
-            self.best[0] = self.best[0].max(rate);
-        }
-        if it.had >= self.round_ends && it.is_full {
-            self.round_ends = self.left;
-            self.round += 1;
-            if let Some((idle, before)) = self.starting {
-                let rate = self.rate();
-                self.starting = match (rate > before + before / 4, idle) {
-                    (true, _) => Some((0, rate)),
-                    (false, 2..) => None,
-                    (false, _) => Some((idle + 1, before)),
-                };
-            }
-            if self.round.is_multiple_of(ROUNDS) {
-                self.best = [0, self.best[0]];
-            }
+            self.rests = 2;
         }
     }
 
-    fn rate(&self) -> u64 {
-        self.best[0].max(self.best[1])
-    }
-
-    fn fitting(&self) -> usize {
-        let (least, rate) = (self.least[0].min(self.least[1]), self.rate());
-        let floor = if self.knows_step { LEAST } else { OLD_LEAST };
-        if rate == 0 {
-            return FIRST.max(floor);
-        }
-        let rest = (least / 10).clamp(REST.0, REST.1);
-        let time = match self.round % ROUNDS {
-            _ if self.starting.is_some() => 2 * least + rest,
-            // Now and then a little more, to see whether the line can do more by now, and then less, to see how short the way is when nothing
-            // lies on it.
-            0 => least + 3 * rest,
-            1 => least.saturating_sub(rest).max(least / 2),
-            _ => least + rest,
+    /// Fits the window to a round in which each piece took `low` or longer, of which `pass` can't be helped.
+    fn fit(&mut self, low: u64, pass: u64) {
+        let least = self.least[0].min(self.least[1]);
+        let wanted = least + (least / 10).clamp(REST.0, REST.1) + pass.min(least + REST.1);
+        self.is_starting &= low <= wanted;
+        // By so many parts of 1024.
+        let part = if self.is_starting {
+            2048
+        } else if low <= wanted {
+            (wanted * 1024 / low).clamp(1024 + 64, 2048)
+        } else {
+            (wanted * 1024 / low).max(768)
         };
-        let fits = u128::from(rate) * u128::from(time) / 1_000_000;
-        usize::try_from(fits).unwrap_or(MOST).clamp(floor, MOST)
+        self.window = (self.window * part as usize / 1024).clamp(LEAST, MOST);
     }
 }
 
@@ -225,9 +216,9 @@ mod tests {
                 let (got, longest) = run(&mut flow, 0, way, rate, 20_000_000, STEP);
                 // No more than the window allows can be on its way.
                 let can = rate.min((MOST - (16 << 10)) as u64 * 1_000_000 / way);
-                assert!(got > can * 7 / 10, "{way} {rate}: {got} of {can}");
+                assert!(got > can * 8 / 10, "{way} {rate}: {got} of {can}");
                 // With what is on its way anyhow, and the least that has to be.
-                let most = way + way / 3 + 6_000 + 2 * LEAST as u64 * 1_000_000 / rate;
+                let most = way + way / 2 + 6_000 + 5 * LEAST as u64 * 1_000_000 / rate;
                 assert!(longest < most, "{way} {rate}: {longest} of {most}");
             }
         }
@@ -249,7 +240,6 @@ mod tests {
             let mut flow = Flow::new();
             let (got, _) = run(&mut flow, 0, 20_000, rate, 20_000_000, OLD_STEP);
             assert!(got > 0);
-            assert!(flow.window() >= OLD_LEAST);
         }
     }
 

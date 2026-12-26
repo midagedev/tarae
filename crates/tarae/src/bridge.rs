@@ -141,6 +141,10 @@ impl Line {
             frames.clear();
             mux.at(self.began.elapsed().as_micros() as u64);
             mux.write(&mut frames);
+            // What may leave now leaves together: `ssh` packs it better, and nothing could have overtaken it.
+            while frames.len() < PIECE && mux.has_frames() {
+                mux.write(&mut frames);
+            }
             if frames.is_empty() {
                 mux = self.due.wait(mux).unwrap_or_else(PoisonError::into_inner);
                 continue;
