@@ -815,6 +815,11 @@ impl Session {
         }
     }
 
+    /// How much there is after `pos`.
+    pub fn is_ahead_of(&self, pos: u64) -> u64 {
+        self.fed().pos.saturating_sub(pos)
+    }
+
     /// Waits until the screen has taken in everything that was in the ring when this daemon found it.
     pub fn catch_up(&self, patience: Duration) {
         let _ = self.until(Instant::now() + patience, patience, |state| {

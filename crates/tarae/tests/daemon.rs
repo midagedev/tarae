@@ -1643,6 +1643,31 @@ fn whoever_attaches_gets_the_lines_above_the_screen_only_by_asking() {
     assert!(picture.contains("line 1000") && picture.contains("line 9000"));
 }
 
+#[test]
+fn whoever_stops_a_flood_sees_that_first_and_gets_what_was_above_it_after() {
+    let home = Home::new();
+    let id = home.run(
+        "trap 'echo stopped' INT; echo up; read l; \
+         awk 'BEGIN { for (n = 1; n <= 40000; n++) print \"line\", n, \"of a flood that is long\" }'; \
+         echo end; while :; do sleep 1; done",
+    );
+    let mut window = Window::attach(
+        &home,
+        &id,
+        serde_json::json!({"cols": 80, "rows": 24, "history": 9000}),
+    );
+    window.sees("up");
+    window.types(b"\n");
+    // It reads nothing meanwhile, as one behind a slow line.
+    home.until(&id, "the end of the flood", |s| s.contains("end"));
+    window.types(b"\x03");
+    home.until(&id, "that it has stopped", |s| s.contains("stopped"));
+    let seen = window.sees("stopped").len();
+    assert!(seen < 400_000, "{seen} bytes came first");
+    window.seen.clear();
+    window.sees("line 32000 of");
+}
+
 impl Home {
     fn typed(&self, id: &str, input: &str) -> Output {
         use std::io::Write;

@@ -8,7 +8,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -36,6 +36,10 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Every session that has written this much has all of it in memory, so it is small. `Behind` is for bursts, and what
 /// comes back after a daemon's death depends on the checkpoints.
 const RING_BYTES: u64 = 2 << 20;
+/// More than this is not sent any more after Ctrl-C.
+const SKIPPED: u64 = 64 << 10;
+/// A snapshot with what is above the screen goes in pieces of this size, and ends early for the same reason.
+const PART: usize = 32 << 10;
 const CHECKPOINT_BYTES: u64 = 512 << 10;
 /// A picture from here on is worth giving its memory back for: sessions are attached to one after the other, each on a
 /// thread of its own.
@@ -856,6 +860,9 @@ fn attach(
         let _ = resize(session, cols, rows);
     }
     let again = Arc::new(AtomicBool::new(false));
+    // Ctrl-C was typed. And how often anything was.
+    let stops = Arc::new(AtomicBool::new(false));
+    let inputs = Arc::new(AtomicU64::new(0));
     // How many lines from above the screen the caller wants in its pictures.
     let history = p.get("history").and_then(Value::as_u64);
     // And how much of pictures, if a slow line leads to it.
@@ -870,6 +877,7 @@ fn attach(
     {
         let (session, left) = (Arc::clone(session), Arc::clone(&left));
         let again = Arc::clone(&again);
+        let (stops, inputs) = (Arc::clone(&stops), Arc::clone(&inputs));
         sys::thread("attached").spawn(move || {
             let mut report = loan::Report::default();
             while let Ok((kind, payload)) = crate::attach::read_frame(&mut requests) {
@@ -890,7 +898,13 @@ fn attach(
                         if !guest && report.is_use(bytes) {
                             session.is_used();
                         }
-                        session.typed_by_person(bytes, || left.load(Ordering::Acquire))
+                        inputs.fetch_add(1, Ordering::Relaxed);
+                        let done = session.typed_by_person(bytes, || left.load(Ordering::Acquire));
+                        if matches!(bytes, b"\x03" | b"\x1b[99;5u") {
+                            stops.store(true, Ordering::Release);
+                            session.nudge();
+                        }
+                        done
                     }
                     (from_client::RESIZE, &[a, b, c, d]) => {
                         let (cols, rows) = (u16::from_le_bytes([a, b]), u16::from_le_bytes([c, d]));
@@ -928,8 +942,9 @@ fn attach(
         }
         out.write_all(&framed)
     };
-    let repaint = |send: &mut dyn FnMut(u8, &[u8]) -> io::Result<()>| {
-        let picture = session.picture(history.unwrap_or(0) as usize, image_bytes);
+    // Gives where the output goes on, or nothing if Ctrl-C was typed meanwhile and the rest was left out. The next snapshot takes its place.
+    let repaint = |send: &mut dyn FnMut(u8, &[u8]) -> io::Result<()>, lines: u64| {
+        let picture = session.picture(lines as usize, image_bytes);
         if history.is_some() {
             let size = [picture.cols, picture.rows].map(u16::to_le_bytes).concat();
             let whose = session.whose_size(me);
@@ -940,35 +955,69 @@ fn attach(
             about.extend_from_slice(&(picture.bytes.len() as u32).to_le_bytes());
             send(to_client::PICTURE, &about)?;
         }
-        send(to_client::REPAINT, &picture.bytes)?;
+        let mut is_whole = true;
+        if lines == 0 {
+            send(to_client::REPAINT, &picture.bytes)?;
+        } else {
+            for part in picture.bytes.chunks(PART) {
+                if stops.load(Ordering::Acquire) {
+                    is_whole = false;
+                    break;
+                }
+                send(to_client::REPAINT, part)?;
+            }
+        }
         let (pos, large) = (picture.pos, picture.bytes.len() >= LARGE);
         drop(picture);
         if large {
             sys::release_kept();
         }
-        io::Result::Ok(pos)
+        io::Result::Ok(is_whole.then_some(pos))
     };
     // What it did itself is in its first picture.
     resized.store(false, Ordering::Release);
-    let mut pos = repaint(&mut send)?;
+    let lines = history.unwrap_or(0);
+    let mut pos = repaint(&mut send, lines)?;
     let mut buf = vec![0u8; 64 << 10];
     // A client without `history` can't tell a new picture from more output, so it is not sent one for another size.
     let is_due =
         || history.is_some() && resized.load(Ordering::Acquire) || again.load(Ordering::Acquire);
     while !left.load(Ordering::Acquire) {
-        if is_due() {
+        if pos.is_some() && is_due() {
             resized.store(false, Ordering::Release);
             again.store(false, Ordering::Release);
-            pos = repaint(&mut send)?;
+            pos = repaint(&mut send, lines)?;
             continue;
         }
-        match session.follow(pos, &mut buf, || left.load(Ordering::Acquire) || is_due()) {
+        // Whoever stops a flood wants to see that it has stopped, and not first all of it that is still to come over a slow line.
+        // The screen goes at once, and what is above it when nothing was typed for a moment.
+        let is_stopped = stops.swap(false, Ordering::AcqRel) && history.is_some();
+        let far = pos.filter(|pos| !is_stopped || session.is_ahead_of(*pos) <= SKIPPED);
+        let Some(from) = far else {
+            pos = repaint(&mut send, 0)?;
+            let session = Arc::clone(session);
+            let (again, left, inputs) =
+                (Arc::clone(&again), Arc::clone(&left), Arc::clone(&inputs));
+            sys::thread("whole").spawn(move || {
+                for _ in 0..10 {
+                    let before = inputs.load(Ordering::Relaxed);
+                    std::thread::sleep(Duration::from_millis(500));
+                    if left.load(Ordering::Acquire) || inputs.load(Ordering::Relaxed) == before {
+                        break;
+                    }
+                }
+                again.store(true, Ordering::Release);
+                session.nudge();
+            })?;
+            continue;
+        };
+        match session.follow(from, &mut buf, || left.load(Ordering::Acquire) || is_due()) {
             Follow::Bytes(n) => {
                 send(to_client::OUTPUT, &buf[..n])?;
-                pos += n as u64;
+                pos = Some(from + n as u64);
             }
             Follow::Nothing => {}
-            Follow::Behind => pos = repaint(&mut send)?,
+            Follow::Behind => pos = repaint(&mut send, lines)?,
             Follow::Ended => {
                 send(
                     to_client::ENDED,

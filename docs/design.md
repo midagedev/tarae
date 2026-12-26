@@ -290,6 +290,11 @@ it gets a new snapshot instead of a gap. The client drops the questions a progra
 answered them already; a second answer would arrive as typed text. When the daemon dies the client attaches again through
 the next one.
 
+Ctrl-C from a client with more than 64 KiB still to come, or in the middle of a long snapshot, skips the rest: over a line with 50 ms there and back, two megabytes of a flood
+took half a second to pass before one saw that it had stopped. A snapshot of the screen alone goes at once, and one with
+the lines above it (`history`, below) when nothing was typed for half a second. Without `history` a client can't tell a
+snapshot from more output, and nothing is skipped.
+
 A client that keeps a terminal of its own, such as an app, passes `history`, a number of lines. Each snapshot then has up to
 that many lines from above the screen, and a `PICTURE` frame before it says the size it was made at and its length: it may
 take several frames, one `REPAINT` and then `OUTPUT`. The client builds a new terminal of that size out of sight and puts it
