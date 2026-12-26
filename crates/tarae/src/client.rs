@@ -4,6 +4,7 @@ use std::io::{self, BufRead, BufReader, Read};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use crate::home;
@@ -155,8 +156,21 @@ pub fn reach() -> io::Result<UnixStream> {
 /// Starts the daemon as a process of its own: no terminal, no parent to hang up on it, nothing inherited that
 /// would keep a caller's pipe open.
 fn start_daemon() -> io::Result<()> {
+    let program = match PROGRAM.get() {
+        Some(it) => it.clone(),
+        None => std::env::current_exe()?,
+    };
     // Not waited for on purpose: a second starter loses the lock and exits; the winner runs on.
-    start::detached(&std::env::current_exe()?, "daemon")
+    start::detached(&program, "daemon")
+}
+
+static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
+
+/// For a program that has the daemon in it: from here on the daemon is started from this file, which is a copy of the program, and so
+/// are the keepers. Windows starts no newer version of a package from its Store while a process of the older one runs, and sessions run
+/// for days. The first call counts.
+pub fn daemon_from(program: PathBuf) {
+    let _ = PROGRAM.set(program);
 }
 
 #[cfg(test)]

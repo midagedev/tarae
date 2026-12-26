@@ -11,7 +11,7 @@ categories = ["emulators"]
 
 [dependencies]
 # MIT AND Unicode-3.0. The emulator core: grid, scrollback, reflow, modes. It has no dependencies.
-yeoul = "0.1.0"
+yeoul = "0.1.1"
 
 [dev-dependencies]
 # proptest: MIT OR Apache-2.0. Random terminal programs with shrinking, for the snapshot round-trip and the
