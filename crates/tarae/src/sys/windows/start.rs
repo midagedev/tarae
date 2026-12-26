@@ -10,6 +10,7 @@ use std::os::fd::{FromRawFd, OwnedFd, RawFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
 use tarae_ring::call;
 use tarae_ring::windows::{Handle, Owned, last_error, wide};
@@ -41,6 +42,7 @@ const EXTENDED_STARTUPINFO_PRESENT: u32 = 0x8_0000;
 const CREATE_UNICODE_ENVIRONMENT: u32 = 0x400;
 const DETACHED_PROCESS: u32 = 8;
 const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x100_0000;
+const CREATE_NO_WINDOW: u32 = 0x800_0000;
 
 /// What a process gets besides its streams: `PROC_THREAD_ATTRIBUTE_…` and the value's address and size.
 pub(super) const HANDLES: usize = 0x2_0002;
@@ -177,6 +179,78 @@ pub fn ask(program: &Path, argument: &str, input: &[u8]) -> io::Result<String> {
     sent?;
     got?;
     Ok(answer)
+}
+
+/// A program whose standard streams this process has, and a job with all that it starts.
+pub struct Piped {
+    process: Owned,
+    job: Owned,
+}
+
+/// Starts `program` with pipes as its standard streams. The pipes are its input, output and errors.
+pub fn piped(program: &Path, arguments: &[String]) -> io::Result<(Piped, [File; 3])> {
+    let mut argv = vec![program.to_string_lossy().into_owned()];
+    argv.extend(arguments.iter().cloned());
+    let (program, line) = super::pty::command_line(&argv)?;
+    let mut env = Vec::new();
+    for (name, value) in std::env::vars_os() {
+        env.put(format!(
+            "{}={}",
+            name.to_string_lossy(),
+            value.to_string_lossy()
+        ));
+    }
+    let cwd = std::env::current_dir()?;
+    let it = Launch {
+        program: &program,
+        line: &line,
+        env,
+        cwd: &cwd.to_string_lossy(),
+    };
+    let job = call!("kernel32.dll", "CreateJobObjectW", (0 => usize, 0 => usize) -> Handle);
+    let job = Owned::new(job, "a job")?;
+    let (theirs_in, ours_in) = inherited_pipe(true)?;
+    let (theirs_out, ours_out) = inherited_pipe(false)?;
+    let (theirs_err, ours_err) = inherited_pipe(false)?;
+    let streams = [theirs_in.raw(), theirs_out.raw(), theirs_err.raw()];
+    let jobs = [job.raw()];
+    let attributes = [
+        (HANDLES, streams.as_ptr() as usize, size_of::<[Handle; 3]>()),
+        (JOBS, jobs.as_ptr() as usize, size_of::<Handle>()),
+    ];
+    let (process, _) = launch(&it, Some(streams), &attributes, CREATE_NO_WINDOW)?;
+    Ok((
+        Piped { process, job },
+        [file(ours_in), file(ours_out), file(ours_err)],
+    ))
+}
+
+impl Piped {
+    /// Waits so long for its end, and then ends it with all that it started. The code that it exited with by itself.
+    pub fn end(self, patience: Duration) -> Option<i32> {
+        let millis = patience.as_millis() as u32;
+        let waited = call!("kernel32.dll", "WaitForSingleObject", (self.process.raw() => Handle, millis => u32) -> u32);
+        if waited != 0 {
+            call!("kernel32.dll", "TerminateJobObject", (self.job.raw() => Handle, 1 => u32) -> i32);
+            return None;
+        }
+        let mut code = 0u32;
+        call!("kernel32.dll", "GetExitCodeProcess", (self.process.raw() => Handle, &mut code => *mut u32) -> i32);
+        Some(code.cast_signed())
+    }
+}
+
+/// Takes this process's standard input and output for itself. They are pipes or files, whose bytes nothing here changes:
+/// line ends are the C library's doing, and there is none.
+pub fn take_streams() -> io::Result<(File, File)> {
+    let take = |which: i32| {
+        let which = which.cast_unsigned();
+        let stream = call!("kernel32.dll", "GetStdHandle", (which => u32) -> Handle);
+        let stream = Owned::new(stream, "a standard stream")?;
+        call!("kernel32.dll", "SetStdHandle", (which => u32, 0 => Handle) -> i32);
+        io::Result::Ok(file(stream))
+    };
+    Ok((take(-10)?, take(-11)?))
 }
 
 fn file(handle: Owned) -> File {

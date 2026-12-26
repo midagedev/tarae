@@ -2,6 +2,7 @@
 
 use std::io::{self, BufRead, BufReader};
 use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::home;
@@ -11,8 +12,17 @@ use crate::sys::start;
 pub struct Client {
     stream: BufReader<UnixStream>,
     next: u64,
-    /// Whether it may start a daemon in place of one that dies.
-    starts: bool,
+    whose: Whose,
+}
+
+/// Whom it goes back to when the connection ends.
+enum Whose {
+    /// The daemon of this home, or the next one, which it may start.
+    Own,
+    /// The same, if somebody else starts it.
+    Running,
+    /// Whoever listens there.
+    At(PathBuf),
 }
 
 /// What the daemon refused, with the code a program can match on.
@@ -25,37 +35,28 @@ pub struct Refused {
 impl Client {
     /// Connects to the daemon of this home, starting one if none answers.
     pub fn connect() -> io::Result<Client> {
-        let home = home::dir()?;
-        let path = home::socket(&home);
-        let stream = match UnixStream::connect(&path) {
-            Ok(stream) => stream,
-            Err(_) => {
-                start_daemon()?;
-                let deadline = Instant::now() + Duration::from_secs(5);
-                loop {
-                    match UnixStream::connect(&path) {
-                        Ok(stream) => break stream,
-                        Err(e) if Instant::now() >= deadline => return Err(e),
-                        Err(_) => std::thread::sleep(Duration::from_millis(2)),
-                    }
-                }
-            }
-        };
-        Ok(Client {
-            stream: BufReader::new(stream),
-            next: 1,
-            starts: true,
-        })
+        Ok(Client::on(reach()?, Whose::Own))
     }
 
     /// Connects only if a daemon is already running, and never starts one later either.
     pub fn connect_existing() -> io::Result<Client> {
         let stream = UnixStream::connect(home::socket(&home::dir()?))?;
-        Ok(Client {
+        Ok(Client::on(stream, Whose::Running))
+    }
+
+    /// Connects to the socket at `path` and to no other, also when it has to connect again. It never starts a daemon. For
+    /// another machine's sessions, `hosts::socket` has the path.
+    pub fn connect_to(path: &Path) -> io::Result<Client> {
+        let stream = UnixStream::connect(path)?;
+        Ok(Client::on(stream, Whose::At(path.to_path_buf())))
+    }
+
+    fn on(stream: UnixStream, whose: Whose) -> Client {
+        Client {
             stream: BufReader::new(stream),
             next: 1,
-            starts: false,
-        })
+            whose,
+        }
     }
 
     /// Gives up the connection, with whatever the daemon has already sent on it.
@@ -86,10 +87,10 @@ impl Client {
                 Err(_) if tries > 0 => {
                     tries -= 1;
                     std::thread::sleep(Duration::from_millis(20));
-                    *self = if self.starts {
-                        Client::connect()?
-                    } else {
-                        Client::connect_existing()?
+                    *self = match &self.whose {
+                        Whose::Own => Client::connect()?,
+                        Whose::Running => Client::connect_existing()?,
+                        Whose::At(path) => Client::connect_to(path)?,
                     };
                 }
                 answer => return answer,
@@ -117,6 +118,23 @@ impl Client {
             }),
             None => Ok(response["result"].take()),
         })
+    }
+}
+
+/// A connection to the daemon of this home, which is started if none answers.
+pub fn reach() -> io::Result<UnixStream> {
+    let path = home::socket(&home::dir()?);
+    if let Ok(stream) = UnixStream::connect(&path) {
+        return Ok(stream);
+    }
+    start_daemon()?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match UnixStream::connect(&path) {
+            Ok(stream) => return Ok(stream),
+            Err(e) if Instant::now() >= deadline => return Err(e),
+            Err(_) => std::thread::sleep(Duration::from_millis(2)),
+        }
     }
 }
 

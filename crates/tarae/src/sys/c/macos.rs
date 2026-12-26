@@ -17,6 +17,7 @@ pub const SA_RESTART: c_int = 2;
 pub const SA_NOCLDSTOP: c_int = 8;
 pub const SA_SIGINFO: c_int = 0x40;
 pub const O_NONBLOCK: c_int = 4;
+pub const F_DUPFD_CLOEXEC: c_int = 67;
 pub const POSIX_SPAWN_SETSIGDEF: c_short = 4;
 pub const POSIX_SPAWN_SETSIGMASK: c_short = 8;
 pub const POSIX_SPAWN_SETSID: c_short = 0x400;

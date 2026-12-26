@@ -2,6 +2,7 @@
 
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -24,6 +25,8 @@ const RESET: &[u8] = b"\x1b[?2026l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x
 const LEAVE_ALT: &[u8] = b"\x1b[?1049l";
 
 pub struct Options {
+    /// Where to look for the session, if not at this home's daemon. See `hosts::socket`.
+    pub socket: Option<PathBuf>,
     pub session: String,
     /// Watch without typing and without changing the session's size.
     pub read_only: bool,
@@ -213,7 +216,11 @@ impl Shared {
 
 fn open(options: &Options) -> Result<(Value, std::io::BufReader<UnixStream>), String> {
     let size = window_size().filter(|_| options.resize && !options.read_only);
-    let mut client = Client::connect().map_err(|e| format!("cannot reach the daemon: {e}"))?;
+    let mut client = match &options.socket {
+        Some(path) => Client::connect_to(path),
+        None => Client::connect(),
+    }
+    .map_err(|e| format!("cannot reach the daemon: {e}"))?;
     let answer = client
         .call(
             "attach",
@@ -240,7 +247,9 @@ pub fn run(options: Options) -> Result<ExitCode, String> {
     }
     let (joined, mut stream) = open(&options)?;
     let id = joined["id"].as_str().unwrap_or("").to_owned();
-    if std::env::var("TARAE_SESSION").is_ok_and(|own| own == id) {
+    // The same number on another machine is another session.
+    let is_here = options.socket.is_none();
+    if is_here && std::env::var("TARAE_SESSION").is_ok_and(|own| own == id) {
         return Err("attach: this terminal is that session; it would show itself to itself".into());
     }
     let name = joined["label"].as_str().unwrap_or(&id).to_owned();
@@ -294,8 +303,9 @@ pub fn run(options: Options) -> Result<ExitCode, String> {
             Ok(_) => {}
             Err(_) if shared.detached.load(Ordering::Acquire) => break None,
             Err(_) => {
-                // The daemon went away; the session did not. Come back to it through the next daemon.
-                for _ in 0..20 {
+                // The daemon went away; the session did not. Come back to it through the next daemon. Another machine's may
+                // take as long as an `ssh` does.
+                for _ in 0..if is_here { 20 } else { 300 } {
                     if let Ok((_, next)) = open(&options)
                         && let Ok(writer) = next.get_ref().try_clone()
                     {

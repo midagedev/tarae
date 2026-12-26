@@ -6,6 +6,7 @@
 pub mod attach;
 mod behind;
 mod bell;
+pub mod bridge;
 pub mod cli;
 pub mod client;
 pub mod daemon;
@@ -14,6 +15,7 @@ pub mod filter;
 mod held;
 pub mod home;
 mod host;
+pub mod hosts;
 mod inbox;
 pub mod json;
 #[cfg(not(feature = "windows"))]
@@ -23,6 +25,7 @@ pub mod keeper;
 pub mod keeper;
 pub mod link;
 pub mod loan;
+mod mux;
 mod queue;
 mod resume;
 pub mod session;

@@ -13,17 +13,20 @@ use std::path::{Path, PathBuf};
 pub fn dir() -> io::Result<PathBuf> {
     let dir = match std::env::var_os("TARAE_HOME") {
         Some(home) if !home.is_empty() => PathBuf::from(home),
-        _ => PathBuf::from(
-            std::env::var_os(USER_HOME)
-                .ok_or_else(|| io::Error::other(format!("{USER_HOME} is not set")))?,
-        )
-        .join(".tarae"),
+        _ => of_user()?.join(".tarae"),
     };
     #[cfg(feature = "windows")]
     let dir = std::path::absolute(dir)?;
     ensure_private(&dir)?;
     ensure_private(&dir.join("sessions"))?;
     Ok(dir)
+}
+
+/// The user's own home directory.
+pub fn of_user() -> io::Result<PathBuf> {
+    std::env::var_os(USER_HOME)
+        .map(PathBuf::from)
+        .ok_or_else(|| io::Error::other(format!("{USER_HOME} is not set")))
 }
 
 #[cfg(not(feature = "windows"))]
@@ -63,6 +66,11 @@ pub fn session_dir(home: &Path, id: &str) -> PathBuf {
 /// A session's keeper listens here.
 pub fn keeper_socket(session: &Path) -> PathBuf {
     session.join("k.sock")
+}
+
+/// What belongs to the link to another machine, see `hosts.rs`.
+pub fn host_dir(home: &Path, name: &str) -> PathBuf {
+    home.join("hosts").join(name)
 }
 
 /// Removes all that is kept of a session.

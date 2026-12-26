@@ -134,7 +134,7 @@ pub fn run() -> io::Result<()> {
 /// Only the user the daemon runs as may talk to it. The directory's mode says the same; this holds even if
 /// someone loosens that.
 #[cfg(not(feature = "windows"))]
-fn same_user(stream: &UnixStream) -> bool {
+pub(crate) fn same_user(stream: &UnixStream) -> bool {
     // SAFETY: getuid has no preconditions.
     let me = unsafe { c::getuid() };
     peer_uid(stream) == Some(me)
@@ -148,7 +148,7 @@ fn peer_uid(stream: &UnixStream) -> Option<c::uid_t> {
 }
 
 #[cfg(feature = "windows")]
-use crate::sys::user::is_ours as same_user;
+pub(crate) use crate::sys::user::is_ours as same_user;
 
 #[cfg(all(
     any(target_os = "linux", target_os = "android"),
@@ -603,11 +603,16 @@ impl Daemon {
         if argv.is_empty() {
             return Err(refuse("bad_request", "nothing to run"));
         }
-        let cwd = PathBuf::from(
-            p.get("cwd")
-                .and_then(Value::as_str)
-                .ok_or_else(|| refuse("bad_request", "cwd is required"))?,
-        );
+        // A caller on another machine knows neither the folders here nor what an environment here has to say. Without them
+        // the program gets this user's home directory, and what this daemon was started with.
+        let cwd = match p.get("cwd").and_then(Value::as_str) {
+            Some(dir) => PathBuf::from(dir),
+            None => home::of_user()?,
+        };
+        let given = match p.get("env") {
+            Some(Value::Array(_)) => strings("env"),
+            _ => own_environment(),
+        };
         let id = {
             let mut next = self.next_id.lock().unwrap_or_else(PoisonError::into_inner);
             let id = next.to_string();
@@ -615,7 +620,7 @@ impl Daemon {
             id
         };
         // The program talks to tarae's terminal, not the caller's: what the caller's TERM promised does not hold.
-        let mut env: Vec<std::ffi::OsString> = strings("env")
+        let mut env: Vec<std::ffi::OsString> = given
             .into_iter()
             .filter(|e| {
                 let e = e.to_string_lossy();
@@ -1097,6 +1102,17 @@ fn start_keeper(spec: &Spec) -> io::Result<u32> {
                 .to_owned(),
         )),
     }
+}
+
+fn own_environment() -> Vec<std::ffi::OsString> {
+    let mut all = Vec::new();
+    for (name, value) in std::env::vars_os() {
+        let mut pair = name;
+        pair.push("=");
+        pair.push(&value);
+        all.put(pair);
+    }
+    all
 }
 
 /// The session's record on disk: what a later daemon needs to find its keeper and ring again. Not what the program got in

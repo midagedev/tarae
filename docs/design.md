@@ -9,7 +9,8 @@ A program (an issue tracker, a script, another agent) wants to start a coding ag
 its input box, learn when it is working and when it is waiting, read what it showed, and let a person take the
 terminal over at any time. The session must outlive whatever started it.
 
-tarae is that runtime and nothing else: no panes, no layouts, no agent registry, no accounts, no network.
+tarae is that runtime and nothing else: no panes, no layouts, no agent registry, no accounts, no network. (Another
+machine is reached through a command such as `ssh`, see [below](#another-machine).)
 
 ## What the existing tools get wrong (the bar)
 
@@ -263,7 +264,8 @@ connection. Requests and responses are one JSON object per line; `attach` upgrad
 frames for terminal bytes (`wire.rs` has the kinds), and `events` turns it into a stream of JSON lines.
 
 `session.run` carries the caller's working directory and environment: the keeper is forked by a daemon that may
-have been started hours ago from somewhere else.
+have been started hours ago from somewhere else. Without them the program gets the daemon's own environment and starts in the
+user's home, which is what a caller on another machine wants: its own folders and variables mean nothing there.
 
 The environment can have tokens in it, so it goes to the keeper through a pipe and to no file (the keeper remembers one of
 them, see above). The session's record
@@ -359,6 +361,66 @@ OS specifics (pty, process tree, peer credentials, shared memory) live in one `s
 them. The one for Windows stands beside the one for Unix, with the same functions. Only the keeper's loop is written twice,
 since Windows can't wait for a pipe, a process and a socket in one call: `keeper_windows.rs` has a thread for each.
 
+## Another machine
+
+```
+ client ── hosts/NAME/daemon.sock ── tarae link ══ COMMAND's stdin and stdout ══ tarae bridge ── daemon.sock ── daemon
+                                                   (ssh, or anything else)
+```
+
+`tarae link NAME -- COMMAND…` listens on a unix socket in the home, and COMMAND starts `tarae bridge` on the other machine. Each
+connection to that socket becomes one to the daemon there, byte for byte, so every client works unchanged, `attach` and
+`events` included. tarae opens no port and sees no key or password: who gets in is COMMAND's business. The whole command is
+in no file and no message.
+
+**Why not `ssh -L`**, which forwards a unix socket too: the ssh server that comes with Windows refuses that. It also
+doesn't say whether the other side has a tarae, and which, and a line that hangs looks like one that is quiet.
+
+**The greeting.** A login shell may print something first, so the near side looks for `TARAE-BRIDGE 1 VERSION\n` in the first
+64 KiB, and only then sends. The number is that of the protocol. A `\r\n` at its end means that a terminal is in between, which would
+damage what follows, and it says so.
+
+**Frames** follow, both ways: kind (1 byte), connection (4), length (4), little-endian, then that many bytes, at most 16 KiB.
+
+| Kind | |
+|---|---|
+| 1 `OPEN` | a new connection; only the near side opens them, and never uses a number twice |
+| 2 `DATA` | bytes of it |
+| 3 `ROOM` | so many bytes more may be sent on this connection |
+| 4 `END` | nothing more comes this way; the other way goes on |
+| 5 `CLOSE` | nothing more comes this way, and nothing is taken any more |
+| 6 `GOT` | so many bytes have come off the line |
+| 7 `PING`, 8 `PONG` | is somebody there |
+
+A kind that isn't known is skipped, for later versions. Anything else against the rules, such as more bytes than there was room
+for, ends the line. Neither side trusts the other's lengths.
+
+**Two windows.** Each connection may have 256 KiB on the way that its receiver hasn't taken, so one that nobody reads stops only
+itself, and memory is bounded. The line as a whole may have 256 KiB that haven't arrived. Without that a flood would fill
+the buffers of `ssh` and of the network, and a key would wait behind megabytes. Frames up to 1 KiB have 64 KiB of their own and take
+turns with the big ones. The price is that one line carries at most 256 KiB for each round trip, 5 MB/s at 50 ms.
+
+**`END` and `CLOSE`** differ because macOS (27.3) now and then doesn't wake the reader at the other end of a unix socket
+after `shutdown(SHUT_WR)`. If that were how a client's end is passed on, the daemon would now and then keep one that is
+gone. So a client that has closed is told apart from one that has only said its last, and its connection there is
+closed, which always wakes.
+
+**A line that is gone** often says nothing. The near side asks every 2 seconds, and after 6 without an answer it ends COMMAND with all
+it started, closes every connection at once, and begins again after 1, 2, 4, 8, then 15 seconds. Meanwhile whoever connects is
+closed at once and not kept waiting. After the machine has slept, or when a line comes on its stdin with `--while-stdin`, it asks at once
+and doesn't wait for the next try. The far side ends when its stdin does, or after 30 seconds in which it heard nothing.
+
+**`hosts/NAME/state`** is one line of JSON, replaced as a whole: `state`, `why`, `version` (of the tarae there), `since` (seconds
+since 1970) and `pid`. `refused` is what trying again won't mend, such as no tarae there or a key that isn't accepted; it is
+tried again after 5 minutes or when asked. The rest are `connecting`, `up` and `down`.
+
+`--while-stdin` ends the link when its stdin does, so that an app that crashes leaves none behind. There is one link for a
+NAME, held by a lock. NAME is a directory, so it may only have letters, digits, `.`, `-` and `_`, and begins with neither `.` nor `-`.
+
+A daemon that `ssh` started has the environment of that login, often with a short `PATH`, and so have the programs it starts.
+
+Threads and blocking reads carry it, not `poll`, because Windows can't wait for a pipe and a socket in one call.
+
 ## Windows
 
 Rattle compiles it, with the feature `windows` of tarae and tarae-ring (see [rattle.md](rattle.md)). Tried on Windows 11 only.
@@ -390,14 +452,15 @@ Rattle compiles it, with the feature `windows` of tarae and tarae-ring (see [rat
 - `conhost` stands between the program and the ring. It reads input at once, so nobody hears that a program doesn't read.
   Its escape sequences aren't the program's own, but OSC 7501 and bracketed paste get through. `cmd.exe` doesn't
   accept pastes, so it needs `send --raw`.
+- `link` and `bridge` have been type-checked for Windows, but not yet run there.
 
 ## Not in the first build
 
-Remote machines. Agent conversation resume across a reboot (the ring keeps the last screen; restarting the
+Agent conversation resume across a reboot (the ring keeps the last screen; restarting the
 agent's own conversation is the agent's protocol). Panes and layouts, ever.
 
 ## Rules
 
-- No network code, no telemetry, nothing fetched at run time.
+- No network code (the command given to `link` may well use a network), no telemetry, nothing fetched at run time.
 - Fixtures are synthetic: no capture of a real agent session is committed.
 - Every claim of speed or reliability in the README is a row in `bench/results/` that can be re-run.

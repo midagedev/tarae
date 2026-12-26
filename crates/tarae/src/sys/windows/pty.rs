@@ -137,7 +137,7 @@ fn text(it: &OsStr) -> String {
 
 /// The program that Windows starts for `argv`, and its command line. A program gets one text and takes it apart itself,
 /// most of them by the rules of Microsoft's C library.
-fn command_line(argv: &[String]) -> io::Result<(String, String)> {
+pub(super) fn command_line(argv: &[String]) -> io::Result<(String, String)> {
     let program = &argv[0];
     if !is_script(program) {
         let words: Vec<String> = argv.iter().map(|it| quoted(it)).collect();

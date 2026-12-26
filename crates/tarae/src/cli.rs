@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use crate::json::{Value, json};
 
 use crate::client::Client;
+use crate::hosts;
 
 const USAGE: &str = "\
 tarae keeps terminal programs alive and lets other programs talk to them.
@@ -39,6 +40,14 @@ tarae keeps terminal programs alive and lets other programs talk to them.
   tarae kill SESSION             end the program; the session's last screen stays readable
   tarae rm SESSION [--force]     forget an ended session
   tarae daemon [stop|info]       run the daemon in the foreground, stop it, or ask what runs
+
+  tarae link NAME [--while-stdin] -- COMMAND…
+                                 reach the sessions of another machine, where COMMAND runs `tarae bridge`, such as
+                                 ssh -T devbox tarae bridge; it runs until it is killed, and starts COMMAND again when the
+                                 line breaks. --while-stdin ends it with its stdin, a line on which means: try now
+  tarae --host NAME COMMAND…     any command above but `daemon stop`, for the sessions there; `run` starts in the home
+                                 directory there unless --cwd says otherwise, with the environment of the daemon there
+  tarae bridge                   what `link` starts over there: carries its connections over stdin and stdout
 
 SESSION is an id or a label. TEXT is read from stdin when it is not an argument.
 paste and send wait until the program accepts pastes; --raw skips that and types the text as it is.
@@ -126,6 +135,54 @@ pub fn main(argv: Vec<String>) -> ExitCode {
     }
 }
 
+/// Whose sessions a command is about.
+struct Whose(Option<String>);
+
+impl Whose {
+    fn client(&self) -> Result<Client, String> {
+        match &self.0 {
+            Some(name) => hosts::connect(name).map_err(|e| e.to_string()),
+            None => Client::connect().map_err(|e| format!("cannot reach the daemon: {e}")),
+        }
+    }
+
+    /// What to say when a call got no answer.
+    fn no_answer(&self, why: &std::io::Error) -> String {
+        match &self.0 {
+            Some(name) => format!("no answer ({why}); {}", hosts::condition(name)),
+            None => format!("the daemon did not answer: {why}"),
+        }
+    }
+}
+
+/// Takes `--host NAME` from the front.
+fn host_of(argv: &mut Vec<String>) -> Result<Whose, String> {
+    let name = match argv.first().map(String::as_str) {
+        Some("--host") if argv.len() > 1 => {
+            argv.remove(0);
+            argv.remove(0)
+        }
+        Some("--host") => return Err("--host: missing the name".into()),
+        Some(it) => match it.strip_prefix("--host=") {
+            Some(name) => {
+                let name = name.to_owned();
+                argv.remove(0);
+                name
+            }
+            None => return Ok(Whose(None)),
+        },
+        None => return Ok(Whose(None)),
+    };
+    match argv.first().map(String::as_str) {
+        None => Err("--host: missing the command".into()),
+        Some("link" | "bridge") => Err(format!("{} is not for another host", argv[0])),
+        Some("daemon") if argv.get(1).map(String::as_str) != Some("info") => {
+            Err("the daemon of another host is started and stopped there".into())
+        }
+        Some(_) => Ok(Whose(Some(name))),
+    }
+}
+
 fn run(mut argv: Vec<String>) -> Result<ExitCode, String> {
     if argv.is_empty() || matches!(argv[0].as_str(), "-h" | "--help" | "help") {
         print!("{USAGE}");
@@ -139,6 +196,7 @@ fn run(mut argv: Vec<String>) -> Result<ExitCode, String> {
     if let Some(why) = crate::sys::too_old() {
         return Err(why.into());
     }
+    let whose = host_of(&mut argv)?;
     let verb = argv.remove(0);
     let mut args = Args { rest: argv };
 
@@ -154,25 +212,47 @@ fn run(mut argv: Vec<String>) -> Result<ExitCode, String> {
                 let Ok(mut client) = Client::connect_existing() else {
                     return Ok(ExitCode::SUCCESS);
                 };
-                return finish("daemon.stop", client.call("daemon.stop", json!({})));
+                return finish(&whose, "daemon.stop", client.call("daemon.stop", json!({})));
             }
             Some("info") => {
+                if whose.0.is_some() {
+                    let answer = whose.client()?.call("daemon.info", json!({}));
+                    return finish(&whose, "daemon.info", answer);
+                }
                 // Asking whether a daemon runs must not start one.
                 let Ok(mut client) = Client::connect_existing() else {
                     println!("{}", json!({"running": false}));
                     return Ok(ExitCode::from(1));
                 };
-                return finish("daemon.info", client.call("daemon.info", json!({})));
+                return finish(&whose, "daemon.info", client.call("daemon.info", json!({})));
             }
             Some(other) => return Err(format!("daemon: unknown subcommand {other:?}")),
         },
+        "bridge" => {
+            return crate::bridge::run()
+                .map(|()| ExitCode::SUCCESS)
+                .map_err(|e| format!("bridge: {e}"));
+        }
+        "link" => {
+            let while_stdin = args.flag("--while-stdin");
+            let name = args.next("the host's name")?;
+            if args.rest.first().map(String::as_str) != Some("--") || args.rest.len() < 2 {
+                return Err("link: missing -- and the command".into());
+            }
+            return hosts::run(&name, &args.rest[1..], while_stdin)
+                .map(|()| ExitCode::SUCCESS)
+                .map_err(|e| format!("link: {e}"));
+        }
         "run" => {
             let label = args.option("--label");
             let cols = args.number("--cols")?;
             let rows = args.number("--rows")?;
             let cwd = match args.option("--cwd") {
-                Some(dir) => std::path::absolute(dir).map_err(|e| e.to_string())?,
-                None => std::env::current_dir().map_err(|e| e.to_string())?,
+                // As it is: only that machine knows its folders.
+                Some(dir) if whose.0.is_some() => Some(dir),
+                None if whose.0.is_some() => None,
+                Some(dir) => Some(text_of(std::path::absolute(dir))?),
+                None => Some(text_of(std::env::current_dir())?),
             };
             if args.rest.first().map(String::as_str) == Some("--") {
                 args.rest.remove(0);
@@ -180,12 +260,15 @@ fn run(mut argv: Vec<String>) -> Result<ExitCode, String> {
             if args.rest.is_empty() {
                 return Err("run: missing the program to run".into());
             }
-            let env: Vec<String> = std::env::vars_os()
-                .filter_map(|(k, v)| Some(format!("{}={}", k.to_str()?, v.to_str()?)))
-                .collect();
+            // It says where things are on this machine, and can have secrets that aren't meant for another.
+            let env: Option<Vec<String>> = whose.0.is_none().then(|| {
+                std::env::vars_os()
+                    .filter_map(|(k, v)| Some(format!("{}={}", k.to_str()?, v.to_str()?)))
+                    .collect()
+            });
             (
                 "run",
-                json!({"argv": args.rest, "cwd": cwd.to_string_lossy().into_owned(), "env": env, "label": label, "cols": cols, "rows": rows}),
+                json!({"argv": args.rest, "cwd": cwd, "env": env, "label": label, "cols": cols, "rows": rows}),
             )
         }
         "ls" | "list" => ("list", json!({})),
@@ -194,10 +277,10 @@ fn run(mut argv: Vec<String>) -> Result<ExitCode, String> {
             let history = args.number("--history")?;
             let as_json = args.flag("--json");
             let session = args.next("the session")?;
-            let mut client = Client::connect().map_err(|e| e.to_string())?;
+            let mut client = whose.client()?;
             let answer = client
                 .call("read", json!({"session": session, "history": history}))
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| whose.no_answer(&e))?;
             return Ok(match answer {
                 Ok(screen) if !as_json => {
                     // The screen is a fixed number of rows; the blank ones below the last line are not content.
@@ -244,9 +327,10 @@ fn run(mut argv: Vec<String>) -> Result<ExitCode, String> {
             let params = json!({"session": &session, "text": text, "raw": raw, "force": force, "ready_timeout_ms": ready, "settle_ms": settle, "watch_ms": watch});
             if and_wait {
                 // Two calls on one connection: the send's own answer, then the wait's, one line each.
-                let mut client =
-                    Client::connect().map_err(|e| format!("cannot reach the daemon: {e}"))?;
-                let sent = client.call("send", params).map_err(|e| e.to_string())?;
+                let mut client = whose.client()?;
+                let sent = client
+                    .call("send", params)
+                    .map_err(|e| whose.no_answer(&e))?;
                 let code = print_answer(sent);
                 // Refused, or perhaps never taken: there is no turn to wait for.
                 if code != ExitCode::SUCCESS {
@@ -256,7 +340,7 @@ fn run(mut argv: Vec<String>) -> Result<ExitCode, String> {
                     "wait",
                     json!({"session": session, "timeout_ms": wait_timeout, "quiet_ms": wait_quiet}),
                 );
-                return finish("wait", waited);
+                return finish(&whose, "wait", waited);
             }
             (method, params)
         }
@@ -265,7 +349,12 @@ fn run(mut argv: Vec<String>) -> Result<ExitCode, String> {
             let detach = crate::attach::detach_key(&key).ok_or_else(|| {
                 format!("attach: {key:?} cannot be a detach key; use ctrl- and a letter")
             })?;
+            let socket = match &whose.0 {
+                Some(name) => Some(hosts::socket(name).map_err(|e| e.to_string())?),
+                None => None,
+            };
             let options = crate::attach::Options {
+                socket,
                 read_only: args.flag("--read-only"),
                 resize: !args.flag("--no-resize"),
                 detach,
@@ -276,11 +365,10 @@ fn run(mut argv: Vec<String>) -> Result<ExitCode, String> {
         "events" => {
             let quiet = args.number("--quiet")?;
             let session = args.next("the session").ok();
-            let mut client =
-                Client::connect().map_err(|e| format!("cannot reach the daemon: {e}"))?;
+            let mut client = whose.client()?;
             let started = client
                 .call("events", json!({"session": session, "quiet_ms": quiet}))
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| whose.no_answer(&e))?;
             if started.is_err() {
                 return Ok(print_answer(started));
             }
@@ -313,6 +401,9 @@ fn run(mut argv: Vec<String>) -> Result<ExitCode, String> {
             let message = args.option("--message");
             let session = match args.option("--session") {
                 Some(s) => s,
+                None if whose.0.is_some() => {
+                    return Err("report: which session there? pass --session".into());
+                }
                 None => std::env::var("TARAE_SESSION")
                     .map_err(|_| "report: not inside a tarae session; pass --session")?,
             };
@@ -361,7 +452,7 @@ fn run(mut argv: Vec<String>) -> Result<ExitCode, String> {
         other => return Err(format!("unknown command {other:?}; see tarae --help")),
     };
 
-    let mut client = Client::connect().map_err(|e| format!("cannot reach the daemon: {e}"))?;
+    let mut client = whose.client()?;
     let answer = client.call(method, params);
     if method == "run"
         && let Ok(Ok(started)) = &answer
@@ -377,10 +468,16 @@ fn run(mut argv: Vec<String>) -> Result<ExitCode, String> {
         }
         return Ok(ExitCode::SUCCESS);
     }
-    finish(method, answer)
+    finish(&whose, method, answer)
+}
+
+fn text_of(path: std::io::Result<std::path::PathBuf>) -> Result<String, String> {
+    path.map(|it| it.to_string_lossy().into_owned())
+        .map_err(|e| e.to_string())
 }
 
 fn finish(
+    whose: &Whose,
     method: &str,
     answer: std::io::Result<Result<Value, crate::client::Refused>>,
 ) -> Result<ExitCode, String> {
@@ -391,7 +488,7 @@ fn finish(
         }
         // The daemon exits right after answering a stop; a closed connection is that answer arriving late.
         Err(_) if method == "daemon.stop" => Ok(ExitCode::SUCCESS),
-        Err(e) => Err(format!("the daemon did not answer: {e}")),
+        Err(e) => Err(whose.no_answer(&e)),
     }
 }
 

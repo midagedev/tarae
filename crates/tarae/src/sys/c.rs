@@ -136,6 +136,7 @@ mod linux {
     pub const SIG_SETMASK: c_int = 2;
     pub const SIG_BLOCK: c_int = 0;
     pub const O_NONBLOCK: c_int = 0o4000;
+    pub const F_DUPFD_CLOEXEC: c_int = 1030;
     pub const SFD_NONBLOCK: c_int = O_NONBLOCK;
     pub const SFD_CLOEXEC: c_int = 0o2_000_000;
     pub const SOCK_CLOEXEC: c_int = 0o2_000_000;
@@ -358,7 +359,7 @@ mod tests {
     #[test]
     fn constants() {
         same!(SIGHUP SIGINT SIGQUIT SIGKILL SIGPIPE SIGTERM SIGWINCH SIGUSR1 SIGUSR2 SIGCHLD SIG_DFL SIG_IGN
-            SIG_SETMASK AF_UNIX SOCK_STREAM F_GETFD F_SETFD F_GETFL F_SETFL FD_CLOEXEC O_NONBLOCK LOCK_EX
+            SIG_SETMASK AF_UNIX SOCK_STREAM F_GETFD F_SETFD F_GETFL F_SETFL F_DUPFD_CLOEXEC FD_CLOEXEC O_NONBLOCK LOCK_EX
             LOCK_NB POLLIN POLLOUT IUTF8 TCSANOW TCSADRAIN TCSAFLUSH WNOHANG TIOCGWINSZ TIOCSWINSZ);
         // The other side types these differently on each system.
         for (ours, theirs) in [

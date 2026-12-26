@@ -36,3 +36,8 @@ pub fn thread(name: &str) -> std::thread::Builder {
     let thread = thread.stack_size(1 << 20);
     thread
 }
+
+/// Runs `work` on a thread that nobody waits for. The code that starts one is there once, and not for each closure.
+pub fn aside(name: &str, work: Box<dyn FnOnce() + Send>) -> std::io::Result<()> {
+    thread(name).spawn(work).map(drop)
+}

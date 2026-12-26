@@ -69,6 +69,14 @@ the next command starts another that finds every session where it was. An attach
 `resume`. It is signed for this session, so a file that is merely shown can't put a command there. tarae never runs
 it by itself.
 
+**It reaches the sessions of another machine** through a command that you give it, usually `ssh`, with tarae installed there:
+
+```sh
+tarae link devbox -- ssh -T devbox tarae bridge &    # keeps the line up, and starts it again when it breaks
+tarae --host devbox list
+tarae --host devbox attach fix-login
+```
+
 ## In a script
 
 Answers are JSON, one object per line; `run` prints the session's id and `read` prints text. The exit code says what to
@@ -143,7 +151,7 @@ of the three: a process for each session, plus the screen and its history. Metho
 
 ## Security and privacy
 
-- There is no telemetry, and the program contains no network code. The daemon listens on a unix socket in `~/.tarae`
+- There is no telemetry, and the program contains no network code; `tarae link` runs the command that you give it. The daemon listens on a unix socket in `~/.tarae`
   and accepts only your own user.
 - What programs print is kept in shared memory, not on disk. When that is full, as it soon is in a container with the
   default 64 MB, a session's output goes to a file that only you can read, until `tarae rm`.

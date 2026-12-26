@@ -9,6 +9,7 @@ use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use super::c;
 use tarae_vt::lists::Grow;
@@ -53,6 +54,79 @@ pub fn ask(program: &Path, argument: &str, input: &[u8]) -> io::Result<String> {
     sent?;
     got?;
     Ok(answer)
+}
+
+/// A program whose standard streams this process has, in a session of its own: no terminal that it could ask at, and what it
+/// started can be ended with it.
+pub struct Piped {
+    pid: c::pid_t,
+}
+
+/// Starts `program` with pipes as its standard streams. The pipes are its input, output and errors.
+pub fn piped(program: &Path, arguments: &[String]) -> io::Result<(Piped, [File; 3])> {
+    let (theirs_in, ours_in) = pipe()?;
+    let (ours_out, theirs_out) = pipe()?;
+    let (ours_err, theirs_err) = pipe()?;
+    let streams = [
+        theirs_in.as_raw_fd(),
+        theirs_out.as_raw_fd(),
+        theirs_err.as_raw_fd(),
+    ];
+    let mut words: Vec<&str> = Vec::new();
+    for word in arguments {
+        words.put(word);
+    }
+    let pid = spawn(program, &words, streams, true)?;
+    Ok((Piped { pid }, [ours_in, ours_out, ours_err].map(File::from)))
+}
+
+impl Piped {
+    /// Waits so long for its end, and then ends it with all that is in its session. The code that it exited with by itself.
+    pub fn end(self, patience: Duration) -> Option<i32> {
+        if let Some(status) = self.wait(patience) {
+            return (!c::WIFSIGNALED(status)).then(|| c::WEXITSTATUS(status));
+        }
+        // One that is stopped hears only the second.
+        for (signal, patience) in [(c::SIGTERM, 300), (c::SIGKILL, 5_000)] {
+            // SAFETY: a plain call. It isn't reaped, so the number is still its own, also as that of its group.
+            unsafe { c::kill(-self.pid, signal) };
+            if self.wait(Duration::from_millis(patience)).is_some() {
+                break;
+            }
+        }
+        None
+    }
+
+    fn wait(&self, patience: Duration) -> Option<std::ffi::c_int> {
+        let deadline = Instant::now() + patience;
+        loop {
+            let mut status = 0;
+            // SAFETY: reaps the child that `piped` started, once.
+            if unsafe { c::waitpid(self.pid, &mut status, c::WNOHANG) } == self.pid {
+                return Some(status);
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+/// Takes this process's standard input and output for itself. Whatever else reads or prints finds `/dev/null` there.
+pub fn take_streams() -> io::Result<(File, File)> {
+    let null = null()?;
+    let take = |fd: RawFd| {
+        // SAFETY: a copy of a descriptor, which is then owned here, and another one in its place.
+        unsafe {
+            let own = c::fcntl_set(fd, c::F_DUPFD_CLOEXEC, 3);
+            if own < 0 || c::dup2(null.as_raw_fd(), fd) < 0 {
+                return Err(c::last_error());
+            }
+            Ok(File::from_raw_fd(own))
+        }
+    };
+    Ok((take(0)?, take(1)?))
 }
 
 fn null() -> io::Result<File> {
