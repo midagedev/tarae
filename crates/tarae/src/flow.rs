@@ -5,6 +5,8 @@
 //! the window, as then nothing lay before it, and shrinks when it took longer than that and a little more. TCP Vegas and FAST do alike.
 //! They compare with the quickest ever, and so take a line that is uneven for one that is full: here that left a sixth of what the line
 //! carried. With half a window the line is as uneven, so that this cancels out.
+//! Only while it is held, which is while a person types beside a flood: any guess about a line may be wrong, and nobody gains by a small
+//! window when no key waits. Otherwise the window is `MOST`.
 //! The rate isn't asked for. A window made of a measured rate made itself smaller and smaller here, as what was measured was the window.
 
 use std::collections::VecDeque;
@@ -45,6 +47,7 @@ enum Peer {
 }
 
 pub struct Flow {
+    is_held: bool,
     sent: VecDeque<Sent>,
     left: u64,
     arrived: u64,
@@ -70,6 +73,7 @@ pub struct Flow {
 impl Flow {
     pub fn new() -> Flow {
         Flow {
+            is_held: false,
             sent: VecDeque::new(),
             left: 0,
             arrived: 0,
@@ -86,9 +90,24 @@ impl Flow {
         }
     }
 
+    pub fn is_held(&self) -> bool {
+        self.is_held
+    }
+
+    /// Whether a key could have to wait. Each time it begins the line is learned anew, from what leaves from then on.
+    pub fn hold(&mut self, is_held: bool) {
+        if is_held && !self.is_held {
+            (self.usual, self.window, self.is_starting) = (u64::MAX, FIRST, true);
+            (self.round_ends, self.low, self.was_full) = (self.left, u64::MAX, false);
+            self.rests = 0;
+        }
+        self.is_held = is_held;
+    }
+
     /// How much may be on its way.
     pub fn window(&self) -> usize {
         match self.peer {
+            _ if !self.is_held => MOST,
             Peer::Old => MOST,
             // With less, an old one would never say anything.
             Peer::Unknown => 2 * OLD_STEP,
@@ -99,6 +118,9 @@ impl Flow {
 
     /// How much one frame may have. A key waits for the one before it, too.
     pub fn piece(&self, most: usize) -> usize {
+        if !self.is_held {
+            return most.min(MOST / 16);
+        }
         (self.window() / 32).clamp(PIECE_LEAST, most)
     }
 
@@ -136,7 +158,7 @@ impl Flow {
             // Of each, as several arrive at once and the one that filled the window may not be the last.
             self.was_full |= last.as_ref().is_some_and(|it| it.is_full);
         }
-        if let Some(it) = last {
+        if let Some(it) = last.filter(|_| self.is_held) {
             self.learn(&it, now);
         }
         true
@@ -202,6 +224,12 @@ impl Flow {
 mod tests {
     use super::*;
 
+    fn held() -> Flow {
+        let mut flow = Flow::new();
+        flow.hold(true);
+        flow
+    }
+
     /// A line that takes `way` µs there and back and carries `rate` bytes per second. It sends as much as it may for `time` µs, and gives the
     /// bytes per second that arrived and the longest that one lay on the way, both in the second half.
     fn run(flow: &mut Flow, from: u64, way: u64, rate: u64, time: u64, step: usize) -> (u64, u64) {
@@ -239,7 +267,7 @@ mod tests {
     fn it_fills_the_line_and_little_waits() {
         for way in [300, 5_000, 20_000, 50_000, 150_000] {
             for rate in [100_000, 625_000, 2_500_000, 12_500_000, 40_000_000] {
-                let mut flow = Flow::new();
+                let mut flow = held();
                 let (got, longest) = run(&mut flow, 0, way, rate, 20_000_000, STEP);
                 // No more than the window allows can be on its way.
                 let can = rate.min((MOST - (16 << 10)) as u64 * 1_000_000 / way);
@@ -306,11 +334,41 @@ mod tests {
         got as f64 / (to - from) / 1e6
     }
 
+    /// What the line gave before there was this module: 256 KiB on their way, told of every 64 KiB.
+    fn before(way: f64, rate: f64, how: (f64, f64)) -> f64 {
+        uneven(&mut Flow::new(), |_| way, rate, how, OLD_STEP, (5.0, 20.0))
+    }
+
+    #[test]
+    fn while_nobody_types_it_gives_what_it_always_gave() {
+        for way in [0.4, 48.0, 157.0] {
+            for rate in [2_500.0, 50_000.0] {
+                for how in [(0.0, 0.0), (0.0, 6.0), (8.0, 2.0)] {
+                    let got = uneven(&mut Flow::new(), |_| way, rate, how, STEP, (5.0, 20.0));
+                    let had = before(way, rate, how);
+                    assert!(got > had * 0.95, "{way} {rate} {how:?}: {got} of {had}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_line_that_was_filled_is_learned_anew_when_it_is_held() {
+        let mut flow = Flow::new();
+        uneven(&mut flow, |_| 20.0, 625.0, (0.0, 0.0), STEP, (0.0, 3.0));
+        assert_eq!(flow.window(), MOST);
+        // What had left is gone by now.
+        assert!(flow.arrives(flow.on_its_way(), 4_000_000));
+        flow.hold(true);
+        let (got, longest) = run(&mut flow, 5_000_000, 20_000, 625_000, 10_000_000, STEP);
+        assert!(got > 500_000 && longest < 90_000, "{got} {longest}");
+    }
+
     #[test]
     fn an_uneven_line_is_not_a_full_one() {
         for (way, least) in [(20.0, 7.0), (48.0, 3.8), (149.0, 1.3)] {
             for how in [(0.0, 2.0), (0.0, 6.0), (8.0, 2.0)] {
-                let got = uneven(&mut Flow::new(), |_| way, 50_000.0, how, STEP, (5.0, 20.0));
+                let got = uneven(&mut held(), |_| way, 50_000.0, how, STEP, (5.0, 20.0));
                 assert!(got > least, "{way} {how:?}: {got}");
             }
         }
@@ -320,14 +378,14 @@ mod tests {
     fn a_way_that_becomes_much_longer_is_soon_used_again() {
         let way = |at| if at < 10.0 { 48.0 } else { 157.0 };
         for (rate, least) in [(625.0, 0.45), (2_500.0, 1.2)] {
-            let got = uneven(&mut Flow::new(), way, rate, (2.0, 2.0), STEP, (18.0, 30.0));
+            let got = uneven(&mut held(), way, rate, (2.0, 2.0), STEP, (18.0, 30.0));
             assert!(got > least, "{rate}: {got}");
         }
     }
 
     #[test]
     fn one_from_before_gets_what_it_always_got() {
-        let mut flow = Flow::new();
+        let mut flow = held();
         let got = uneven(
             &mut flow,
             |_| 149.0,
@@ -341,7 +399,7 @@ mod tests {
 
     #[test]
     fn it_follows_a_line_that_changes() {
-        let mut flow = Flow::new();
+        let mut flow = held();
         run(&mut flow, 0, 5_000, 12_500_000, 5_000_000, STEP);
         let (got, longest) = run(&mut flow, 6_000_000, 40_000, 1_000_000, 30_000_000, STEP);
         assert!(got > 700_000 && longest < 80_000, "{got} {longest}");
@@ -352,7 +410,7 @@ mod tests {
     #[test]
     fn one_that_says_seldom_what_arrived_is_never_waited_for_in_vain() {
         for rate in [100_000, 40_000_000] {
-            let mut flow = Flow::new();
+            let mut flow = held();
             let (got, _) = run(&mut flow, 0, 20_000, rate, 20_000_000, OLD_STEP);
             assert!(got > 0);
         }
@@ -360,7 +418,7 @@ mod tests {
 
     #[test]
     fn more_than_was_sent_can_not_arrive() {
-        let mut flow = Flow::new();
+        let mut flow = held();
         flow.leaves(10, 5);
         assert!(!flow.arrives(11, 6));
         assert!(flow.arrives(10, 6) && flow.on_its_way() == 0);

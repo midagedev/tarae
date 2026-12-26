@@ -403,7 +403,9 @@ for, ends the line. Neither side trusts the other's lengths.
 **Two windows.** Each connection may have 256 KiB on the way that its receiver hasn't taken, so one that nobody reads stops only
 itself, and memory is bounded. The line as a whole has a window too, as what has left can't be overtaken:
 a key would wait behind all of a flood that lies in the buffers of `ssh` and of the network. 256 KiB are the most, which is 5 MB/s at
-50 ms, but on a line of 5 Mbit/s they would be 400 ms of waiting. So the sender looks at how long the quickest piece of a round trip
+50 ms, but on a line of 5 Mbit/s they would be 400 ms of waiting. A guess about a line may be wrong, though, and costs what it
+carries. So it is 256 KiB unless somebody types beside a flood: the far side heard something on one connection within 5 seconds, and
+another has much to send. The first key after a pause still waits for what has left. Then the sender looks at how long the quickest piece of a round trip
 takes to be told as arrived (`flow.rs`), and lets more be on its way while that is about as short as with half the window, and less when
 it is 1 to 1.5 ms longer: then it lay in front of something. Every 2.5 seconds, and when the window has become much smaller, it is
 halved for two round trips to see what is usual. It isn't compared with the quickest ever, as TCP Vegas does: a line whose times vary by

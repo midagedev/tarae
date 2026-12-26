@@ -40,6 +40,8 @@ const SMALL: usize = 1 << 10;
 const FOR_SMALL: usize = 64 << 10;
 /// Of the pieces of those with much to send, so many in a row are for the one that a person typed in last.
 const IN_A_ROW: u32 = 3;
+/// For so long after a key the next one is thought to come soon, in µs.
+const TYPES: u64 = 5_000_000;
 /// Connections at a time.
 pub const MOST: usize = 256;
 
@@ -161,6 +163,8 @@ pub struct Mux {
     now: u64,
     /// How often one of the connections heard something.
     heard: u64,
+    /// Which was the last to, and when.
+    heard_last: Option<(u32, u64)>,
     /// How much data may still come, and how much has come and wasn't told.
     may_come: usize,
     arrived: usize,
@@ -187,6 +191,7 @@ impl Mux {
             flow: Flow::new(),
             now: 0,
             heard: 0,
+            heard_last: None,
             may_come: LINE_AND_SMALL,
             arrived: 0,
             has_told: false,
@@ -200,6 +205,15 @@ impl Mux {
     /// Says what time it is, in µs since anything. For `write` and `hear`.
     pub fn at(&mut self, now: u64) {
         self.now = now;
+        // The far side hears what is typed. If then another connection has much to send, the next key would wait for it.
+        let types = self
+            .heard_last
+            .filter(|it| self.is_far && now.saturating_sub(it.1) < TYPES);
+        let is_held = types.is_some_and(|(number, _)| {
+            let mut others = self.all.iter().filter(|it| it.number != number);
+            self.flow.is_held() || others.any(|it| it.out.len() > SMALL)
+        });
+        self.flow.hold(is_held);
     }
 
     /// Whether the other side is to be told what has arrived.
@@ -481,6 +495,7 @@ impl Mux {
                 self.arrived += payload.len();
                 self.heard += 1;
                 let heard = self.heard;
+                self.heard_last = Some((number, self.now));
                 // One that isn't there has just been closed here, or never was. Its data goes nowhere.
                 if let Some(it) = self.get(number) {
                     if it.into_over {
@@ -822,6 +837,31 @@ mod tests {
             mux.send(quiet, b"k");
         }
         assert!(order == [quiet, a, quiet, b] || order == [quiet, b, quiet, a]);
+    }
+
+    #[test]
+    fn less_is_on_its_way_only_while_somebody_types_beside_a_flood() {
+        let mut far = Mux::new(true);
+        for number in 1..=2 {
+            far.hear(kind::OPEN, number, &[]).unwrap();
+        }
+        far.hear(kind::DATA, 1, b"a command that says much")
+            .unwrap();
+        far.send(1, &[1; ROOM]);
+        far.at(1);
+        assert_eq!(far.flow.window(), LINE);
+        far.hear(kind::DATA, 2, b"k").unwrap();
+        far.at(2);
+        assert!(far.flow.window() < LINE);
+        far.at(1 + TYPES);
+        assert_eq!(far.flow.window(), LINE);
+        // The near side hears what programs write, not keys.
+        let mut near = Mux::new(false);
+        let (a, b) = (near.open().unwrap(), near.open().unwrap());
+        near.send(a, &[1; ROOM]);
+        near.hear(kind::DATA, b, b"k").unwrap();
+        near.at(1);
+        assert_eq!(near.flow.window(), LINE);
     }
 
     #[test]
