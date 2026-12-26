@@ -403,11 +403,13 @@ for, ends the line. Neither side trusts the other's lengths.
 **Two windows.** Each connection may have 256 KiB on the way that its receiver hasn't taken, so one that nobody reads stops only
 itself, and memory is bounded. The line as a whole has a window too, as what has left can't be overtaken:
 a key would wait behind all of a flood that lies in the buffers of `ssh` and of the network. 256 KiB are the most, which is 5 MB/s at
-50 ms, but on a line of 5 Mbit/s they would be 400 ms of waiting. So the sender looks at how long a
-piece takes to be told as arrived (`flow.rs`), and lets more be on its way while that is about as short as it ever was, and less when it is
-1 to 1.5 ms longer: then it lay in front of something. TCP Vegas and FAST do the same. Every 2.5 seconds it halves the window for two
-round trips to see how short the way is with little on it. The receiver says `GOT` for the first data at once and then for every 4 KiB. One from before says it
-for every 64 KiB, and to it at least 128 KiB may be on their way, so old and new understand each other.
+50 ms, but on a line of 5 Mbit/s they would be 400 ms of waiting. So the sender looks at how long the quickest piece of a round trip
+takes to be told as arrived (`flow.rs`), and lets more be on its way while that is about as short as with half the window, and less when
+it is 1 to 1.5 ms longer: then it lay in front of something. Every 2.5 seconds, and when the window has become much smaller, it is
+halved for two round trips to see what is usual. It isn't compared with the quickest ever, as TCP Vegas does: a line whose times vary by
+a few ms, or one that has become longer, was taken for a full one, and carried as little as a tenth. The receiver says `GOT` for the
+first data at once and then for every 4 KiB. One from before says it for every 64 KiB. That is too seldom to learn from, so 256 KiB may
+always be on their way to it, as before.
 
 Frames up to 1 KiB have 64 KiB of their own and take turns with the big ones. Of those with much to send, the one that heard something
 last has three turns of four: that is the session in which a person types.
