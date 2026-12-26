@@ -7,7 +7,7 @@ use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::client;
 use crate::daemon::VERSION;
@@ -85,6 +85,7 @@ pub fn greeting(bytes: &[u8]) -> Greeting {
 
 pub struct Line {
     mux: Mutex<Mux>,
+    began: Instant,
     /// Rung when there may be frames to write.
     due: Condvar,
     /// Something came since this was last asked.
@@ -95,6 +96,7 @@ impl Line {
     pub fn new(is_far: bool) -> Arc<Line> {
         Arc::new(Line {
             mux: Mutex::new(Mux::new(is_far)),
+            began: Instant::now(),
             due: Condvar::new(),
             heard: AtomicBool::new(false),
         })
@@ -137,6 +139,7 @@ impl Line {
         let mut mux = self.mux();
         while !mux.is_over() {
             frames.clear();
+            mux.at(self.began.elapsed().as_micros() as u64);
             mux.write(&mut frames);
             if frames.is_empty() {
                 mux = self.due.wait(mux).unwrap_or_else(PoisonError::into_inner);
@@ -163,6 +166,7 @@ impl Line {
             let mut at = 0;
             let mut new = Vec::new();
             let mut mux = self.mux();
+            mux.at(self.began.elapsed().as_micros() as u64);
             loop {
                 match parse(&bytes[at..]) {
                     Parsed::Frame {

@@ -396,9 +396,15 @@ A kind that isn't known is skipped, for later versions. Anything else against th
 for, ends the line. Neither side trusts the other's lengths.
 
 **Two windows.** Each connection may have 256 KiB on the way that its receiver hasn't taken, so one that nobody reads stops only
-itself, and memory is bounded. The line as a whole may have 256 KiB that haven't arrived. Without that a flood would fill
-the buffers of `ssh` and of the network, and a key would wait behind megabytes. Frames up to 1 KiB have 64 KiB of their own and take
-turns with the big ones. The price is that one line carries at most 256 KiB for each round trip, 5 MB/s at 50 ms.
+itself, and memory is bounded. The line as a whole has a window too, as what has left can't be overtaken:
+a key would wait behind all of a flood that lies in the buffers of `ssh` and of the network. 256 KiB are the most, which is 5 MB/s at
+50 ms, but on a line of 5 Mbit/s they would be 400 ms of waiting. So the sender measures (`flow.rs`): how long a piece takes to be told
+as arrived, and how much arrives in that time. What fits in the shortest time at the best rate, and 1 to 3 ms more, may be on its way.
+That is how TCP BBR sees a line. The receiver says `GOT` for the first data at once and then for every 4 KiB. One from before says it
+for every 64 KiB, and to it at least 128 KiB may be on their way, so old and new understand each other.
+
+Frames up to 1 KiB have 64 KiB of their own and take turns with the big ones. Of those with much to send, the one that heard something
+last has three turns of four: that is the session in which a person types.
 
 **`END` and `CLOSE`** differ because macOS (27.3) now and then doesn't wake the reader at the other end of a unix socket
 after `shutdown(SHUT_WR)`. If that were how a client's end is passed on, the daemon would now and then keep one that is

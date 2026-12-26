@@ -8,6 +8,7 @@ use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Condvar};
 
+use crate::flow::{self, Flow};
 use tarae_vt::lists::{self, Grow};
 
 pub mod kind {
@@ -32,11 +33,13 @@ pub const HEADER: usize = 9;
 pub const PIECE: usize = 16 << 10;
 /// How much data of one connection the other side keeps for a reader that is slow.
 pub const ROOM: usize = 256 << 10;
-/// How much data of all connections may be on its way. A key can't overtake what has left, so this is what it waits for.
-pub const LINE: usize = 256 << 10;
+/// How much data of all connections may be on its way at most. `Flow` says how much it is now.
+pub const LINE: usize = flow::MOST;
 /// A connection with no more than this to send goes before the others, and may still send when the line is full.
 const SMALL: usize = 1 << 10;
 const FOR_SMALL: usize = 64 << 10;
+/// Of the pieces of those with much to send, so many in a row are for the one that a person typed in last.
+const IN_A_ROW: u32 = 3;
 /// Connections at a time.
 pub const MOST: usize = 256;
 
@@ -106,6 +109,8 @@ struct Connection {
     /// Delivered, and not told yet.
     delivered: usize,
     into_over: bool,
+    /// Which was the last to hear something: the higher, the later.
+    heard: u64,
     /// The end was delivered too.
     into_done: bool,
 }
@@ -148,11 +153,19 @@ pub struct Mux {
     turns: [u32; 2],
     /// Whether the last of all had little.
     was_small: bool,
-    /// Data that the other side hasn't said it has.
-    on_its_way: usize,
+    /// How many of the last pieces were for the one that heard something last.
+    in_a_row: u32,
+    /// Data that the other side hasn't said it has, and how much of it there may be.
+    flow: Flow,
+    /// What `at` said, in µs.
+    now: u64,
+    /// How often one of the connections heard something.
+    heard: u64,
     /// How much data may still come, and how much has come and wasn't told.
     may_come: usize,
     arrived: usize,
+    /// Whether the other side was ever told. It learns from the first time how often it will be.
+    has_told: bool,
     /// Connections that the other side opened in vain, which it is still to hear.
     gone: Vec<u32>,
     ping: bool,
@@ -170,14 +183,28 @@ impl Mux {
             last: 0,
             turns: [0; 2],
             was_small: false,
-            on_its_way: 0,
+            in_a_row: 0,
+            flow: Flow::new(),
+            now: 0,
+            heard: 0,
             may_come: LINE_AND_SMALL,
             arrived: 0,
+            has_told: false,
             gone: Vec::new(),
             ping: false,
             pong: false,
             is_over: false,
         }
+    }
+
+    /// Says what time it is, in µs since anything. For `write` and `hear`.
+    pub fn at(&mut self, now: u64) {
+        self.now = now;
+    }
+
+    /// Whether the other side is to be told what has arrived.
+    fn has_to_tell(&self) -> bool {
+        self.arrived >= flow::STEP || self.arrived > 0 && !self.has_told
     }
 
     pub fn is_over(&self) -> bool {
@@ -226,6 +253,7 @@ impl Mux {
             may_come: ROOM,
             delivered: 0,
             into_over: false,
+            heard: 0,
             into_done: false,
         });
     }
@@ -321,7 +349,7 @@ impl Mux {
         self.ping
             || self.pong
             || !self.gone.is_empty()
-            || self.arrived >= LINE / 4
+            || self.has_to_tell()
             || self
                 .all
                 .iter()
@@ -331,24 +359,30 @@ impl Mux {
 
     /// Which connection sends next, and whether it has little to send. Those with little and those with much take turns, so
     /// that a key waits for one piece at most, and no number of small ones keeps the rest from moving. Among its like each
-    /// comes after the one before.
-    fn next(&self) -> Option<(usize, bool)> {
+    /// comes after the one before. But of those with much, the one that heard something last has most of the turns: it is where a person types,
+    /// and what it redraws for a key isn't to wait for what nobody looks at.
+    fn next(&self) -> Option<(usize, bool, bool)> {
         let mut best = None;
+        let has_much = |it: &&Connection| it.out.len() > SMALL && it.may_send > 0;
+        let latest = self.all.iter().filter(has_much).map(|it| it.heard).max();
+        let latest = latest.unwrap_or(0);
+        let has_favourite = latest > 0 && self.in_a_row < IN_A_ROW;
         for (at, it) in self.all.iter().enumerate() {
             if it.out.is_empty() || it.may_send == 0 {
                 continue;
             }
-            let count = it.out.len().min(it.may_send).min(PIECE);
+            let count = it.out.len().min(it.may_send).min(self.flow.piece(PIECE));
             let is_small = it.out.len() <= SMALL;
-            let most = if is_small { LINE_AND_SMALL } else { LINE };
-            if self.on_its_way + count > most {
+            let most = self.flow.window() + if is_small { FOR_SMALL } else { 0 };
+            if self.flow.on_its_way() + count > most {
                 continue;
             }
             let last = self.turns[usize::from(is_small)];
             let distance = it.number.wrapping_sub(last).wrapping_sub(1);
-            let rank = (is_small == self.was_small, distance);
+            let is_favourite = has_favourite && !is_small && it.heard == latest;
+            let rank = (is_small == self.was_small, !is_favourite, distance);
             if best.is_none_or(|(best, _)| rank < best) {
-                best = Some((rank, (at, is_small)));
+                best = Some((rank, (at, is_small, is_favourite)));
             }
         }
         best.map(|it| it.1)
@@ -363,7 +397,8 @@ impl Mux {
         if std::mem::take(&mut self.pong) {
             frame(kind::PONG, 0, &[], out);
         }
-        if self.arrived >= LINE / 4 {
+        if self.has_to_tell() {
+            self.has_told = true;
             frame(kind::GOT, 0, &(self.arrived as u32).to_le_bytes(), out);
             self.may_come += self.arrived;
             self.arrived = 0;
@@ -382,16 +417,19 @@ impl Mux {
                 it.delivered = 0;
             }
         }
-        if let Some((at, is_small)) = self.next() {
+        if let Some((at, is_small, is_favourite)) = self.next() {
             let it = &mut self.all[at];
-            let count = it.out.len().min(it.may_send).min(PIECE);
+            let count = it.out.len().min(it.may_send).min(self.flow.piece(PIECE));
             frame(kind::DATA, it.number, &it.out[..count], out);
             it.out.drain(..count);
             it.may_send -= count;
             it.bell.notify_all();
-            self.on_its_way += count;
+            self.flow.leaves(count, self.now);
             self.turns[usize::from(is_small)] = it.number;
             self.was_small = is_small;
+            if !is_small {
+                self.in_a_row = if is_favourite { self.in_a_row + 1 } else { 0 };
+            }
         }
         let mut has_ended = false;
         for it in &mut self.all {
@@ -438,6 +476,8 @@ impl Mux {
                 };
                 self.may_come = left;
                 self.arrived += payload.len();
+                self.heard += 1;
+                let heard = self.heard;
                 // One that isn't there has just been closed here, or never was. Its data goes nowhere.
                 if let Some(it) = self.get(number) {
                     if it.into_over {
@@ -447,6 +487,7 @@ impl Mux {
                         return Err("more was sent than a connection has room for");
                     };
                     it.may_come = left;
+                    it.heard = heard;
                     it.into.extend_from_slice(payload);
                     it.bell.notify_all();
                 }
@@ -461,10 +502,9 @@ impl Mux {
                 }
             }
             kind::GOT => {
-                let Some(left) = self.on_its_way.checked_sub(count(payload)?) else {
+                if !self.flow.arrives(count(payload)?, self.now) {
                     return Err("more has arrived than was sent");
-                };
-                self.on_its_way = left;
+                }
             }
             kind::END => {
                 if let Some(it) = self.get(number) {
@@ -633,7 +673,7 @@ mod tests {
                     }
                 }
                 for side in &sides {
-                    assert!(side.on_its_way <= LINE_AND_SMALL);
+                    assert!(side.flow.on_its_way() <= LINE_AND_SMALL);
                 }
                 if is_late
                     && ways.values().all(|it| it.end_came || it.is_cut)
@@ -750,7 +790,7 @@ mod tests {
         mux.send(a, &[1; PIECE]);
         mux.send(b, &[1; PIECE]);
         assert!(!mux.has_frames());
-        assert_eq!(mux.on_its_way, LINE);
+        assert_eq!(mux.flow.on_its_way(), mux.flow.window());
         (mux, [a, b, quiet])
     }
 
@@ -777,6 +817,44 @@ mod tests {
             mux.send(quiet, b"k");
         }
         assert!(order == [quiet, a, quiet, b] || order == [quiet, b, quiet, a]);
+    }
+
+    #[test]
+    fn what_the_one_typed_in_last_has_to_say_comes_first_and_starves_nobody() {
+        let mut far = Mux::new(true);
+        for number in 1..=3 {
+            far.hear(kind::OPEN, number, &[]).unwrap();
+            far.send(number, &[1; ROOM]);
+        }
+        far.hear(kind::DATA, 1, b"k").unwrap();
+        far.hear(kind::DATA, 2, b"k").unwrap();
+        let mut counts = [0; 4];
+        for _ in 0..24 {
+            let mut line = Vec::new();
+            far.write(&mut line);
+            for (_, number) in first_kinds(&line).iter().filter(|it| it.0 == kind::DATA) {
+                counts[*number as usize] += 1;
+            }
+            let there = far.flow.on_its_way() as u32;
+            far.hear(kind::GOT, 0, &there.to_le_bytes()).unwrap();
+        }
+        assert!(
+            counts[2] >= 16 && counts[1] >= 2 && counts[3] >= 2,
+            "{counts:?}"
+        );
+    }
+
+    #[test]
+    fn the_first_data_is_told_at_once_and_then_every_few_thousand_bytes() {
+        let mut far = Mux::new(true);
+        far.hear(kind::OPEN, 1, &[]).unwrap();
+        let mut line = Vec::new();
+        for (count, is_told) in [(1, true), (1, false), (flow::STEP - 2, false), (1, true)] {
+            far.hear(kind::DATA, 1, &vec![1; count]).unwrap();
+            line.clear();
+            far.write(&mut line);
+            assert_eq!(first_kinds(&line) == [(kind::GOT, 0)], is_told, "{count}");
+        }
     }
 
     #[test]
