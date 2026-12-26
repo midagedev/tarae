@@ -30,6 +30,9 @@ use crate::sys::{self, proc::Processes};
 use crate::wire::Spec;
 
 const SCROLLBACK_LINES: usize = 10_000;
+/// A console of Windows draws its screen anew after each change of size, from the first row. What came back from the scrollback
+/// would be under that. Whoever attaches is told, as its terminal has to do the same.
+pub(crate) const SCROLLBACK_STAYS: bool = cfg!(feature = "windows");
 /// The most columns, and the most lines on the screen, that a terminal has. The console of Windows ends with its program at a
 /// size far beyond a screen, and the cells of one would take gigabytes here.
 pub const MOST_CELLS: u16 = 1000;
@@ -253,6 +256,7 @@ impl Session {
         let colors = *host.colors();
         let new_term = |cols, rows| {
             let mut term = Terminal::new(cols, rows, SCROLLBACK_LINES);
+            term.set_scrollback_stays(SCROLLBACK_STAYS);
             term.set_images(view.images);
             term.set_cell_size(view.cell);
             term.set_default_colors(colors.unwrap_or_default());

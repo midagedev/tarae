@@ -127,6 +127,24 @@ fn history_is_prepended_on_request() {
 }
 
 #[test]
+fn the_scrollback_can_stay() {
+    let all = |term: &Terminal| {
+        term.text(TextOpts {
+            history_lines: 9,
+            unwrap: true,
+        })
+    };
+    for stays in [false, true] {
+        let mut term = fed(10, 2, "1\r\n2\r\n3\r\n4");
+        term.set_scrollback_stays(stays);
+        term.resize(12, 4);
+        let screen = if stays { "3\n4\n\n\n" } else { "1\n2\n3\n4\n" };
+        assert_eq!(term.text(ROWS), screen);
+        assert_eq!(all(&term).trim_end(), "1\n2\n3\n4");
+    }
+}
+
+#[test]
 fn resize_reflows_wrapped_lines() {
     let mut term = fed(10, 4, "0123456789abcdefghij\r\nz");
     term.resize(20, 4);

@@ -241,6 +241,12 @@ impl Terminal {
         }
     }
 
+    /// Sets whether the scrollback stays as it is when the size changes, instead of filling a larger screen. For programs in
+    /// a console of Windows, which draws its screen anew after each change, over what has come back.
+    pub fn set_scrollback_stays(&mut self, stays: bool) {
+        self.core.set_scrollback_stays(stays);
+    }
+
     /// Applies bytes the program wrote. They may be cut anywhere, also inside a character or a sequence.
     ///
     /// `live` says these bytes were just produced. Replies to terminal queries are produced only for live

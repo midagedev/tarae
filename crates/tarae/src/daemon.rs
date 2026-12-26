@@ -24,7 +24,8 @@ use crate::json::{self, Value, json};
 use crate::loan::{self, whose};
 use crate::resume;
 use crate::session::{
-    Follow, LABEL_FILE, MOST_CELLS, Revision, STOPPED_FILE, Session, View, blocked_kind, task_state,
+    Follow, LABEL_FILE, MOST_CELLS, Revision, SCROLLBACK_STAYS, STOPPED_FILE, Session, View,
+    blocked_kind, task_state,
 };
 use crate::sys::listener::Listener;
 use crate::sys::proc::Processes;
@@ -871,7 +872,8 @@ fn attach(
         (true, 0) => crate::session::CLIENT_IMAGES,
         (true, most) => most as usize,
     };
-    let answer = json!({"id": &session.id, "label": session.label()});
+    let answer =
+        json!({"id": &session.id, "label": session.label(), "scrollback_stays": SCROLLBACK_STAYS});
     json::write_line(&mut out, &json!({"id": id, "result": answer}))?;
 
     {

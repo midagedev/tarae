@@ -218,6 +218,10 @@ impl Core {
         self.term.image_bytes() > 0
     }
 
+    pub(crate) fn set_scrollback_stays(&mut self, stays: bool) {
+        self.term.set_scrollback_stays(stays);
+    }
+
     pub(crate) fn resize(&mut self, cols: u16, rows: u16) {
         self.term.resize(usize::from(cols), usize::from(rows));
     }

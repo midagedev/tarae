@@ -787,6 +787,8 @@ impl Window {
         let mut answer = String::new();
         stream.read_line(&mut answer).unwrap();
         assert!(answer.contains("result"), "{answer}");
+        // Only a console of Windows wants its scrollback left alone.
+        assert!(answer.contains(r#""scrollback_stays":false"#), "{answer}");
         Window {
             stream,
             seen: Vec::new(),

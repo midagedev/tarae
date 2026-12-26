@@ -143,6 +143,11 @@ program that hears yes sends pictures instead of its text fallback:
 - A new size in pixels is a frame of its own, before the older one with columns and rows: whoever doesn't know it skips it,
   and whoever does ignores the second. The program gets one SIGWINCH.
 
+A larger screen takes lines back from the scrollback, but not for a program on Windows. The console there knows only its
+screen and draws it anew from the first row after each change of size, so what came back would be written over. The answer to
+`attach` says which it is (`scrollback_stays`), and the client's own terminal has to do the same, on whatever system it runs. An
+older daemon says nothing, and takes them back.
+
 The emulator is touched by one file (`core.rs`), so the core can be replaced without touching the rest.
 
 The emulator core, yeoul, is the binary's only dependency from outside this repository: the C library's functions it calls are declared in `sys/c.rs` and in
