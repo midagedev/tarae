@@ -110,6 +110,61 @@ pub fn is_administrator() -> bool {
     User::of(THIS_PROCESS).is_ok_and(|me| me.integrity >= ADMINISTRATOR)
 }
 
+/// Whether this process is in the session of the services, which has no screen. An ssh server starts what it starts there.
+pub(super) fn is_among_services() -> bool {
+    let mut session = 0u32;
+    let ok = call!("kernel32.dll", "ProcessIdToSessionId", (std::process::id() => u32, &mut session => *mut u32) -> i32);
+    ok != 0 && session == 0
+}
+
+/// The integrity of what a person starts at the screen.
+const USUAL: u32 = 0x2000;
+
+/// This process's token without the rights of an administrator, as Windows gives it to what is started from the desktop.
+pub(super) fn usual() -> io::Result<Owned> {
+    const DUPLICATE_AND_USE_AND_ASK_AND_CHANGE: u32 = 0x2 | 0x1 | 0x8 | 0x80;
+    const LUA_TOKEN: u32 = 4;
+    let what = "a token with less rights";
+    let mut mine: Handle = 0;
+    call!("advapi32.dll", "OpenProcessToken",
+        (THIS_PROCESS => Handle, DUPLICATE_AND_USE_AND_ASK_AND_CHANGE => u32, &mut mine => *mut Handle) -> i32);
+    let mine = Owned::new(mine, what)?;
+    let mut less: Handle = 0;
+    call!("advapi32.dll", "CreateRestrictedToken",
+        (mine.raw() => Handle, LUA_TOKEN => u32, 0 => u32, 0 => usize, 0 => u32, 0 => usize, 0 => u32, 0 => usize,
+         &mut less => *mut Handle) -> i32);
+    let less = Owned::new(less, what)?;
+    // `TOKEN_OWNER`, `TOKEN_DEFAULT_DACL` and `TOKEN_MANDATORY_LABEL` begin with an address, and the last has flags too.
+    // The first two had been the administrators', who this one doesn't belong to any more.
+    const LABEL_OF_INTEGRITY: usize = 0x20;
+    let me = User::of(THIS_PROCESS)?.sid;
+    let owner = sid(&me)?;
+    let (_kept, list) = descriptor(&format!("D:(A;;GA;;;{me})(A;;GA;;;SY)"))?;
+    let label = sid(&format!("S-1-16-{USUAL}"))?;
+    for (which, value) in [
+        (4u32, [owner.0, 0]),
+        (6, [list, 0]),
+        (25, [label.0, LABEL_OF_INTEGRITY]),
+    ] {
+        let size = if which == 25 { 16u32 } else { 8 };
+        let ok = call!("advapi32.dll", "SetTokenInformation",
+            (less.raw() => Handle, which => u32, value.as_ptr() => *const usize, size => u32) -> i32);
+        if ok == 0 {
+            return Err(last_error(what));
+        }
+    }
+    Ok(less)
+}
+
+fn sid(text: &str) -> io::Result<Local> {
+    let mut made = Local(0);
+    let ok = call!("advapi32.dll", "ConvertStringSidToSidW", (wide(text).as_ptr() => *const u16, &mut made.0 => *mut usize) -> i32);
+    if ok == 0 {
+        return Err(last_error("a user's name"));
+    }
+    Ok(made)
+}
+
 /// Random bytes that nobody can guess. False if there are none.
 pub fn random(into: &mut [u8]) -> bool {
     std::os::linux::getrandom(into, 0) == into.len() as isize

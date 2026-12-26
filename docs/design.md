@@ -439,6 +439,12 @@ Rattle compiles it, with the feature `windows` of tarae and tarae-ring (see [rat
   If it is killed before that, the last screen is lost with it. If there is no memory the ring is a file, as elsewhere.
 - **The keeper** has no console, so it outlives the window that it was started from, and it leaves the job object of
   whoever started it, if that lets it. If it doesn't, the keeper ends with that job.
+- **Over ssh** a process is in session 0, that of the services, which has no screen, and an administrator has all rights there. A
+  daemon like that would shut out the same person's programs at the screen. So a daemon that is started there has a token with
+  the rights of a usual program. It stays in session 0: a program that its sessions start works, but its windows aren't
+  seen until a daemon is started from the screen. A child of `explorer.exe` would be in session 0 as well, and what it
+  starts ends at once, as it may open no desktop there (0xC0000142). The ssh server ends its job with the connection, and the daemon
+  has left that. With a daemon started at the screen nothing changes.
 - **What a session started** is in a job object, not found by a walk along the parents: Windows keeps the number of a parent
   that is gone, and gives the number to another process. The walk only says what is running now. The job isn't ended with
   the session, so an editor that was opened from a shell stays, as on a desktop.
@@ -452,7 +458,7 @@ Rattle compiles it, with the feature `windows` of tarae and tarae-ring (see [rat
 - `conhost` stands between the program and the ring. It reads input at once, so nobody hears that a program doesn't read.
   Its escape sequences aren't the program's own, but OSC 7501 and bracketed paste get through. `cmd.exe` doesn't
   accept pastes, so it needs `send --raw`.
-- `link` and `bridge` have been type-checked for Windows, but not yet run there.
+- `bridge` has run there, started by the ssh server that comes with Windows. `link` has only been type-checked.
 
 ## Not in the first build
 

@@ -16,6 +16,8 @@ use tarae_ring::call;
 use tarae_ring::windows::{Handle, Owned, last_error, wide};
 use tarae_vt::lists::Grow;
 
+use super::user;
+
 /// `STARTUPINFOEXW`.
 #[repr(C)]
 pub(super) struct Startup {
@@ -99,6 +101,17 @@ pub(super) fn launch(
     attributes: &[(usize, usize, usize)],
     flags: u32,
 ) -> io::Result<(Owned, u32)> {
+    launch_as(None, it, streams, attributes, flags)
+}
+
+/// The same, with another token than this process has.
+fn launch_as(
+    token: Option<Handle>,
+    it: &Launch<'_>,
+    streams: Option<[Handle; 3]>,
+    attributes: &[(usize, usize, usize)],
+    flags: u32,
+) -> io::Result<(Owned, u32)> {
     let attributes = Attributes::new(attributes)?;
     /// `STARTF_USESTDHANDLES`. Also without any: a program in a pseudoconsole would get this process's own instead.
     const USE_STREAMS: u32 = 0x100;
@@ -120,11 +133,18 @@ pub(super) fn launch(
     };
     let (program, mut line, cwd) = (wide(it.program), wide(it.line), wide(it.cwd));
     let env = block(&it.env);
-    let ok = call!("kernel32.dll", "CreateProcessW",
-        (program.as_ptr() => *const u16, line.as_mut_ptr() => *mut u16, 0 => usize, 0 => usize,
-         i32::from(streams.is_some()) => i32, flags | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT => u32,
-         env.as_ptr() => *const u16, cwd.as_ptr() => *const u16, &startup => *const Startup,
-         &mut started => *mut Started) -> i32);
+    let flags = flags | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT;
+    let inherits = i32::from(streams.is_some());
+    let ok = match token {
+        None => call!("kernel32.dll", "CreateProcessW",
+            (program.as_ptr() => *const u16, line.as_mut_ptr() => *mut u16, 0 => usize, 0 => usize,
+             inherits => i32, flags => u32, env.as_ptr() => *const u16, cwd.as_ptr() => *const u16,
+             &startup => *const Startup, &mut started => *mut Started) -> i32),
+        Some(token) => call!("advapi32.dll", "CreateProcessAsUserW",
+            (token => Handle, program.as_ptr() => *const u16, line.as_mut_ptr() => *mut u16, 0 => usize, 0 => usize,
+             inherits => i32, flags => u32, env.as_ptr() => *const u16, cwd.as_ptr() => *const u16,
+             &startup => *const Startup, &mut started => *mut Started) -> i32),
+    };
     if ok == 0 {
         return Err(last_error("starting it"));
     }
@@ -152,9 +172,19 @@ fn block(env: &[String]) -> Vec<u16> {
 }
 
 /// Starts `program` with one argument, without a console and with nothing as its standard streams. It isn't waited for.
+///
+/// An administrator who is logged in over ssh has all rights there. What starts there and stays has to be the same as if it
+/// had been started at the screen, or the person's own programs, which are trusted with less, couldn't talk to it. So it
+/// gets the rights of a usual program.
 pub fn detached(program: &Path, argument: &str) -> io::Result<()> {
+    let usual = if user::is_among_services() && user::is_administrator() {
+        user::usual().ok()
+    } else {
+        None
+    };
     let null = null()?;
-    spawn(program, argument, [null.raw(); 3])
+    let token = usual.as_ref().map(|it| it.raw());
+    spawn(token, program, argument, [null.raw(); 3])
 }
 
 /// Starts `program` with one argument, gives it `input`, and returns what it printed until it closed its output. It may
@@ -164,6 +194,7 @@ pub fn ask(program: &Path, argument: &str, input: &[u8]) -> io::Result<String> {
     let (theirs_in, ours_in) = inherited_pipe(true)?;
     let (theirs_out, ours_out) = inherited_pipe(false)?;
     spawn(
+        None,
         program,
         argument,
         [theirs_in.raw(), theirs_out.raw(), null.raw()],
@@ -323,8 +354,8 @@ pub(super) fn system_folder() -> String {
     String::from_utf16_lossy(&room[..(len as usize).min(room.len())])
 }
 
-fn spawn(program: &Path, argument: &str, streams: [Handle; 3]) -> io::Result<()> {
-    let program = program.to_string_lossy();
+/// This process's own, for one that runs in another folder.
+fn environment() -> io::Result<Vec<String>> {
     let mut env = Vec::new();
     for (name, value) in std::env::vars_os() {
         let (name, mut value) = (name.to_string_lossy(), value.to_string_lossy().into_owned());
@@ -334,10 +365,20 @@ fn spawn(program: &Path, argument: &str, streams: [Handle; 3]) -> io::Result<()>
         }
         env.put(format!("{name}={value}"));
     }
+    Ok(env)
+}
+
+fn spawn(
+    token: Option<Handle>,
+    program: &Path,
+    argument: &str,
+    streams: [Handle; 3],
+) -> io::Result<()> {
+    let program = program.to_string_lossy();
     let it = Launch {
         program: &program,
         line: &format!("\"{program}\" {argument}"),
-        env,
+        env: environment()?,
         cwd: &system_folder(),
     };
     // It inherits these and nothing else. The list has each handle once.
@@ -349,12 +390,8 @@ fn spawn(program: &Path, argument: &str, streams: [Handle; 3]) -> io::Result<()>
         handles.as_ptr() as usize,
         handles.len() * size_of::<Handle>(),
     )];
-    launch(
-        &it,
-        Some(streams),
-        &attributes,
-        DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB,
-    )
-    .or_else(|_| launch(&it, Some(streams), &attributes, DETACHED_PROCESS))
-    .map(drop)
+    let launch = |flags: u32| launch_as(token, &it, Some(streams), &attributes, flags);
+    launch(DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB)
+        .or_else(|_| launch(DETACHED_PROCESS))
+        .map(drop)
 }
