@@ -185,7 +185,8 @@ fn host_of(argv: &mut Vec<String>) -> Result<Whose, String> {
 
 fn run(mut argv: Vec<String>) -> Result<ExitCode, String> {
     if argv.is_empty() || matches!(argv[0].as_str(), "-h" | "--help" | "help") {
-        print!("{USAGE}");
+        // Whoever reads it may stop in the middle, as `head` does. That isn't a crash.
+        let _ = std::io::stdout().write_all(USAGE.as_bytes());
         return Ok(ExitCode::SUCCESS);
     }
     if matches!(argv[0].as_str(), "-V" | "--version") {
