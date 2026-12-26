@@ -1493,6 +1493,9 @@ const REPORT_FILE: &str = "report";
 /// The label, as text; no file is no label.
 pub const LABEL_FILE: &str = "label";
 
+/// The name of the program that had the keeper stop, if it wasn't the daemon. The keeper writes it.
+pub const STOPPED_FILE: &str = "stopped";
+
 fn write_report(status: &TaskStatus) -> String {
     let kind = status.kind.map_or("", |k| k.as_str());
     let message = status.message.as_deref().unwrap_or("");

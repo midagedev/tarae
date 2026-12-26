@@ -18,7 +18,16 @@ use tarae_vt::lists::Grow;
 pub fn detached(program: &Path, argument: &str) -> io::Result<()> {
     let null = null()?;
     let null = null.as_raw_fd();
-    spawn(program, argument, [null, null, null], true).map(drop)
+    spawn(program, &[argument], [null, null, null], true).map(drop)
+}
+
+/// Runs `program` with `/dev/null` as its standard streams until it has exited, and says whether it did so with 0.
+#[cfg(target_os = "macos")]
+pub fn run(program: &Path, arguments: &[&str]) -> io::Result<bool> {
+    let null = null()?;
+    let null = null.as_raw_fd();
+    let pid = spawn(program, arguments, [null, null, null], false)?;
+    Ok(wait(pid) == 0)
 }
 
 /// Starts `program` with one argument, gives it `input`, and returns what it printed once it has exited.
@@ -31,7 +40,7 @@ pub fn ask(program: &Path, argument: &str, input: &[u8]) -> io::Result<String> {
         theirs_out.as_raw_fd(),
         null.as_raw_fd(),
     ];
-    let pid = spawn(program, argument, streams, false)?;
+    let pid = spawn(program, &[argument], streams, false)?;
     // The other ends are the child's alone, or the reads below would never end.
     drop((theirs_in, theirs_out, null));
 
@@ -53,12 +62,13 @@ fn null() -> io::Result<File> {
         .open("/dev/null")
 }
 
-fn wait(pid: c::pid_t) {
+fn wait(pid: c::pid_t) -> std::ffi::c_int {
     let mut status = 0;
     // SAFETY: reaps the child that `spawn` started.
     while unsafe { c::waitpid(pid, &mut status, 0) } < 0
         && c::last_error().kind() == io::ErrorKind::Interrupted
     {}
+    status
 }
 
 /// Both ends, the reading one first. Neither is inherited.
@@ -126,12 +136,15 @@ fn pointers(of: &[CString]) -> Vec<*const c_char> {
 /// `streams` become the child's descriptors 0, 1 and 2, and it gets no others.
 fn spawn(
     program: &Path,
-    argument: &str,
+    arguments: &[&str],
     streams: [RawFd; 3],
     own_session: bool,
 ) -> io::Result<c::pid_t> {
     let path = text(program.as_os_str())?;
-    let argv = [text(program.as_os_str())?, text(OsStr::new(argument))?];
+    let mut argv = vec![path.clone()];
+    for argument in arguments {
+        argv.put(text(OsStr::new(argument))?);
+    }
     let mut env = Vec::new();
     for (name, value) in std::env::vars_os() {
         let mut pair = name;

@@ -16,8 +16,9 @@ use tarae_ring::{Backing, ChildState, Layout, ModeLatch, Writer};
 use crate::held::Held;
 use crate::inbox::Inbox;
 use crate::resume;
+use crate::session::STOPPED_FILE;
 use crate::sys::listener::Listener;
-use crate::sys::{c, pty};
+use crate::sys::{c, proc, pty};
 use crate::wire::{self, Order, Parsed, Spec, to_daemon};
 
 /// Input accepted from the daemon but not yet taken by the program. Past this the keeper stops reading the
@@ -35,11 +36,17 @@ const BREATH: std::time::Duration = std::time::Duration::from_micros(10);
 /// How often a daemon is read from, at most, when the next one is there.
 const LAST_READS: usize = 64;
 
-/// Entry point of `tarae __keeper`: the spec arrives on stdin, one line of verdict leaves on stdout.
+/// Entry point of `tarae __keeper`: the spec arrives on stdin, one line of verdict leaves on stdout. With the path of a
+/// socket after it, both go over that: launchd has no pipes for what it starts.
 ///
 /// The process that was started exits at once and the session continues in its orphaned child, so whoever
 /// started the keeper has nothing to reap and nothing to keep alive.
 pub fn main() -> ! {
+    if let Some(path) = std::env::args_os().nth(2)
+        && !UnixStream::connect(&path).is_ok_and(|it| become_stdio(&it))
+    {
+        std::process::exit(1);
+    }
     let mut raw = Vec::new();
     if io::stdin().lock().read_to_end(&mut raw).is_err() {
         verdict_and_exit("err reading the spec");
@@ -82,6 +89,11 @@ fn verdict_and_exit(line: &str) -> ! {
     std::process::exit(1)
 }
 
+fn become_stdio(it: &impl AsRawFd) -> bool {
+    // SAFETY: dup2 onto two standard descriptors of this process.
+    (0..2).all(|fd| unsafe { c::dup2(it.as_raw_fd(), fd) } == fd)
+}
+
 /// Lets go of whatever the starter passed as stdio, so its pipes see end-of-file once the verdict is out.
 fn detach_stdio() {
     if let Ok(null) = std::fs::OpenOptions::new()
@@ -100,8 +112,20 @@ fn detach_stdio() {
 #[cfg(not(target_os = "linux"))]
 static SIGNAL_PIPE: AtomicI32 = AtomicI32::new(-1);
 
+/// Who sent the last SIGTERM.
 #[cfg(not(target_os = "linux"))]
-extern "C" fn on_signal(signal: std::ffi::c_int) {
+static STOPPER: AtomicI32 = AtomicI32::new(0);
+
+#[cfg(not(target_os = "linux"))]
+extern "C" fn on_signal(
+    signal: std::ffi::c_int,
+    info: *const c::siginfo_t,
+    _: *const std::ffi::c_void,
+) {
+    if signal == c::SIGTERM {
+        // SAFETY: with SA_SIGINFO the kernel passes a valid record.
+        STOPPER.store(unsafe { (*info).si_pid }, Ordering::Relaxed);
+    }
     let fd = SIGNAL_PIPE.load(Ordering::Relaxed);
     let byte = [if signal == c::SIGCHLD { b'c' } else { b't' }];
     // SAFETY: write is async-signal-safe; the pipe is non-blocking, and a full pipe already holds a wake-up.
@@ -124,6 +148,8 @@ struct Keeper {
     /// Up to where the ring was written when the daemon last waited for more, and so had read all before.
     daemon_had: u64,
     signals: OwnedFd,
+    /// Where it says who had this process stop.
+    stopped: std::path::PathBuf,
     /// Bytes for the program.
     input: Held,
     /// What the program signs its reports of OSC 7577 with. Empty if it was given nothing.
@@ -222,6 +248,7 @@ impl Keeper {
             daemon: None,
             daemon_had: 0,
             signals,
+            stopped: spec.socket.with_file_name(STOPPED_FILE),
             input: Held::default(),
             resume_token: spec
                 .env
@@ -380,10 +407,13 @@ impl Keeper {
     }
 
     fn on_signals(&mut self) {
-        let Some(asked_to_stop) = take_signals(&self.signals) else {
+        let Some(stopper) = take_signals(&self.signals) else {
             return;
         };
-        if asked_to_stop {
+        if let Some(who) = stopper {
+            // Written down first, so that it is there once the end is known. Whoever has a session ended goes to the
+            // daemon, so this is somebody who may not have meant it.
+            let _ = std::fs::write(&self.stopped, proc::name(who).unwrap_or_default());
             // Asked to stop: the session ends the way a closed terminal window ends it.
             self.signal_program(c::SIGHUP);
         }
@@ -593,10 +623,10 @@ fn signal_pipe() -> io::Result<OwnedFd> {
     }
 }
 
-/// Takes what has arrived: whether SIGTERM is among it, or `None` for nothing.
+/// Takes what has arrived: who sent the SIGTERM among it, if there is one, or `None` for nothing.
 #[cfg(target_os = "linux")]
-fn take_signals(signals: &OwnedFd) -> Option<bool> {
-    let mut asked_to_stop = None;
+fn take_signals(signals: &OwnedFd) -> Option<Option<i32>> {
+    let mut taken = None;
     loop {
         // SAFETY: zeroed is a valid record, and the kernel writes whole ones; the descriptor doesn't block.
         let (n, info) = unsafe {
@@ -606,19 +636,23 @@ fn take_signals(signals: &OwnedFd) -> Option<bool> {
             (n, info)
         };
         if n <= 0 {
-            return asked_to_stop;
+            return taken;
         }
-        let stop = info.ssi_signo == c::SIGTERM as u32;
-        asked_to_stop = Some(stop || asked_to_stop == Some(true));
+        let stopper = (info.ssi_signo == c::SIGTERM as u32).then_some(info.ssi_pid as i32);
+        taken = Some(stopper.or(taken.flatten()));
     }
 }
 
 #[cfg(not(target_os = "linux"))]
-fn take_signals(signals: &OwnedFd) -> Option<bool> {
+fn take_signals(signals: &OwnedFd) -> Option<Option<i32>> {
     let mut buf = [0u8; 64];
     // SAFETY: the buffer is valid for its length; the pipe is non-blocking.
     let n = unsafe { c::read(signals.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
-    (n > 0).then(|| buf[..n as usize].contains(&b't'))
+    (n > 0).then(|| {
+        buf[..n as usize]
+            .contains(&b't')
+            .then(|| STOPPER.load(Ordering::Relaxed))
+    })
 }
 
 /// Routes SIGCHLD and SIGTERM into a pipe the poll loop reads.
@@ -639,7 +673,7 @@ fn signal_pipe() -> io::Result<OwnedFd> {
     unsafe {
         let mut action: c::sigaction = std::mem::zeroed();
         action.sa_sigaction = Some(on_signal);
-        action.sa_flags = c::SA_RESTART | c::SA_NOCLDSTOP;
+        action.sa_flags = c::SA_RESTART | c::SA_NOCLDSTOP | c::SA_SIGINFO;
         c::sigemptyset(&mut action.sa_mask);
         c::set_sigaction(c::SIGCHLD, &action, std::ptr::null_mut());
         c::set_sigaction(c::SIGTERM, &action, std::ptr::null_mut());

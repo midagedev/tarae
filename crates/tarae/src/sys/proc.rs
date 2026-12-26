@@ -162,6 +162,28 @@ fn info(pid: i32) -> Option<Proc> {
     })
 }
 
+/// What the system calls a process, also one of another user.
+#[cfg(target_os = "macos")]
+pub fn name(pid: i32) -> Option<String> {
+    // Its `pbsi_comm`, a name of up to 16 bytes, comes after four numbers.
+    let mut info = [0u32; 16];
+    let size = size_of_val(&info) as std::ffi::c_int;
+    let into = info.as_mut_ptr().cast();
+    // SAFETY: the out-pointer is valid for `size` bytes.
+    if unsafe { c::proc_pidinfo(pid, c::PROC_PIDT_SHORTBSDINFO, 0, into, size) } != size {
+        return None;
+    }
+    let bytes: Vec<u8> = info[4..8].iter().flat_map(|it| it.to_ne_bytes()).collect();
+    let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
+    Some(String::from_utf8_lossy(&bytes[..end]).into_owned())
+}
+
+#[cfg(target_os = "linux")]
+pub fn name(pid: i32) -> Option<String> {
+    let name = std::fs::read(format!("/proc/{pid}/comm")).ok()?;
+    Some(String::from_utf8_lossy(&name).trim_end().to_owned())
+}
+
 #[cfg(target_os = "macos")]
 fn table() -> Vec<Proc> {
     // SAFETY: a null buffer asks for the count.

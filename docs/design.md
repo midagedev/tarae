@@ -208,6 +208,28 @@ shell, the command goes two seconds later. When it is the session that ends, it 
 A report may have 8 KiB and 256 arguments. Not done: what was said while no daemon ran is lost until the program says it
 again, and without `cwd` in the report there is none in the answer, though the protocol would have tarae look up the process's.
 
+## A session apart from the others, on a Mac
+
+macOS puts every process in a coalition, that of whoever started it, and there is no way out of it: `setsid` and a second
+fork change nothing, and `coalition_create` is only for root. So all sessions share the one of the program that started
+the daemon. When an app ends, `loginwindow` looks at its coalition, and if it gets no answer about what may stay there it sends
+SIGTERM to all that is left in it. A test that opens a window is such an app. One that ran in one session ended 11 others, and
+their agents, on 2026-12-26 (macOS 27.3; it took 24 more tries without seeing it once).
+
+What `launchd` starts has a coalition of its own. With `TARAE_APART` in the daemon's environment, or `daemon::keep_apart()` in a
+program that has the daemon in it, a keeper is a job of `gui/UID` that runs once (`sys/apart.rs`): `launchctl bootstrap` of a file that
+is deleted again, and the program, folder and environment go to the keeper over a socket that only this user can open, so
+that they are in no file. The job is gone as soon as the keeper has forked. It takes 10 to 17 ms more. Without a login on the
+screen, as over ssh, there is no `gui/UID`, and the keeper is started as ever.
+
+It isn't the usual way because of what macOS asks for: a program that `launchd` started answers for itself when it wants the
+Desktop folder or the microphone, and not the terminal it was started from. For an app that has its own keeper in it nothing
+changes.
+
+This doesn't save the session in which the app ran. Therefore the keeper, when it is told to stop, writes the name of the process that
+said so into `stopped`, before it hangs up on the program. `get` and `ls` have it as `stopped_by` once the session has ended: a
+name, an empty text if that process had gone already, or `null` if nobody told the keeper to stop.
+
 ## Putting text in a program
 
 - `paste` — text into the input box, no submit. Refused unless bracketed paste is on (so a shell prompt never

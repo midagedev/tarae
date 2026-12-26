@@ -24,7 +24,7 @@ use crate::json::{self, Value, json};
 use crate::loan::{self, whose};
 use crate::resume;
 use crate::session::{
-    Follow, LABEL_FILE, MOST_CELLS, Revision, Session, View, blocked_kind, task_state,
+    Follow, LABEL_FILE, MOST_CELLS, Revision, STOPPED_FILE, Session, View, blocked_kind, task_state,
 };
 use crate::sys::listener::Listener;
 use crate::sys::proc::Processes;
@@ -1028,11 +1028,15 @@ fn describe(session: &Arc<Session>, processes: &mut Option<Processes>) -> Value 
         ChildState::Signaled { pid, signal } => (Some(pid), json!({"signal": signal})),
         ChildState::NotStarted => (None, Value::Null),
     };
+    let stopped_by = (!exit.is_null())
+        .then(|| std::fs::read_to_string(session.dir.join(STOPPED_FILE)).ok())
+        .flatten();
     json!({
         "id": &session.id,
         "label": session.label(),
         "pid": pid,
         "exit": exit,
+        "stopped_by": stopped_by,
         "cwd": session.spec.cwd.to_string_lossy().into_owned(),
         "argv": session.spec.argv.iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>(),
         "status": status_json(&status),
@@ -1053,9 +1057,36 @@ fn keeper_program() -> io::Result<PathBuf> {
     }
 }
 
+static APART: AtomicBool = AtomicBool::new(false);
+
+/// For a program that has the daemon in it: from here on it is as with `TARAE_APART`, see `ask_keeper`. Other systems than macOS
+/// have no need of it.
+pub fn keep_apart() {
+    APART.store(true, Ordering::Relaxed);
+}
+
+/// With `TARAE_APART` in its environment the daemon has each keeper in a coalition of its own, see `sys::apart`. It isn't
+/// always so because macOS then asks for what a program may see in the name of this program, and not of the terminal that
+/// it was started from.
+#[cfg(target_os = "macos")]
+fn ask_keeper(program: &Path, spec: &Spec) -> io::Result<String> {
+    if (APART.load(Ordering::Relaxed) || std::env::var_os("TARAE_APART").is_some())
+        && let Some(dir) = spec.socket.parent()
+        && let Some(verdict) = crate::sys::apart::ask(program, "__keeper", dir, &spec.encode())?
+    {
+        return Ok(verdict);
+    }
+    start::ask(program, "__keeper", &spec.encode())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn ask_keeper(program: &Path, spec: &Spec) -> io::Result<String> {
+    start::ask(program, "__keeper", &spec.encode())
+}
+
 /// Starts a keeper for `spec` and returns the program's pid once the program is running.
 fn start_keeper(spec: &Spec) -> io::Result<u32> {
-    let verdict = start::ask(&keeper_program()?, "__keeper", &spec.encode())?;
+    let verdict = ask_keeper(&keeper_program()?, spec)?;
     let verdict = verdict.trim();
     match verdict.strip_prefix("ok ").and_then(|pid| pid.parse().ok()) {
         Some(pid) => Ok(pid),

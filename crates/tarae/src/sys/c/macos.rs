@@ -15,6 +15,7 @@ pub const SIGCHLD: c_int = 20;
 pub const SIG_SETMASK: c_int = 3;
 pub const SA_RESTART: c_int = 2;
 pub const SA_NOCLDSTOP: c_int = 8;
+pub const SA_SIGINFO: c_int = 0x40;
 pub const O_NONBLOCK: c_int = 4;
 pub const POSIX_SPAWN_SETSIGDEF: c_short = 4;
 pub const POSIX_SPAWN_SETSIGMASK: c_short = 8;
@@ -26,15 +27,29 @@ pub const TIOCGWINSZ: c_ulong = 0x4008_7468;
 pub const TIOCSWINSZ: c_ulong = 0x8008_7467;
 pub const IUTF8: c_ulong = 0x4000;
 pub const PROC_PIDTBSDINFO: c_int = 3;
+/// Less, and also of the processes of other users.
+pub const PROC_PIDT_SHORTBSDINFO: c_int = 13;
 pub const SOL_LOCAL: c_int = 0;
 pub const LOCAL_PEERPID: c_int = 2;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct sigaction {
-    pub sa_sigaction: Option<extern "C" fn(c_int)>,
+    pub sa_sigaction: Option<extern "C" fn(c_int, *const siginfo_t, *const c_void)>,
     pub sa_mask: sigset_t,
     pub sa_flags: c_int,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct siginfo_t {
+    pub si_signo: c_int,
+    pub si_errno: c_int,
+    pub si_code: c_int,
+    /// Who sent it.
+    pub si_pid: c_int,
+    /// What nothing here reads.
+    rest: [u64; 11],
 }
 
 #[repr(C)]

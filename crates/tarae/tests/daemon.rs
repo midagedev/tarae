@@ -2267,3 +2267,82 @@ fn a_press_goes_only_to_a_program_that_asked_for_the_mouse() {
     );
     assert_eq!(refused["error"]["code"].as_str(), Some("bad_request"));
 }
+
+/// macOS ends all of a coalition together, see `sys/apart.rs`.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_session_can_be_in_a_coalition_of_its_own() {
+    fn coalition(pid: i32) -> u64 {
+        let mut ids = [0u64; 5];
+        let size = size_of_val(&ids) as i32;
+        // SAFETY: PROC_PIDCOALITIONINFO writes at most `size` bytes.
+        let n = unsafe { libc::proc_pidinfo(pid, 20, 0, ids.as_mut_ptr().cast(), size) };
+        assert_eq!(n, size, "no coalition of {pid}");
+        ids[0]
+    }
+    let home = Home::new();
+    let started = Command::new(tarae())
+        .args(["ls"])
+        .env("TARAE_HOME", &home.0)
+        .env("TARAE_APART", "1")
+        .output()
+        .unwrap();
+    assert!(started.status.success());
+    let ids = [
+        home.run("echo one; read x; exit 7"),
+        home.run("echo two; read x"),
+    ];
+    home.until(&ids[0], "its output", |s| s.contains("one"));
+    home.until(&ids[1], "its output", |s| s.contains("two"));
+    let own = coalition(std::process::id() as i32);
+    let pids = ids
+        .each_ref()
+        .map(|id| home.json(&["get", id])["pid"].as_i64().unwrap() as i32);
+    let [one, two] = pids.map(coalition);
+    // Where launchd starts nothing, as over ssh, they run all the same.
+    if Command::new("/bin/launchctl")
+        .args(["print", &format!("gui/{}", unsafe { libc::getuid() })])
+        .output()
+        .unwrap()
+        .status
+        .success()
+    {
+        assert!(one != two && one != own && two != own, "{one} {two} {own}");
+    }
+    let left = std::fs::read_dir(home.0.join("sessions").join(&ids[0])).unwrap();
+    for file in left {
+        let name = file.unwrap().file_name();
+        assert!(name != "a.sock" && name != "job.plist", "{name:?} is left");
+    }
+    let jobs = Command::new("/bin/launchctl").arg("list").output().unwrap();
+    assert!(
+        !text(&jobs.stdout).contains(home.0.to_str().unwrap()),
+        "launchd has it still"
+    );
+    home.ok(&["keys", &ids[0], "Enter"]);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while home.json(&["get", &ids[0]])["exit"].is_null() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(home.json(&["get", &ids[0]])["exit"]["code"], 7);
+
+    // Something else ends the keeper of the other one, and its name is told.
+    let keeper = Command::new("ps")
+        .args(["-o", "ppid=", "-p", &pids[1].to_string()])
+        .output()
+        .unwrap();
+    // SAFETY: signals the keeper this test started.
+    unsafe { libc::kill(text(&keeper.stdout).trim().parse().unwrap(), libc::SIGTERM) };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while home.json(&["get", &ids[1]])["exit"].is_null() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let [one, two] = ids.each_ref().map(|id| home.json(&["get", id]));
+    assert!(one["stopped_by"].is_null(), "{one}");
+    assert!(
+        two["stopped_by"]
+            .as_str()
+            .is_some_and(|it| it.starts_with("daemon")),
+        "{two}"
+    );
+}

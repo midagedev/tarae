@@ -2,6 +2,8 @@
 //!
 //! `windows/` has the same modules for Windows.
 
+#[cfg(target_os = "macos")]
+pub mod apart;
 #[cfg(not(feature = "windows"))]
 pub mod c;
 #[cfg(not(feature = "windows"))]

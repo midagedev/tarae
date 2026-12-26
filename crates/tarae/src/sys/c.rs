@@ -162,8 +162,11 @@ mod linux {
     pub struct signalfd_siginfo {
         pub ssi_signo: u32,
         pub ssi_errno: i32,
+        pub ssi_code: i32,
+        /// Who sent it.
+        pub ssi_pid: u32,
         /// Fields of other sizes, up to 64-bit ones, that nothing here reads.
-        rest: [u64; 15],
+        rest: [u64; 14],
     }
 
     #[repr(C)]
@@ -377,7 +380,7 @@ mod tests {
         assert_eq!(super::POSIX_SPAWN_SETSID, 0x80);
         #[cfg(target_os = "macos")]
         {
-            same!(PROC_PIDTBSDINFO SA_RESTART SA_NOCLDSTOP SOL_LOCAL LOCAL_PEERPID);
+            same!(PROC_PIDTBSDINFO SA_RESTART SA_NOCLDSTOP SA_SIGINFO SOL_LOCAL LOCAL_PEERPID);
             assert_eq!(
                 i32::from(super::POSIX_SPAWN_CLOEXEC_DEFAULT),
                 libc::POSIX_SPAWN_CLOEXEC_DEFAULT
@@ -404,12 +407,13 @@ mod tests {
         #[cfg(target_os = "linux")]
         same_layout! {
             ucred { pid uid gid }
-            signalfd_siginfo { ssi_signo ssi_errno }
+            signalfd_siginfo { ssi_signo ssi_errno ssi_code ssi_pid }
             socklen_t {}
         }
         #[cfg(target_os = "macos")]
         same_layout! {
             sigaction { sa_sigaction sa_mask sa_flags }
+            siginfo_t { si_signo si_errno si_code si_pid }
             sockaddr_un { sun_len }
             proc_bsdinfo {
                 pbi_flags pbi_status pbi_xstatus pbi_pid pbi_ppid pbi_comm pbi_name pbi_nfiles pbi_pgid

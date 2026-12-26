@@ -381,6 +381,12 @@ fn asked_to_stop_the_keeper_hangs_up_on_the_program_and_records_it() {
                 signal: libc::SIGHUP,
             }
     });
+    // Who did that is there once the end is known: this test.
+    let by = std::fs::read_to_string(s.dir.join("stopped")).unwrap();
+    assert!(
+        !by.is_empty() && "keeper".starts_with(&by[..6.min(by.len())]),
+        "{by:?}"
+    );
 }
 
 /// A starter that ignores SIGCHLD passes that on, and the kernel then reaps children by itself. The keeper has to
