@@ -2,7 +2,7 @@
 //!
 //! It has a thread for each thing that it waits for, since Windows can't wait for a pipe, a process and a socket at once:
 //! the program's output (the main thread), its end, its input, and the daemon. What they share is behind one lock, which
-//! nobody holds while waiting.
+//! nobody holds while waiting. The one that waits for the end also finishes, as the output may never end.
 //!
 //! When the program is gone and its output has ended, this process stays, asleep, until the session is removed: the ring is
 //! memory that goes with the last process that has it.
@@ -12,7 +12,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tarae_ring::call;
 use tarae_ring::windows::{Handle, Owned};
@@ -31,6 +31,10 @@ const READ_CHUNK: usize = 64 << 10;
 const WRITE_CHUNK: usize = 16 << 10;
 /// How long the program's output waits if the daemon is behind, see `State::is_outrun`.
 const BREATH: Duration = Duration::from_micros(10);
+/// How long the console may take to end its output once the program is gone. Whatever else is in it has five seconds to go.
+const CLOSING: Duration = Duration::from_secs(10);
+/// The same once all of the session was killed.
+const KILLING: Duration = Duration::from_secs(1);
 /// How often a daemon is read from, at most, when the next one is there.
 const LAST_READS: usize = 64;
 
@@ -50,12 +54,13 @@ pub fn main() -> ! {
         Ok((keeper, listener, wakes)) => {
             verdict(&format!("ok {}", keeper.pid));
             detach_stdio();
-            keeper.run(listener, wakes);
-            let _ = std::fs::remove_file(&spec.socket);
-            if !spec.ring_is_file {
-                keeper.linger();
-            }
-            std::process::exit(0)
+            keeper.run(listener, wakes, move |keeper| {
+                let _ = std::fs::remove_file(&spec.socket);
+                if !spec.ring_is_file {
+                    keeper.linger();
+                }
+                std::process::exit(0)
+            })
         }
         Err(why) => verdict_and_exit(&format!("err {why}")),
     }
@@ -91,6 +96,8 @@ struct Keeper {
     state: Mutex<State>,
     /// There is input for the program, or there will never be any again.
     typing: Condvar,
+    /// The output has ended, or there is another time to wait for that.
+    ending: Condvar,
 }
 
 struct State {
@@ -102,6 +109,8 @@ struct State {
     /// What asked the program to end, if something here did.
     ended_by: Option<i32>,
     child_gone: bool,
+    /// When it is over even if the console never says that its output has ended.
+    patience: Option<Instant>,
     /// The columns and rows that the console has.
     size: (u16, u16),
     daemon: Option<Daemon>,
@@ -210,6 +219,7 @@ impl Keeper {
             output_open: true,
             ended_by: None,
             child_gone: false,
+            patience: None,
             size: (spec.cols, spec.rows),
             daemon: None,
             daemon_had: 0,
@@ -232,6 +242,7 @@ impl Keeper {
             output: child.output,
             state: Mutex::new(state),
             typing: Condvar::new(),
+            ending: Condvar::new(),
         });
         Ok((keeper, listener, wakes))
     }
@@ -240,21 +251,33 @@ impl Keeper {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Runs until the program is gone and its last byte is in the ring.
-    fn run(self: &Arc<Self>, listener: Listener, wakes: UnixStream) {
-        let of = |work: fn(&Keeper)| {
-            let keeper = Arc::clone(self);
-            start_thread(move || work(&keeper))
-        };
-        let end = of(Keeper::watch_program);
-        of(Keeper::type_input);
+    /// Goes on until the program is gone and its last byte is in the ring, or until the console had its time to say so.
+    /// `finish` comes after that, and doesn't return.
+    fn run(
+        self: &Arc<Self>,
+        listener: Listener,
+        wakes: UnixStream,
+        finish: impl FnOnce(&Keeper) -> ! + Send + 'static,
+    ) -> ! {
+        let keeper = Arc::clone(self);
+        start_thread(move || {
+            keeper.watch_program();
+            keeper.say_goodbye();
+            finish(&keeper)
+        });
+        let keeper = Arc::clone(self);
+        start_thread(move || keeper.type_input());
         let keeper = Arc::clone(self);
         start_thread(move || keeper.serve(&listener, &wakes));
 
         self.copy_output();
-        let _ = end.join();
+        loop {
+            std::thread::park();
+        }
+    }
 
-        let mut state = self.state();
+    fn say_goodbye(&self) {
+        let mut state = self.wait_for_the_end();
         state.say(to_daemon::GONE, &[]);
         if let Some(daemon) = &mut state.daemon {
             let _ = daemon.stream.set_nonblocking(false);
@@ -266,6 +289,36 @@ impl Keeper {
             daemon.outbox.clear();
             daemon.deaf = true;
         }
+    }
+
+    /// Closing a console can take forever, and with it the end of the output, which nobody here can help. Whoever ends a
+    /// session has to get it ended though.
+    fn wait_for_the_end(&self) -> MutexGuard<'_, State> {
+        let mut state = self.state();
+        while state.output_open || !state.child_gone {
+            let now = Instant::now();
+            let left = state.patience.filter(|_| state.child_gone);
+            let Some(left) = left.map(|until| until.saturating_duration_since(now)) else {
+                state = self
+                    .ending
+                    .wait(state)
+                    .unwrap_or_else(PoisonError::into_inner);
+                continue;
+            };
+            if left.is_zero() {
+                state.output_open = false;
+                let said = state.held.give_up();
+                state.say_taken(said);
+                self.typing.notify_all();
+                break;
+            }
+            state = self
+                .ending
+                .wait_timeout(state, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        state
     }
 
     /// Waits until the session is removed. Meanwhile daemons find the ring here.
@@ -284,11 +337,16 @@ impl Keeper {
                 (self.output.raw() => Handle, chunk.as_mut_ptr() => *mut u8, READ_CHUNK as u32 => u32, &mut n => *mut u32,
                  0 => usize) -> i32);
             let mut state = self.state();
+            // It wasn't waited for any longer.
+            if !state.output_open {
+                return;
+            }
             if ok == 0 {
                 state.output_open = false;
                 let said = state.held.give_up();
                 state.say_taken(said);
                 self.typing.notify_all();
+                self.ending.notify_all();
                 return;
             }
             let bytes = &chunk[..n as usize];
@@ -309,17 +367,20 @@ impl Keeper {
 
     /// Waits for the program's end and then closes its console, which ends the output. Programs that it left behind in the
     /// console end with it, as when a terminal's window is closed.
-    fn watch_program(&self) {
+    fn watch_program(self: &Arc<Self>) {
         call!("kernel32.dll", "WaitForSingleObject", (self.process.raw() => Handle, u32::MAX => u32) -> u32);
         let mut code = 0u32;
         call!("kernel32.dll", "GetExitCodeProcess", (self.process.raw() => Handle, &mut code => *mut u32) -> i32);
         {
             let mut state = self.state();
             state.child_gone = true;
+            // What it left behind has five seconds of its own.
+            state.end_within(CLOSING);
             let child = how_it_ended(self.pid as u32, code, state.ended_by);
             state.ring.set_child(child);
         }
-        self.console.close();
+        let keeper = Arc::clone(self);
+        start_thread(move || keeper.console.close());
     }
 
     fn type_input(&self) {
@@ -483,6 +544,7 @@ impl Keeper {
                     start_thread(move || keeper.console.close());
                 }
                 Then::End { all: true } => {
+                    self.ending.notify_all();
                     call!("kernel32.dll", "TerminateJobObject", (self.job.raw() => Handle, 1 => u32) -> i32);
                 }
             }
@@ -522,6 +584,11 @@ impl State {
         /// Pressed and let go, as the console's own protocol for keys has them. It has no other name for Break.
         const CTRL_BREAK: &[u8] = b"\x1b[3;70;0;1;8;1_\x1b[3;70;0;0;8;1_";
         if self.child_gone {
+            // What it left behind may still hold the console.
+            if signal == c::SIGKILL {
+                self.end_within(KILLING);
+                return Then::End { all: true };
+            }
             return Then::Nothing;
         }
         match signal {
@@ -533,11 +600,18 @@ impl State {
             }
             c::SIGKILL => {
                 self.ended_by = Some(signal);
+                self.end_within(KILLING);
                 return Then::End { all: true };
             }
             _ => {}
         }
         Then::Nothing
+    }
+
+    /// Only ever sooner.
+    fn end_within(&mut self, time: Duration) {
+        let until = Instant::now() + time;
+        self.patience = Some(self.patience.map_or(until, |it| it.min(until)));
     }
 
     /// Whether there is a daemon that hasn't had everything for a while. See `keeper.rs`.
