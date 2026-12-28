@@ -2206,6 +2206,86 @@ fn a_guest_has_the_size_until_it_leaves_or_somebody_uses_the_window() {
 }
 
 #[test]
+fn a_size_stays_until_a_busy_program_can_have_seen_it() {
+    let home = Home::new();
+    // It isn't told, and looks now and then.
+    let id = home.run(
+        "had=; while :; do now=$(stty size); [ \"$now\" = \"$had\" ] || echo \"$now\"; had=$now; sleep 0.05; done",
+    );
+    let mut window = Window::attach(&home, &id, parsed(r#"{"cols":90,"rows":28,"history":100}"#));
+    home.until(&id, "the window's size", |s| s.contains("28 90"));
+    let guest = r#"{"guest":true,"cols":46,"rows":33,"history":100}"#;
+    let phone = Window::attach(&home, &id, parsed(guest));
+    window.frame(5, &[]);
+    home.until(&id, "both sizes", |s| s.contains("33 46\n28 90"));
+    drop(phone);
+}
+
+/// The next frame, or nothing if none comes for a while.
+fn next_frame(window: &mut Window) -> Option<(u8, Vec<u8>)> {
+    use std::io::Read;
+    let mut header = [0u8; 5];
+    window.stream.read_exact(&mut header).ok()?;
+    let length = u32::from_le_bytes([header[1], header[2], header[3], header[4]]);
+    let mut payload = vec![0; length as usize];
+    window.stream.read_exact(&mut payload).ok()?;
+    Some((header[0], payload))
+}
+
+#[test]
+fn a_window_hears_from_which_byte_on_its_new_size_holds() {
+    let home = Home::new();
+    // Of what is folded and cut in the wrong width, something stays.
+    let id = home.run(
+        "i=0; while [ $i -lt 5000 ]; do i=$((i+1)); printf '%s the quick brown fox jumps over the lazy dog and on\\033[3G' $i; \
+         [ $((i % 7)) -gt 0 ] || printf '\\r\\n%070d' $i; [ $((i % 50)) -gt 0 ] || sleep 0.01; done; printf 'the end'; sleep 60",
+    );
+    let how = r#"{"cols":90,"rows":28,"history":1000}"#;
+    let mut window = Window::attach(&home, &id, parsed(how));
+    let wait = Some(Duration::from_millis(700));
+    window.stream.get_ref().set_read_timeout(wait).unwrap();
+    let mut term = tarae_vt::Terminal::new(90, 28, 10_000);
+    let (mut frames, mut asked, mut heard) = (0, 0, 0);
+    let mut last = std::time::Instant::now();
+    while let Some((kind, bytes)) = next_frame(&mut window) {
+        match kind {
+            1 | 2 => drop(term.feed(&bytes, false, 0)),
+            6 => {
+                heard += 1;
+                let number = |at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
+                term.resize(number(0), number(2));
+            }
+            _ => {}
+        }
+        frames += 1;
+        if asked < 12 && last.elapsed() > Duration::from_millis(20) {
+            asked += 1;
+            last = std::time::Instant::now();
+            window.frame(2, &[40 + asked * 9 % 60, 20 + asked % 5]);
+        }
+    }
+    assert!(heard > 0, "{asked} sizes, {frames} frames");
+    let mut fresh = Window::attach(&home, &id, parsed(r#"{"read_only":true,"history":1000}"#));
+    fresh.stream.get_ref().set_read_timeout(wait).unwrap();
+    let mut theirs: Option<tarae_vt::Terminal> = None;
+    while let Some((kind, bytes)) = next_frame(&mut fresh) {
+        let number = |at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
+        match (kind, &mut theirs) {
+            (4, _) => theirs = Some(tarae_vt::Terminal::new(number(0), number(2), 10_000)),
+            (1 | 2, Some(theirs)) => drop(theirs.feed(&bytes, false, 0)),
+            _ => {}
+        }
+    }
+    let theirs = theirs.unwrap();
+    assert_eq!(term.size(), theirs.size());
+    let of = |term: &tarae_vt::Terminal| {
+        let opts = tarae_vt::SnapshotOpts { history_lines: 0 };
+        String::from_utf8_lossy(&term.snapshot(opts)).into_owned()
+    };
+    assert_eq!(of(&term), of(&theirs));
+}
+
+#[test]
 fn a_size_that_was_lent_is_returned_by_the_next_daemon() {
     let home = Home::new();
     let id = home.run(SAYS_ITS_SIZE);

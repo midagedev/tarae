@@ -60,6 +60,9 @@ pub mod to_client {
     /// (0), borrowed by another client (1) or by this one (2). Before each `PICTURE`. One comes also when another client has
     /// changed the size, as what follows is drawn for that.
     pub const SIZE: u8 = 5;
+    /// `cols: u16, rows: u16`, little-endian: from here on the output is of a terminal of this size, which this client asked
+    /// for itself. No picture follows. Only for a client that asked for `history`.
+    pub const RESIZED: u8 = 6;
 }
 
 /// Frame kinds, attached client to daemon. Closing the connection detaches.

@@ -355,6 +355,7 @@ impl Daemon {
                 let most = u64::from(MOST_CELLS);
                 let (cols, rows) = (cols.min(most) as u16, rows.min(most) as u16);
                 session.resize((cols, rows), None)?;
+                session.wait_for_size();
                 Ok(json!({"cols": cols, "rows": rows}))
             }
             "signal" => {
@@ -838,9 +839,9 @@ fn attach(
     // Nor does a guest, who borrows the size of the session and leaves everything else to its window.
     let guest = p.get("guest").and_then(Value::as_bool) == Some(true);
     let client = (!read_only && !guest).then(|| session.joins(view));
-    let (me, resized) = session.follower();
+    let (me, sizes) = session.follower();
     let _joined = Joined(session, client, Arc::clone(&left), me);
-    let resize = move |session: &Session, cols: u16, rows: u16| {
+    let resize = move |session: &Arc<Session>, cols: u16, rows: u16| {
         if guest && (cols, rows) == (0, 0) {
             if session.whose_size(me) == whose::YOURS {
                 session.return_size();
@@ -857,6 +858,8 @@ fn attach(
     let (cols, rows) = (uint(p, "cols", 0) as u16, uint(p, "rows", 0) as u16);
     if !read_only && cols > 1 {
         let _ = resize(session, cols, rows);
+        // Its first picture has the size that it came with.
+        session.wait_for_size();
     }
     let again = Arc::new(AtomicBool::new(false));
     // Ctrl-C was typed. And how often anything was.
@@ -944,6 +947,7 @@ fn attach(
     };
     // Gives where the output goes on, or nothing if Ctrl-C was typed meanwhile and the rest was left out. The next snapshot takes its place.
     let repaint = |send: &mut dyn FnMut(u8, &[u8]) -> io::Result<()>, lines: u64| {
+        sizes.gets_picture();
         let picture = session.picture(lines as usize, image_bytes);
         if history.is_some() {
             let size = [picture.cols, picture.rows].map(u16::to_le_bytes).concat();
@@ -974,17 +978,13 @@ fn attach(
         }
         io::Result::Ok(is_whole.then_some(pos))
     };
-    // What it did itself is in its first picture.
-    resized.store(false, Ordering::Release);
     let lines = history.unwrap_or(0);
     let mut pos = repaint(&mut send, lines)?;
     let mut buf = vec![0u8; 64 << 10];
     // A client without `history` can't tell a new picture from more output, so it is not sent one for another size.
-    let is_due =
-        || history.is_some() && resized.load(Ordering::Acquire) || again.load(Ordering::Acquire);
+    let is_due = || history.is_some() && sizes.is_due() || again.load(Ordering::Acquire);
     while !left.load(Ordering::Acquire) {
         if pos.is_some() && is_due() {
-            resized.store(false, Ordering::Release);
             again.store(false, Ordering::Release);
             pos = repaint(&mut send, lines)?;
             continue;
@@ -1011,8 +1011,21 @@ fn attach(
             })?;
             continue;
         };
-        match session.follow(from, &mut buf, || left.load(Ordering::Acquire) || is_due()) {
+        if let Some((cols, rows)) = sizes.takes_size(from) {
+            if history.is_some() {
+                let size = [cols, rows].map(u16::to_le_bytes).concat();
+                send(to_client::RESIZED, &size)?;
+            }
+            continue;
+        }
+        let stop = || left.load(Ordering::Acquire) || is_due() || sizes.has_size();
+        match session.follow(from, &mut buf, stop) {
             Follow::Bytes(n) => {
+                // A size may have come meanwhile, and what follows it was written for that.
+                let n = sizes.until_size(from, n);
+                if n == 0 {
+                    continue;
+                }
                 send(to_client::OUTPUT, &buf[..n])?;
                 pos = Some(from + n as u64);
             }

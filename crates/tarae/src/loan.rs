@@ -4,16 +4,24 @@
 //! draws for the guest's few columns. A window must not stay narrow because a guest was carried away, went out of reach, or died,
 //! and nobody but the daemon is sure to notice that. So it keeps the size to return to, also in a file for the next daemon, and
 //! returns to it when the guest's connection has been gone for a moment, or as soon as somebody types at the window.
+//!
+//! A size stays for a moment, at least [`STAYS`]. A program that has other things to do looks at its size only some time after
+//! the signal, and if the old one is back by then, it has nothing to draw anew, while its terminal has cut and folded the
+//! screen twice: what was cut off is gone, and what it writes from then on goes between the rests.
 
+use std::collections::VecDeque;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use tarae_vt::lists::{self, Grow};
 
 /// A guest that joins again within this time, as after a short break of the network, finds the size as it was.
 pub const GRACE: Duration = Duration::from_secs(3);
+
+/// How long a size is there before the next one takes its place.
+pub const STAYS: Duration = Duration::from_millis(150);
 
 pub type Size = (u16, u16);
 
@@ -29,6 +37,57 @@ pub mod whose {
     pub const YOURS: u8 = 2;
 }
 
+/// Somebody who follows the output.
+#[derive(Default)]
+pub struct Follower {
+    /// The size changed without them, so they need a new picture.
+    changed: AtomicBool,
+    /// The sizes that they gave the session themselves, and the position in the output from which on each holds.
+    own: Mutex<VecDeque<(u64, Size)>>,
+}
+
+impl Follower {
+    fn own(&self) -> MutexGuard<'_, VecDeque<(u64, Size)>> {
+        self.own.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn is_due(&self) -> bool {
+        self.changed.load(Ordering::Acquire)
+    }
+
+    /// To be called before a picture is taken, which has all sizes until then.
+    pub fn gets_picture(&self) {
+        self.changed.store(false, Ordering::Release);
+        self.own().clear();
+    }
+
+    /// Has to be called while nothing is added to the output, or some of it could be sent before the size it was written for.
+    pub fn resized(&self, pos: u64, size: Size) {
+        self.own().push_back((pos, size));
+    }
+
+    /// The size that holds from `pos` on, if it is a new one.
+    pub fn takes_size(&self, pos: u64) -> Option<Size> {
+        let mut own = self.own();
+        let is_here = own.front().is_some_and(|(at, _)| *at <= pos);
+        if is_here {
+            own.pop_front().map(|(_, size)| size)
+        } else {
+            None
+        }
+    }
+
+    /// How many of the `count` bytes after `pos` come before the next size.
+    pub fn until_size(&self, pos: u64, count: usize) -> usize {
+        let next = self.own().front().map(|(at, _)| at.saturating_sub(pos));
+        next.map_or(count, |left| count.min(left as usize))
+    }
+
+    pub fn has_size(&self) -> bool {
+        !self.own().is_empty()
+    }
+}
+
 #[derive(Default)]
 pub struct Loan {
     /// What to return to. `None` if nothing is lent.
@@ -38,8 +97,14 @@ pub struct Loan {
     /// Changes with each loan and each return, so that whoever waited knows whether it is still about the same one.
     pub turn: u64,
     next: u64,
-    /// Everyone who follows the output, and whether the size changed without them.
-    clients: Vec<(u64, Arc<AtomicBool>)>,
+    /// Everyone who follows the output.
+    clients: Vec<(u64, Arc<Follower>)>,
+    /// Since when the session has the size that it has.
+    pub since: Option<Instant>,
+    /// The size that takes its place once it has stayed long enough, and whose own that is.
+    pub waiting: Option<(Size, Option<u64>)>,
+    /// It was lent or returned, which all have to hear with the next size, also if that is the same.
+    pub has_turned: bool,
 }
 
 impl Loan {
@@ -66,22 +131,33 @@ impl Loan {
         };
     }
 
-    pub fn joins(&mut self) -> (u64, Arc<AtomicBool>) {
+    pub fn joins(&mut self) -> (u64, Arc<Follower>) {
         self.next += 1;
-        let changed = Arc::new(AtomicBool::new(false));
-        self.clients.put((self.next, Arc::clone(&changed)));
-        (self.next, changed)
+        let follower = Arc::new(Follower::default());
+        self.clients.put((self.next, Arc::clone(&follower)));
+        (self.next, follower)
+    }
+
+    pub fn follower(&self, client: Option<u64>) -> Option<Arc<Follower>> {
+        let it = self.clients.iter().find(|(it, _)| Some(*it) == client);
+        it.map(|(_, follower)| Arc::clone(follower))
+    }
+
+    /// How much longer the size stays that there is now.
+    pub fn stays(&self) -> Duration {
+        let since = self.since.map(|since| since.elapsed());
+        since.map_or(Duration::ZERO, |since| STAYS.saturating_sub(since))
     }
 
     pub fn leaves(&mut self, client: u64) {
         lists::keep(&mut self.clients, |(it, _)| *it != client);
     }
 
-    /// `by` made the change and knows of it.
+    /// `by` made the change, and hears from which byte on it holds.
     pub fn tell(&self, by: Option<u64>) {
-        for (client, changed) in &self.clients {
+        for (client, follower) in &self.clients {
             if Some(*client) != by {
-                changed.store(true, Ordering::Release);
+                follower.changed.store(true, Ordering::Release);
             }
         }
     }

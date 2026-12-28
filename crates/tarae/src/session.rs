@@ -7,7 +7,7 @@ use std::cell::Cell;
 use std::io;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -24,7 +24,7 @@ use crate::draft::Draft;
 use crate::host::Host;
 use crate::json::Value;
 use crate::link::{Heard, Link};
-use crate::loan::{self, Loan, Size};
+use crate::loan::{self, Follower, Loan, Size};
 use crate::resume::Resume;
 use crate::sys::{self, proc::Processes};
 use crate::wire::Spec;
@@ -918,43 +918,35 @@ impl Session {
     }
 
     /// The window has this size now. While a guest has another, that is what to return to.
-    pub fn resize(&self, size: Size, by: Option<u64>) -> io::Result<()> {
+    pub fn resize(self: &Arc<Self>, size: Size, by: Option<u64>) -> io::Result<()> {
         let mut loan = self.loan();
         if loan.home.is_some() {
             loan.home = Some(size);
             loan.save(&self.dir);
             return Ok(());
         }
-        if self.set_size(size)? {
-            loan.tell(by);
-            drop(loan);
-            self.nudge();
-        }
-        Ok(())
+        self.set_size(loan, size, by)
     }
 
     /// `guest` has the session in this size until it leaves, or somebody uses the window.
-    pub fn borrow_size(&self, guest: u64, size: Size) -> io::Result<()> {
+    pub fn borrow_size(self: &Arc<Self>, guest: u64, size: Size) -> io::Result<()> {
         let mut loan = self.loan();
-        let before = self.lock().term.size();
-        let is_new = loan.guest != Some(guest) || loan.home.is_none();
-        if !self.set_size(size)? && !is_new {
-            return Ok(());
-        }
         if loan.home.is_none() {
-            loan.home = Some(before);
+            // One that is still to come is that of the window.
+            let now = loan.waiting.map(|(size, _)| size);
+            loan.home = Some(now.unwrap_or_else(|| self.lock().term.size()));
             loan.save(&self.dir);
+        } else if loan.guest == Some(guest) {
+            return self.set_size(loan, size, None);
         }
         loan.guest = Some(guest);
         loan.turn += 1;
-        loan.tell(None);
-        drop(loan);
-        self.nudge();
-        Ok(())
+        loan.has_turned = true;
+        self.set_size(loan, size, None)
     }
 
     /// Somebody uses it in a window, which so has its size again.
-    pub fn is_used(&self) {
+    pub fn is_used(self: &Arc<Self>) {
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
         let now = now.map_or(0, |it| it.as_millis() as u64);
         self.used.store(now, Ordering::Relaxed);
@@ -966,19 +958,17 @@ impl Session {
     }
 
     /// The size of the window again, if it was lent.
-    pub fn return_size(&self) {
+    pub fn return_size(self: &Arc<Self>) {
         self.return_size_of(self.loan());
     }
 
-    fn return_size_of(&self, mut loan: MutexGuard<'_, Loan>) {
+    fn return_size_of(self: &Arc<Self>, mut loan: MutexGuard<'_, Loan>) {
         let Some(home) = loan.home.take() else { return };
-        let _ = self.set_size(home);
         loan.guest = None;
         loan.turn += 1;
         loan.save(&self.dir);
-        loan.tell(None);
-        drop(loan);
-        self.nudge();
+        loan.has_turned = true;
+        let _ = self.set_size(loan, home, None);
     }
 
     /// Unless a guest comes meanwhile.
@@ -1009,8 +999,8 @@ impl Session {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Somebody follows the output from now on. Gives a number for them, and what becomes true when others change the size.
-    pub fn follower(&self) -> (u64, Arc<AtomicBool>) {
+    /// Somebody follows the output from now on. Gives a number for them, and what they are to hear of the size.
+    pub fn follower(&self) -> (u64, Arc<Follower>) {
         self.loan().joins()
     }
 
@@ -1034,8 +1024,54 @@ impl Session {
         self.viewers().now.cell
     }
 
-    /// Whether the size is another one now.
-    fn set_size(&self, (cols, rows): Size) -> io::Result<bool> {
+    /// Gives the program another size, `by` a client that knows of it. At once, or when the one before has stayed long enough.
+    fn set_size(
+        self: &Arc<Self>,
+        mut loan: MutexGuard<'_, Loan>,
+        size: Size,
+        by: Option<u64>,
+    ) -> io::Result<()> {
+        let is_awaited = loan.waiting.is_some();
+        let left = loan.stays();
+        if left.is_zero() && !is_awaited {
+            return self.set_size_now(loan, size, by);
+        }
+        loan.waiting = Some((size, by));
+        drop(loan);
+        // Whoever waits already takes this one instead.
+        if is_awaited {
+            return Ok(());
+        }
+        let session = Arc::clone(self);
+        let waits = sys::thread("size").spawn(move || {
+            std::thread::sleep(left);
+            let _ = session.set_waiting_size();
+        });
+        waits.map(drop).or_else(|_| self.set_waiting_size())
+    }
+
+    fn set_waiting_size(&self) -> io::Result<()> {
+        let mut loan = self.loan();
+        match loan.waiting.take() {
+            Some((size, by)) => self.set_size_now(loan, size, by),
+            None => Ok(()),
+        }
+    }
+
+    /// Until no size is waiting any more. For whoever needs the one that they have just asked for.
+    pub fn wait_for_size(&self) {
+        let until = Instant::now() + loan::STAYS * 2;
+        while self.loan().waiting.is_some() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn set_size_now(
+        &self,
+        mut loan: MutexGuard<'_, Loan>,
+        (cols, rows): Size,
+        by: Option<u64>,
+    ) -> io::Result<()> {
         let (cols, rows) = (cols.clamp(1, MOST_CELLS), rows.clamp(1, MOST_CELLS));
         let cell = self.viewers().now.cell;
         let all = |cell: u16, count: u16| cell.saturating_mul(count);
@@ -1044,7 +1080,25 @@ impl Session {
         let mut state = self.lock();
         let before = state.term.size();
         state.term.resize(cols, rows);
-        Ok(before != (cols, rows))
+        let size = state.term.size();
+        let has_turned = std::mem::take(&mut loan.has_turned);
+        // Whoever asked for the size doesn't know of that.
+        let by = by.filter(|_| !has_turned);
+        if size == before && !has_turned {
+            return Ok(());
+        }
+        // As long as the state is locked nothing is added to the output.
+        if let Some(follower) = loan.follower(by) {
+            follower.resized(state.pos, size);
+        }
+        drop(state);
+        if size != before {
+            loan.since = Some(Instant::now());
+        }
+        loan.tell(by);
+        drop(loan);
+        self.nudge();
+        Ok(())
     }
 
     /// Turns the wheel for whoever has no mouse, with the pointer on a cell counted from 0. It goes to
