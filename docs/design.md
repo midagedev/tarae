@@ -323,7 +323,8 @@ The client that gave the session its new size gets no picture, but a `RESIZED` f
 terminal of the old size and the first that went into one of the new. A client that has given its own terminal that size
 already, so that a person sees it at once, may have read output for the old size in it meanwhile, which goes to other places
 there. It knows by this frame, and asks for a picture (`REPAINT`) if so. A program that redraws only what it changes would leave
-the rests of that on screen until the next change of size.
+the rests of that on screen until the next change of size. The answer to `attach` has `says_sizes` if the daemon does
+this. With an older one, such a client asks for a picture after each size that it gives.
 
 A size stays for 150 ms at least, and one that comes earlier waits, the last of several. A guest can come and somebody use the
 window right after, and a program that is busy looks at its size only then: it finds the one it had, draws nothing anew, and what the

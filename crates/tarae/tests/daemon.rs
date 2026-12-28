@@ -789,6 +789,7 @@ impl Window {
         assert!(answer.contains("result"), "{answer}");
         // Only a console of Windows wants its scrollback left alone.
         assert!(answer.contains(r#""scrollback_stays":false"#), "{answer}");
+        assert!(answer.contains(r#""says_sizes":true"#), "{answer}");
         Window {
             stream,
             seen: Vec::new(),

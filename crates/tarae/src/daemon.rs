@@ -873,8 +873,7 @@ fn attach(
         (true, 0) => crate::session::CLIENT_IMAGES,
         (true, most) => most as usize,
     };
-    let answer =
-        json!({"id": &session.id, "label": session.label(), "scrollback_stays": SCROLLBACK_STAYS});
+    let answer = json!({"id": &session.id, "label": session.label(), "scrollback_stays": SCROLLBACK_STAYS, "says_sizes": true});
     json::write_line(&mut out, &json!({"id": id, "result": answer}))?;
 
     {

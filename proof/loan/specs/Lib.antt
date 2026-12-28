@@ -1,6 +1,6 @@
 -- What a terminal reports by itself, and who follows the output.
 from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from Rattle.loan.types use Button, Csi, Dark, Esc, Loan, Nothing, OldButton, OldX, OldY, Place, Report
+from Rattle.loan.types use Button, Csi, Dark, Esc, Follower, Loan, Nothing, OldButton, OldX, OldY, Place, Report
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], bit_and, cond, eqb, false, leb, ltb, not, take, true, ⊤, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌, ◌⊎◌
 from native.List use get_elem?
@@ -123,15 +123,15 @@ answer None = (true, Nothing)
 abbrev pub judged : Report → List ℕ → Bool × Report
 judged report bytes = answer (run report bytes)
 
-abbrev pub has_client : ℕ → List (ℕ × ⊤) → Bool
+abbrev pub has_client : ℕ → List (ℕ × Follower) → Bool
 has_client _ [] = false
 has_client number (client ∷ rest) = eqb client.0 number || has_client number rest
 
-abbrev pub without : ℕ → List (ℕ × ⊤) → List (ℕ × ⊤)
+abbrev pub without : ℕ → List (ℕ × Follower) → List (ℕ × Follower)
 without _ [] = []
 without number (client ∷ rest) = cond (eqb client.0 number) (without number rest) (client ∷ without number rest)
 
-abbrev pub AllUpTo : ℕ → List (ℕ × ⊤) → Type 0
+abbrev pub AllUpTo : ℕ → List (ℕ × Follower) → Type 0
 AllUpTo _ [] = ⊤
 AllUpTo most (client ∷ rest) = (client.0 ≤ most) × AllUpTo most rest
 

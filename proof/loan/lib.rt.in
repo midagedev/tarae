@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::time::Instant;
 
 mod tarae_vt {
     pub fn dark_report(dark: bool) -> &'static [u8]
@@ -23,10 +24,16 @@ pub mod whose {
     // item tarae/src/loan.rs whose::YOURS
 }
 
+/// The code's own has a list behind a lock as well, of which nothing here speaks.
+#[derive(Default, Drop)]
+pub struct Follower {
+    changed: AtomicBool,
+}
+
 // item tarae/src/loan.rs Loan
 
 impl Loan {
-    pub fn joins(&mut self) -> (u64, Arc<AtomicBool>)
+    pub fn joins(&mut self) -> (u64, Arc<Follower>)
         requires numbered { specs.Numbered self.old }
         requires few { self.old.next < 2 ^ 64 - 1 }
         ensures new { specs.has_client result.0 self.old.clients ≡ false }
