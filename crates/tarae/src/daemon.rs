@@ -608,6 +608,7 @@ impl Daemon {
         if argv.is_empty() {
             return Err(refuse("bad_request", "nothing to run"));
         }
+        let app = app(p)?;
         // A caller on another machine knows neither the folders here nor what an environment here has to say. Without them
         // the program gets this user's home directory, and what this daemon was started with.
         let cwd = match p.get("cwd").and_then(Value::as_str) {
@@ -642,11 +643,8 @@ impl Daemon {
                 .any(|k| e.starts_with(k))
             })
             .collect();
-        env.extend([
-            "TERM=xterm-256color".into(),
-            "COLORTERM=truecolor".into(),
-            "TERM_PROGRAM=tarae".into(),
-        ]);
+        env.extend(["TERM=xterm-256color".into(), "COLORTERM=truecolor".into()]);
+        env.extend(app);
         env.put(format!("TARAE_SESSION={id}").into());
         env.put(format!("TARAE_HOME={}", self.home.display()).into());
         let resume_token = resume::new_token();
@@ -1044,6 +1042,27 @@ fn view(p: &Value) -> View {
         images: p.get("images").and_then(Value::as_bool) == Some(true),
         cell: known((side("cell_width"), side("cell_height"))),
     }
+}
+
+/// `TERM_PROGRAM` and its version: the application that the person sees the program in, if the caller says that it is one
+/// (`app`, `app_version`). What the caller's own environment says is left out, as that is the terminal around the caller.
+fn app(p: &Value) -> Result<Vec<std::ffi::OsString>, Refusal> {
+    let word = |key: &str| match p.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(it)) if !it.is_empty() && !it.chars().any(char::is_control) => {
+            Ok(Some(it.clone()))
+        }
+        _ => Err(refuse("bad_request", format!("{key} is not a name"))),
+    };
+    let (name, version) = (word("app")?, word("app_version")?);
+    let Some(name) = name else {
+        return Ok(vec!["TERM_PROGRAM=tarae".into()]);
+    };
+    let mut all = vec![format!("TERM_PROGRAM={name}").into()];
+    if let Some(version) = version {
+        all.put(format!("TERM_PROGRAM_VERSION={version}").into());
+    }
+    Ok(all)
 }
 
 fn p_session(p: &Value) -> bool {

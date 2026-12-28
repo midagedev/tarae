@@ -134,7 +134,9 @@ program that hears yes sends pictures instead of its text fallback:
   `tarae attach` says nothing, as it doesn't know what the terminal around it can do, so there the answer is no.
 - The name in the answer to `CSI > q` (XTVERSION) goes with that: `yeoul` and its version while pictures work, `tarae` and its
   version otherwise. Some programs show pictures only in terminals that they know by name, and the one that draws them is the
-  client's yeoul. `TERM_PROGRAM` is `tarae` always, as it can't change with who is attached.
+  client's yeoul. `TERM_PROGRAM` is another thing, the application that a person sees the program in. `session.run` takes it as
+  `app` and `app_version`, and without them it is `tarae`. It stays as it was at the start, whoever attaches. One in `env` is left
+  out: that is the terminal around the caller.
 - `CSI 14 t` and `CSI 16 t` are answered once a cell's size is known, by the client that spoke last. `get` has it as `cell`, for a
   guest, whose own cells the program never hears of: it needs this one to lay pictures out as the session does.
 - When everybody has left, what was last true stays so, also for the next daemon, which reads it from the file `view`. So a

@@ -908,6 +908,43 @@ fn what_the_starter_says_holds_for_the_programs_first_question() {
 }
 
 #[test]
+fn a_program_hears_which_application_it_is_in() {
+    use std::io::{BufRead, Write};
+    let home = Home::new();
+    home.ok(&["ls"]);
+    let run = |more: Value| {
+        let stream = std::os::unix::net::UnixStream::connect(home.0.join("daemon.sock")).unwrap();
+        let mut stream = std::io::BufReader::new(stream);
+        let script = "echo \"<$TERM_PROGRAM|${TERM_PROGRAM_VERSION-none}>\"; exec cat";
+        let mut params = serde_json::json!({"argv": ["/bin/sh", "-c", script], "cwd": "/tmp",
+            "env": ["PATH=/usr/bin:/bin", "TERM_PROGRAM=around", "TERM_PROGRAM_VERSION=9"]});
+        let more = more.as_object().unwrap().clone();
+        params.as_object_mut().unwrap().extend(more);
+        let request = serde_json::json!({"id": 1, "method": "run", "params": params});
+        writeln!(stream.get_mut(), "{request}").unwrap();
+        let mut answer = String::new();
+        stream.read_line(&mut answer).unwrap();
+        serde_json::from_str::<Value>(&answer).unwrap()
+    };
+    let hears = |more: Value, what: &str| {
+        let answer = run(more);
+        let id = answer["result"]["id"].as_str().unwrap().to_owned();
+        let screen = home.until(&id, "the name", |s| s.contains('>'));
+        assert!(screen.contains(what), "{screen}");
+    };
+    hears(serde_json::json!({}), "<tarae|none>");
+    hears(
+        serde_json::json!({"app": "Example", "app_version": "1.2"}),
+        "<Example|1.2>",
+    );
+    hears(serde_json::json!({"app": "Example"}), "<Example|none>");
+    for wrong in ["", "a\nb", "a\0b"] {
+        let answer = run(serde_json::json!({ "app": wrong }));
+        assert!(answer.to_string().contains("bad_request"), "{answer}");
+    }
+}
+
+#[test]
 fn the_terminal_has_a_size_in_pixels_and_changes_once() {
     let home = Home::new();
     let python = "import fcntl,termios,struct,signal,time\n\
