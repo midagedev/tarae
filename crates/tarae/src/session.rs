@@ -1035,30 +1035,36 @@ impl Session {
         size: Size,
         by: Option<u64>,
     ) -> io::Result<()> {
-        let is_awaited = loan.waiting.is_some();
-        let left = loan.stays();
-        if left.is_zero() && !is_awaited {
+        // The one that it has needs no wait, and nor does it change after all if another was to come.
+        if loan.stays().is_zero() || self.lock().term.size() == size {
+            loan.waiting = None;
             return self.set_size_now(loan, size, by);
         }
-        loan.waiting = Some((size, by));
-        drop(loan);
         // Whoever waits already takes this one instead.
-        if is_awaited {
+        if loan.waiting.replace((size, by)).is_some() {
             return Ok(());
         }
+        drop(loan);
         let session = Arc::clone(self);
-        let waits = sys::thread("size").spawn(move || {
-            std::thread::sleep(left);
-            let _ = session.set_waiting_size();
-        });
-        waits.map(drop).or_else(|_| self.set_waiting_size())
+        let waits = sys::thread("size").spawn(move || session.set_waiting_size());
+        waits.map(drop).or_else(|_| {
+            self.set_waiting_size();
+            Ok(())
+        })
     }
 
-    fn set_waiting_size(&self) -> io::Result<()> {
-        let mut loan = self.loan();
-        match loan.waiting.take() {
-            Some((size, by)) => self.set_size_now(loan, size, by),
-            None => Ok(()),
+    fn set_waiting_size(&self) {
+        loop {
+            let mut loan = self.loan();
+            let left = loan.stays();
+            if left.is_zero() || loan.waiting.is_none() {
+                if let Some((size, by)) = loan.waiting.take() {
+                    let _ = self.set_size_now(loan, size, by);
+                }
+                return;
+            }
+            drop(loan);
+            std::thread::sleep(left);
         }
     }
 
