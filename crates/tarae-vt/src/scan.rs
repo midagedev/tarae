@@ -11,6 +11,8 @@ use crate::{DefaultColors, Effect, ProgramStatus};
 
 const MAX_TITLE_STACK: usize = 64;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The version of yeoul, which doesn't say it itself. A test holds it to the one in Cargo.lock.
+const YEOUL: &str = "0.1.1";
 
 /// Work that needs the core to have consumed everything up to and including the sequence that asked for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -319,6 +321,11 @@ impl ScanState {
                     1 | 4 => format!("\x1b[?{first};0;{most}S").into_bytes(),
                     _ => format!("\x1b[?{first};3S").into_bytes(),
                 });
+            }
+            // Programs know by the name which pictures a terminal can place, so it is that of the terminal that draws them:
+            // a client with pictures has yeoul too. One without can be any terminal.
+            (b'>', [], b'q') if first == 0 && self.images => {
+                sink.reply(format!("\x1bP>|yeoul {YEOUL}\x1b\\").into_bytes());
             }
             (b'>', [], b'q') if first == 0 => {
                 sink.reply(format!("\x1bP>|tarae {VERSION}\x1b\\").into_bytes());

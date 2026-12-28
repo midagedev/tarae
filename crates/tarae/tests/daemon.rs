@@ -884,7 +884,7 @@ fn what_the_starter_says_holds_for_the_programs_first_question() {
     use std::io::{BufRead, Write};
     let home = Home::new();
     home.ok(&["ls"]);
-    let script = "printf '\\033_Ga=q,i=31,s=1,v=1,f=24;AAAA\\033\\\\\\033[c\\033[16t'; stty raw -echo; exec cat -v";
+    let script = "printf '\\033_Ga=q,i=31,s=1,v=1,f=24;AAAA\\033\\\\\\033[>q\\033[c\\033[16t'; stty raw -echo; exec cat -v";
     let stream = std::os::unix::net::UnixStream::connect(home.0.join("daemon.sock")).unwrap();
     let mut stream = std::io::BufReader::new(stream);
     for id in 1..=10 {
@@ -899,6 +899,7 @@ fn what_the_starter_says_holds_for_the_programs_first_question() {
         let screen = home.until(&session, "the answers", |s| s.contains("9t"));
         assert!(
             screen.contains("Gi=31;OK")
+                && screen.contains("P>|yeoul ")
                 && screen.contains("[?62;4;22c")
                 && screen.contains("[6;19;9t"),
             "{screen}"

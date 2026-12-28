@@ -492,7 +492,8 @@ impl Terminal {
     }
 
     /// Whether programs are told that they can show pictures (kitty's graphics protocol, sixel): in the device
-    /// attributes and by an answer to graphics commands. Not at first. The pictures themselves are kept either way.
+    /// attributes, by an answer to graphics commands, and by the name (XTVERSION), which is then yeoul's and not tarae's. So
+    /// it is for a client that draws with yeoul. Not at first. The pictures themselves are kept either way.
     pub fn set_images(&mut self, images: bool) {
         self.scan.images = images;
     }

@@ -50,6 +50,22 @@ fn only_with_a_client_that_draws_them() {
     assert_eq!(replies(&mut term, &ask, true).len(), 3);
 }
 
+#[test]
+fn the_name_is_that_of_who_draws_them() {
+    let lock = include_str!("../../../Cargo.lock");
+    let (_, yeoul) = lock.split_once("name = \"yeoul\"\nversion = \"").unwrap();
+    let yeoul = format!("^P>|yeoul {}^\\", yeoul.split('"').next().unwrap());
+    let tarae = format!("^P>|tarae {}^\\", env!("CARGO_PKG_VERSION"));
+    let mut term = Terminal::new(80, 24, 0);
+    assert_eq!(replies(&mut term, "\x1b[>q", true), [tarae.as_str()]);
+    term.set_images(true);
+    assert_eq!(replies(&mut term, "\x1b[>q", true), [yeoul.as_str()]);
+    assert_eq!(replies(&mut term, "\x1b[>0q", true), [yeoul.as_str()]);
+    assert!(replies(&mut term, "\x1b[>q", false).is_empty(), "history");
+    term.set_images(false);
+    assert_eq!(replies(&mut term, "\x1b[>q", true), [tarae.as_str()]);
+}
+
 fn client(cols: u16, rows: u16, cell: (u16, u16)) -> Term {
     let mut term = Term::new(cols.into(), rows.into(), 1000);
     term.set_image_limit(64 << 20);
