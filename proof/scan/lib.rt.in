@@ -8,6 +8,7 @@ use std::clone::ExactClone;
 // item tarae-vt/src/scan.rs MAX_TITLE_STACK
 // Cargo gives the real one. No contract speaks of it.
 const VERSION: &str = "0.0.0";
+// item tarae-vt/src/scan.rs YEOUL
 // item tarae-vt/src/status.rs QUERY_REPLY
 
 #[derive(Drop)]
