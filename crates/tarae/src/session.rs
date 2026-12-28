@@ -115,8 +115,8 @@ struct Fed {
 
 struct State {
     term: Terminal,
-    /// As it was before the size was lent, for as long as the program has written nothing since.
-    before: Option<Terminal>,
+    /// As it was before the size was lent, and since when that is, for as long as the program can have missed it.
+    before: Option<(Terminal, Instant)>,
     /// Ring position the terminal has been fed up to.
     pos: u64,
     /// Positions below this were replayed history: nothing in them may be answered.
@@ -514,7 +514,15 @@ impl Session {
         let was_ready = state.term.modes().bracketed_paste;
         let history = state.term.history_len();
         let effects = state.term.feed(bytes, live, now);
-        state.before = None;
+        // What it had begun to write is no sign that it has looked at its size. Only on the alternate screen, as programs there
+        // draw it whole if they did look: a shell draws its line, for as many rows as that had in the other width.
+        let still = state.before.take().filter(|(kept, since)| {
+            kept.modes().alt_screen && since.elapsed() < loan::UNSEEN_AT_MOST
+        });
+        state.before = still.map(|(mut kept, since)| {
+            drop(kept.feed(bytes, false, now));
+            (kept, since)
+        });
         if !state.term.modes().alt_screen {
             let kept = state.term.history_len();
             if kept >= SCROLLBACK_LINES {
@@ -1092,7 +1100,7 @@ impl Session {
         let before = state.term.size();
         match state.before.take() {
             // The program has not even noticed, and won't draw what was cut off.
-            Some(mut kept) if kept.size() == (cols, rows) => {
+            Some((mut kept, _)) if kept.size() == (cols, rows) => {
                 kept.set_images(images);
                 kept.set_cell_size(cell);
                 kept.set_default_colors(colors.unwrap_or_default());
@@ -1100,7 +1108,7 @@ impl Session {
             }
             kept => {
                 if loan.home.is_some() && before != (cols, rows) {
-                    state.before = kept.or_else(|| Some(state.term.clone()));
+                    state.before = kept.or_else(|| Some((state.term.clone(), Instant::now())));
                 }
                 state.term.resize(cols, rows);
             }

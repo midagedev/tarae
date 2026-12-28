@@ -23,6 +23,9 @@ pub const GRACE: Duration = Duration::from_secs(3);
 /// How long a size is there before the next one takes its place.
 pub const STAYS: Duration = Duration::from_millis(150);
 
+/// What a program writes later than this after a new size, it writes knowing it: it has been through its loop.
+pub const UNSEEN_AT_MOST: Duration = Duration::from_millis(50);
+
 pub type Size = (u16, u16);
 
 const FILE: &str = "home-size";

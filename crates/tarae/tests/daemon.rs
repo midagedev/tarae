@@ -2222,16 +2222,17 @@ fn a_size_stays_until_a_busy_program_can_have_seen_it() {
 }
 
 #[test]
-fn a_program_that_writes_nothing_while_the_size_is_lent_has_its_screen_again() {
+fn a_program_that_missed_that_the_size_was_lent_has_its_screen_again() {
     let home = Home::new();
-    let right = "\\033[2;80Hfar right";
-    let id = home.run(&format!(
-        "printf '\\033[?1049h{right}\\033[27;1Hfar below'; sleep 60"
-    ));
+    // It is in the middle of writing when the size changes, and then has other things to do.
+    let id = home.run(
+        r#"trap 'printf "\033[5;5Hlate"; trap : WINCH' WINCH
+        printf '\033[?1049h\033[2;80Hfar right\033[27;1Hfar below'; while :; do sleep 0.01; done"#,
+    );
     let mut window = Window::attach(
         &home,
         &id,
-        parsed(r#"{"cols":100,"rows":28,"history":100}"#),
+        parsed(r#"{"cols":100,"rows":30,"history":100}"#),
     );
     window.sees("far below");
     let guest = r#"{"guest":true,"cols":46,"rows":12,"history":100}"#;
@@ -2240,7 +2241,9 @@ fn a_program_that_writes_nothing_while_the_size_is_lent_has_its_screen_again() {
     assert!(!home.screen(&id).contains("far right"));
     window.frame(5, &[]);
     home.until(&id, "what was cut off", |s| {
-        s.contains("far right") && s.contains("far below")
+        ["far right", "far below", "late"]
+            .iter()
+            .all(|it| s.contains(it))
     });
     drop(phone);
 }
