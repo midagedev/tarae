@@ -145,6 +145,16 @@ fn hex_at(bytes: &[u8], index: usize) -> Option<u32> {
     char::from(*bytes.get(index)?).to_digit(16)
 }
 
+/// The answer to XTVERSION. Programs know by the name which pictures a terminal can place, so with pictures it is that of the
+/// terminal that draws them: such a client has yeoul too. One without can be any terminal.
+fn name_reply(images: bool) -> Vec<u8> {
+    if images {
+        format!("\x1bP>|yeoul {YEOUL}\x1b\\").into_bytes()
+    } else {
+        format!("\x1bP>|tarae {VERSION}\x1b\\").into_bytes()
+    }
+}
+
 /// Where the effects of a token go.
 pub(crate) struct Sink<'a> {
     pub out: &'a mut Vec<Effect>,
@@ -322,14 +332,7 @@ impl ScanState {
                     _ => format!("\x1b[?{first};3S").into_bytes(),
                 });
             }
-            // Programs know by the name which pictures a terminal can place, so it is that of the terminal that draws them:
-            // a client with pictures has yeoul too. One without can be any terminal.
-            (b'>', [], b'q') if first == 0 && self.images => {
-                sink.reply(format!("\x1bP>|yeoul {YEOUL}\x1b\\").into_bytes());
-            }
-            (b'>', [], b'q') if first == 0 => {
-                sink.reply(format!("\x1bP>|tarae {VERSION}\x1b\\").into_bytes());
-            }
+            (b'>', [], b'q') if first == 0 => sink.reply(name_reply(self.images)),
             (b'?', [], b'u') => return Some(Deferred::KittyKeyboard),
             (b'>', [], b'u') => return Some(Deferred::KittyPush),
             // Modes set, saved ones brought back (XTRESTORE), and what comes back with a saved cursor or a soft

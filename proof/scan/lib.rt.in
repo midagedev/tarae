@@ -95,6 +95,9 @@ pub fn dark_report(dark: bool) -> &'static [u8]
 #[derive(Drop)]
 // item tarae-vt/src/scan.rs ScanState
 
+fn name_reply(images: bool) -> Vec<u8>
+// body tarae-vt/src/scan.rs
+
 // item tarae-vt/src/scan.rs Sink
 
 fn text(bytes: &[u8]) -> String
