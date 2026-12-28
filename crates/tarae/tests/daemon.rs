@@ -2221,6 +2221,30 @@ fn a_size_stays_until_a_busy_program_can_have_seen_it() {
     drop(phone);
 }
 
+#[test]
+fn a_program_that_writes_nothing_while_the_size_is_lent_has_its_screen_again() {
+    let home = Home::new();
+    let right = "\\033[2;80Hfar right";
+    let id = home.run(&format!(
+        "printf '\\033[?1049h{right}\\033[27;1Hfar below'; sleep 60"
+    ));
+    let mut window = Window::attach(
+        &home,
+        &id,
+        parsed(r#"{"cols":100,"rows":28,"history":100}"#),
+    );
+    window.sees("far below");
+    let guest = r#"{"guest":true,"cols":46,"rows":12,"history":100}"#;
+    let phone = Window::attach(&home, &id, parsed(guest));
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(!home.screen(&id).contains("far right"));
+    window.frame(5, &[]);
+    home.until(&id, "what was cut off", |s| {
+        s.contains("far right") && s.contains("far below")
+    });
+    drop(phone);
+}
+
 /// The next frame, or nothing if none comes for a while.
 fn next_frame(window: &mut Window) -> Option<(u8, Vec<u8>)> {
     use std::io::Read;

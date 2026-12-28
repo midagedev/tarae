@@ -74,6 +74,7 @@ const MAX_IMAGE_BYTES: usize = 32 << 20;
 /// The size of a cell in pixels while nobody has said it.
 const CELL: (u16, u16) = (10, 20);
 
+#[derive(Clone)]
 pub(crate) struct Core {
     term: Term,
     cell: Option<(u16, u16)>,

@@ -207,6 +207,7 @@ pub struct SnapshotOpts {
 }
 
 /// One terminal: feed it what the program wrote, ask it what a terminal would know.
+#[derive(Clone)]
 pub struct Terminal {
     core: Core,
     tokens: Tokenizer,

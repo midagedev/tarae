@@ -37,6 +37,7 @@ pub(crate) enum Deferred {
 }
 
 /// What the scanner remembers between sequences.
+#[derive(Clone)]
 pub(crate) struct ScanState {
     pub title: String,
     title_stack: Vec<String>,

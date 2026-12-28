@@ -115,6 +115,8 @@ struct Fed {
 
 struct State {
     term: Terminal,
+    /// As it was before the size was lent, for as long as the program has written nothing since.
+    before: Option<Terminal>,
     /// Ring position the terminal has been fed up to.
     pos: u64,
     /// Positions below this were replayed history: nothing in them may be answered.
@@ -316,6 +318,7 @@ impl Session {
             behind: Mutex::default(),
             state: Mutex::new(State {
                 term,
+                before: None,
                 pos,
                 live_from: if fresh { 0 } else { head },
                 output_seq: 0,
@@ -511,6 +514,7 @@ impl Session {
         let was_ready = state.term.modes().bracketed_paste;
         let history = state.term.history_len();
         let effects = state.term.feed(bytes, live, now);
+        state.before = None;
         if !state.term.modes().alt_screen {
             let kept = state.term.history_len();
             if kept >= SCROLLBACK_LINES {
@@ -1073,13 +1077,28 @@ impl Session {
         by: Option<u64>,
     ) -> io::Result<()> {
         let (cols, rows) = (cols.clamp(1, MOST_CELLS), rows.clamp(1, MOST_CELLS));
-        let cell = self.viewers().now.cell;
+        let View { images, cell } = self.viewers().now;
+        let colors = *self.host.colors();
         let all = |cell: u16, count: u16| cell.saturating_mul(count);
         let pixels = cell.map(|(width, height)| (all(width, cols), all(height, rows)));
         self.keeper.resize(cols, rows, pixels)?;
         let mut state = self.lock();
         let before = state.term.size();
-        state.term.resize(cols, rows);
+        match state.before.take() {
+            // The program has not even noticed, and won't draw what was cut off.
+            Some(mut kept) if kept.size() == (cols, rows) => {
+                kept.set_images(images);
+                kept.set_cell_size(cell);
+                kept.set_default_colors(colors.unwrap_or_default());
+                state.term = kept;
+            }
+            kept => {
+                if loan.home.is_some() && before != (cols, rows) {
+                    state.before = kept.or_else(|| Some(state.term.clone()));
+                }
+                state.term.resize(cols, rows);
+            }
+        }
         let size = state.term.size();
         let has_turned = std::mem::take(&mut loan.has_turned);
         // Whoever asked for the size doesn't know of that.

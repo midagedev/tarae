@@ -327,7 +327,8 @@ the rests of that on screen until the next change of size.
 
 A size stays for 150 ms at least, and one that comes earlier waits, the last of several. A guest can come and somebody use the
 window right after, and a program that is busy looks at its size only then: it finds the one it had, draws nothing anew, and what the
-terminal cut off for the guest stays away. A client that attaches with a size gets its first picture when it has it.
+terminal cut off for the guest stays away. One that is busy for longer than that writes nothing meanwhile, so if nothing was
+written since the size was lent, the terminal is put back as it was before. A client that attaches with a size gets its first picture when it has it.
 
 What is left above the screen, measured on a Mac with 200 columns, asking for 10,000 lines (release build of rustc):
 

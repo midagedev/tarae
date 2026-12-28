@@ -63,6 +63,7 @@ enum State {
     OtherString,
 }
 
+#[derive(Clone)]
 pub(crate) struct Tokenizer {
     state: State,
     private: u8,
