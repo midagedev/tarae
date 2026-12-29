@@ -1,10 +1,10 @@
-//! MB/s of `Terminal::feed` on plain text and on dense SGR output.
+//! MB/s of `Terminal::feed` on plain text and on dense SGR output, and how long a snapshot of what that leaves takes.
 //!
 //! `cargo run --release -p tarae-vt --example throughput`
 
 use std::time::Instant;
 
-use tarae_vt::{Terminal, TextOpts};
+use tarae_vt::{SnapshotOpts, Terminal, TextOpts};
 
 const SIZE: usize = 32 << 20;
 
@@ -48,7 +48,23 @@ fn measure(name: &str, data: &[u8]) {
         // Also keeps a compiler that ignores `black_box` from leaving the work out.
         assert!(term.history_len() == 10_000 && !term.text(TextOpts::default()).is_empty());
     }
-    println!("{name:<10} {best:>7.0} MiB/s");
+    let mut term = Terminal::new(120, 40, 10_000);
+    term.feed(data, true, 0);
+    let opts = SnapshotOpts {
+        history_lines: 10_000,
+    };
+    let mut times: Vec<f64> = (0..101)
+        .map(|_| {
+            let start = Instant::now();
+            std::hint::black_box(term.snapshot(opts));
+            start.elapsed().as_secs_f64() * 1000.0
+        })
+        .collect();
+    times.sort_by(f64::total_cmp);
+    println!(
+        "{name:<10} {best:>7.0} MiB/s, a snapshot with 10,000 rows of history {:.2} ms",
+        times[50]
+    );
 }
 
 fn main() {
