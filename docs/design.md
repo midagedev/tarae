@@ -67,6 +67,7 @@ Beside the bytes the mapping carries three small things that make recovery exact
   of the last 2,000, 1,000, 500, 250 or 125 lines above the screen as fit; after a restart those and what came since are
   the scrollback. It starts from the checkpoint before the newest instead if the ring still has all that came after that
   one, with a quarter of the ring to spare, and the size is the same: the same number of lines, and more output after them.
+  Links (OSC 8) come with it, the newest 64 KiB of each screen, or none if there is no room for the lines with them.
   If no checkpoint covers the bytes
   still in the ring, the screen is reported as `unknown` until the program repaints; tarae does not guess.
 - **`answered`**, the position up to which terminal queries have been replied to (see below).
@@ -295,10 +296,11 @@ would be another decision. Whoever sends one has to know that the screen is stil
 
 `attach` answers with a snapshot — the escape sequences that paint the current screen and modes — and then streams from
 the ring position it corresponds to. If it comes with a size, the session is resized before the picture is made.
-Attaching costs the size of the screen, not of the history. A client that falls so far behind that the ring has moved past
-it gets a new snapshot instead of a gap. The client drops the questions a program asks its terminal, because the daemon has
-answered them already; a second answer would arrive as typed text. When the daemon dies the client attaches again through
-the next one.
+Attaching costs the size of the screen, not of the history. The links of a program (OSC 8) are in it, with at most a
+megabyte of targets for each screen, the newest first: a program can put 2 KB on every cell. A client that falls so far
+behind that the ring has moved past it gets a new snapshot instead of a gap. The client drops the questions a program
+asks its terminal, because the daemon has answered them already; a second answer would arrive as typed text. When the
+daemon dies the client attaches again through the next one.
 
 Ctrl-C from a client with more than 64 KiB still to come, or in the middle of a long snapshot, skips the rest: over a line with 50 ms there and back, two megabytes of a flood
 took half a second to pass before one saw that it had stopped. A snapshot of the screen alone goes at once, and one with

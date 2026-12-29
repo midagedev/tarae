@@ -1202,6 +1202,28 @@ fn a_picture_is_there_for_the_next_window() {
 }
 
 #[test]
+fn a_link_is_there_for_the_next_window_also_after_the_daemon() {
+    let home = Home::new();
+    // More than the ring holds comes after the link, so that only a checkpoint has it.
+    let id = home.run(
+        "printf '\\033]8;id=a;https://example.com/a\\033\\\\one\\033]8;;\\033\\\\\\r\\n'; \
+         head -c 5000000 /dev/zero | tr '\\0' '\\r'; echo two; exec cat",
+    );
+    home.until(&id, "the text", |s| s.contains("two"));
+    let link = "\x1b]8;id=a;https://example.com/a\x1b\\one";
+    let mut window = Window::attach(&home, &id, serde_json::json!({}));
+    let seen = window.sees("two");
+    assert!(seen.contains(link), "{seen:?}");
+    // SAFETY: kills the daemon this test started.
+    unsafe { libc::kill(home.daemon_pid(), libc::SIGKILL) };
+    std::thread::sleep(Duration::from_millis(100));
+    home.screen(&id);
+    let mut next = Window::attach(&home, &id, serde_json::json!({}));
+    let seen = next.sees("two");
+    assert!(seen.contains(link), "{seen:?}");
+}
+
+#[test]
 fn an_attached_person_stays_attached_when_the_daemon_is_killed() {
     let home = Home::new();
     let id = home.run("stty -echo; echo up; while read l; do echo \"got $l\"; done");

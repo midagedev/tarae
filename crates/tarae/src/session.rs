@@ -43,6 +43,8 @@ const CHECKPOINT_HISTORY: [usize; 6] = [2_000, 1_000, 500, 250, 125, 0];
 pub const CLIENT_IMAGES: usize = 16 << 20;
 /// The same for a checkpoint, which has half a megabyte for everything.
 const CHECKPOINT_IMAGES: usize = 192 << 10;
+/// And of links, for each screen. They go before any line does.
+const CHECKPOINT_LINKS: usize = 64 << 10;
 
 /// A program that ends this shortly before its session ended because of that, as at a shutdown.
 const LEAVES_WITH_ITS_TERMINAL: Duration = Duration::from_secs(2);
@@ -574,6 +576,8 @@ impl Session {
         let without = CHECKPOINT_HISTORY.into_iter().map(|lines| (lines, 0));
         // Lines and bytes of the last one that was too large.
         let mut refused: Option<(usize, usize)> = None;
+        // A daemon that comes back must still know the program is at a question.
+        let status = state.term.status().replay();
         for (history_lines, images) in with_them.into_iter().chain(without) {
             // Not made only to be refused as well: making one takes milliseconds that the program's output waits.
             let expected = refused.map_or(0, |(lines, bytes)| bytes / lines * history_lines);
@@ -584,9 +588,12 @@ impl Session {
             payload.extend_from_slice(&cols.to_le_bytes());
             payload.extend_from_slice(&rows.to_le_bytes());
             let opts = SnapshotOpts { history_lines };
-            payload.extend_from_slice(&state.term.snapshot_with_images(opts, images));
-            // A daemon that comes back must still know the program is at a question.
-            payload.extend_from_slice(&state.term.status().replay());
+            let left = room.saturating_sub(payload.len() + status.len());
+            let snapshot = state
+                .term
+                .snapshot_within(opts, images, CHECKPOINT_LINKS, left);
+            payload.extend_from_slice(&snapshot);
+            payload.extend_from_slice(&status);
             if self.reader.write_checkpoint(state.pos, &payload).is_ok() {
                 break;
             }
