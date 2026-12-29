@@ -328,6 +328,53 @@ fn a_question_is_told_with_its_words_while_a_background_task_runs() {
 }
 
 #[test]
+fn a_daemon_that_lets_nobody_in_is_not_taken_for_none() {
+    use std::os::unix::fs::PermissionsExt;
+    // Whom root asks, answers.
+    if text(&Command::new("id").arg("-u").output().unwrap().stdout).trim() == "0" {
+        return;
+    }
+    let home = Home::new();
+    let pid = home.daemon_pid();
+    let socket = home.0.join("daemon.sock");
+    let may = |mode: u32| {
+        std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    may(0);
+    for word in ["stop", "info"] {
+        let out = home.cmd(&["daemon", word]);
+        assert_eq!(out.status.code(), Some(64), "{word}");
+        assert_eq!(text(&out.stdout), "", "{word}");
+        assert!(
+            text(&out.stderr).contains("cannot reach the daemon"),
+            "{word}"
+        );
+    }
+    may(0o600);
+    assert_eq!(home.daemon_pid(), pid);
+    home.ok(&["daemon", "stop"]);
+    // Without one there is nothing to stop, and that is well.
+    home.ok(&["daemon", "stop"]);
+    assert_eq!(
+        text(&home.cmd(&["daemon", "info"]).stdout).trim(),
+        "{\"running\":false}"
+    );
+}
+
+#[test]
+fn a_daemon_that_hangs_up_was_not_stopped() {
+    let home = Home::new();
+    std::fs::create_dir_all(&home.0).unwrap();
+    let socket = home.0.join("daemon.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    std::thread::spawn(move || listener.incoming().for_each(drop));
+    let out = home.cmd(&["daemon", "stop"]);
+    assert_eq!(out.status.code(), Some(64), "{}", text(&out.stdout));
+    assert!(text(&out.stderr).contains("cannot reach the daemon"));
+    std::fs::remove_file(&socket).unwrap();
+}
+
+#[test]
 fn a_label_can_change_and_the_next_daemon_knows_it() {
     let home = Home::new();
     let id = home.run("sleep 30");

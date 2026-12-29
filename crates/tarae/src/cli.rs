@@ -155,6 +155,17 @@ impl Whose {
     }
 }
 
+/// The daemon that runs, or `None` without one. One that doesn't let this process in is there all the same.
+fn running() -> Result<Option<Client>, String> {
+    match Client::connect_existing() {
+        Ok(client) => Ok(Some(client)),
+        Err(why) if why.kind() == std::io::ErrorKind::PermissionDenied => {
+            Err(format!("cannot reach the daemon: {why}"))
+        }
+        Err(_) => Ok(None),
+    }
+}
+
 /// Takes `--host NAME` from the front.
 fn host_of(argv: &mut Vec<String>) -> Result<Whose, String> {
     let name = match argv.first().map(String::as_str) {
@@ -210,9 +221,17 @@ fn run(mut argv: Vec<String>) -> Result<ExitCode, String> {
             }
             Some("stop") => {
                 // Nothing to stop is success: the caller wanted no daemon, and there is none.
-                let Ok(mut client) = Client::connect_existing() else {
+                let Some(mut client) = running()? else {
                     return Ok(ExitCode::SUCCESS);
                 };
+                // One that hangs up at a question doesn't take orders from this process, or it is about to end anyway.
+                if let Err(why) = client.call("daemon.info", json!({})) {
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                    return match running()? {
+                        None => Ok(ExitCode::SUCCESS),
+                        Some(_) => Err(format!("cannot reach the daemon: {why}")),
+                    };
+                }
                 return finish(&whose, "daemon.stop", client.call("daemon.stop", json!({})));
             }
             Some("info") => {
@@ -221,7 +240,7 @@ fn run(mut argv: Vec<String>) -> Result<ExitCode, String> {
                     return finish(&whose, "daemon.info", answer);
                 }
                 // Asking whether a daemon runs must not start one.
-                let Ok(mut client) = Client::connect_existing() else {
+                let Some(mut client) = running()? else {
                     println!("{}", json!({"running": false}));
                     return Ok(ExitCode::from(1));
                 };
