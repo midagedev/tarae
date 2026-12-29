@@ -28,6 +28,19 @@ pub fn release_kept() {
     std::alloc::release_kept();
 }
 
+/// The file of this program, also when another one has been put in its place since it began: then it is that one. Linux says that the
+/// old one was deleted, and gives a path that is nowhere.
+pub fn program() -> std::io::Result<std::path::PathBuf> {
+    let own = std::env::current_exe()?;
+    #[cfg(target_os = "linux")]
+    if let Some(path) = own.to_str().and_then(|it| it.strip_suffix(" (deleted)"))
+        && !own.exists()
+    {
+        return Ok(path.into());
+    }
+    Ok(own)
+}
+
 /// A thread that the daemon has for a session or a caller. Windows counts the whole stack as used memory, and Rattle's library
 /// gives each thread 8 MiB. The most that was seen is 450 KiB, for a request nested as deep as `json.rs` allows.
 pub fn thread(name: &str) -> std::thread::Builder {

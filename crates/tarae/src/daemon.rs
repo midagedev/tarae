@@ -1140,7 +1140,7 @@ fn describe(session: &Arc<Session>, processes: &mut Option<Processes>) -> Value 
 fn keeper_program() -> io::Result<PathBuf> {
     match option_env!("TARAE_KEEPER_PROGRAM") {
         Some(path) => Ok(PathBuf::from(path)),
-        None => std::env::current_exe(),
+        None => crate::sys::program(),
     }
 }
 

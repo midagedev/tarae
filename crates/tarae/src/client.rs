@@ -158,7 +158,7 @@ pub fn reach() -> io::Result<UnixStream> {
 fn start_daemon() -> io::Result<()> {
     let program = match PROGRAM.get() {
         Some(it) => it.clone(),
-        None => std::env::current_exe()?,
+        None => crate::sys::program()?,
     };
     // Not waited for on purpose: a second starter loses the lock and exits; the winner runs on.
     start::detached(&program, "daemon")
