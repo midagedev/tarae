@@ -1,5 +1,6 @@
 //! The caller's side of the daemon socket.
 
+use std::ffi::OsString;
 use std::io::{self, BufRead, BufReader, Read};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
@@ -156,12 +157,23 @@ pub fn reach() -> io::Result<UnixStream> {
 /// Starts the daemon as a process of its own: no terminal, no parent to hang up on it, nothing inherited that
 /// would keep a caller's pipe open.
 fn start_daemon() -> io::Result<()> {
+    if is_started_as_daemon(std::env::args_os().skip(1)) {
+        return Err(io::Error::other(
+            "this program was started as the daemon, and has none in it",
+        ));
+    }
     let program = match PROGRAM.get() {
         Some(it) => it.clone(),
         None => crate::sys::program()?,
     };
     // Not waited for on purpose: a second starter loses the lock and exits; the winner runs on.
     start::detached(&program, "daemon")
+}
+
+/// Whether this very process is what `start_daemon` has started. A program that asks for the daemon and doesn't look at its arguments
+/// would start itself again, and that one too, until the system has room for no other process.
+fn is_started_as_daemon(mut arguments: impl Iterator<Item = OsString>) -> bool {
+    arguments.next().is_some_and(|it| it == "daemon") && arguments.next().is_none()
 }
 
 static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
@@ -178,6 +190,13 @@ mod tests {
     use super::*;
     use std::io::Write;
     use std::os::unix::net::UnixListener;
+
+    #[test]
+    fn who_was_started_as_the_daemon_starts_none() {
+        let is = |all: &[&str]| is_started_as_daemon(all.iter().map(OsString::from));
+        assert!(is(&["daemon"]));
+        assert!(!is(&[]) && !is(&["run"]) && !is(&["daemon", "stop"]) && !is(&["read", "daemon"]));
+    }
 
     #[test]
     fn an_answer_that_never_ends_is_given_up() {
