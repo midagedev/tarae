@@ -34,7 +34,7 @@ impl-Writer-kitty_keyboard = record {
 
 abbrev pub impl-Writer-cells {𝓁} : impl-Writer-cells-given {𝓁, _}
 impl-Writer-cells = record {
-  loop-cell = λ now. Draws now.args.self.old.out now.self.old.out × All IsCell now.cell-iterator;
+  loop-col = λ now. Draws now.args.self.old.out now.self.old.out × All IsCell now.col-iterator.source;
 }
 
 -- The text is written up to `at`.

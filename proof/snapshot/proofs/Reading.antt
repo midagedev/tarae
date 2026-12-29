@@ -1,16 +1,16 @@
 -- What a terminal makes of the pieces of a snapshot, one after the other.
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.core.specs.Numbers.Decimal use digit, digits_within, of_natural
 from Rattle.core.specs.Text.Char use is_control
 from Rattle.core.specs.Text.Str use between
 from Rattle.core.specs.Text.Utf8 use AreScalars, Encodes, IsScalar, encode, encode_all
 from Rattle.snapshot.specs use
-    All, At, Command, Draws, Ending, Escape, Ground, IsClean, IsPenned, IsPlain, IsWithoutControls, Lead, Number,
-    Opened, Private, Semicolon, Sequence, Slot, Title, TitleLead, Wrong, adds, are_plain, codes, color, csi, designated, designated_in,
-    designation, goto, keyboards, private_mode, reads, renditions, sgr, step, without_controls
-from Rattle.snapshot.types use Ascii, British, Charset, Color, Default, Indexed, LineDrawing, Pen, Rgb, Writer
+    All, At, Command, Draws, Ending, Escape, Ground, IsClean, IsId, IsLink, IsLinked, IsPenned, IsPlain, Params, IsWithoutControls, Lead, Number,
+    Opened, Private, Semicolon, Sequence, Slot, Title, TitleLead, Wrong, adds, are_in_id, are_plain, codes, color, csi, designated, designated_in,
+    designation, goto, keyboards, link_of, linked, opened, private_mode, reads, renditions, sgr, step, without_controls
+from Rattle.snapshot.types use Ascii, British, Charset, Color, Default, Indexed, LineDrawing, Link, Pen, Rgb, Writer
 from RattleGenerated.Prelude use
-    Bool, List, Some, [], bit_and, cond, drop, eqb, false, inl, inr, ltb, refl, take, true, ◌++◌, ◌∷◌, ◌≡◌
+    Bool, List, None, Option, Some, [], bit_and, cond, drop, eqb, false, inl, inr, length, ltb, refl, take, true, ◌++◌, ◌∷◌, ◌≡◌
 from std.List use append-nil, append_assoc
 from native.List use get_elem?
 from std.Path use ap, subst, sym, ◌∙◌
@@ -158,6 +158,30 @@ a_pen pen =
 pub a_title : (title : List ℕ) → IsPlain title → IsClean (0x1b ∷ 0x5d ∷ 0x32 ∷ 0x3b ∷ (title ++ 0x1b ∷ 0x5c ∷ []))
 a_title title plain = joined Title title (0x1b ∷ 0x5c ∷ []) (plain_title title plain) refl
 
+a_character_of_an_id : (c : ℕ) → IsScalar c → is_control c ≡ false → eqb c 0x3b ≡ false → reads Params (encode c) ≡ Params
+a_character_of_an_id c scalar plain other = grind only (scalar, plain, other)
+
+plain_id : (bytes : List ℕ) → IsId bytes → reads Params bytes ≡ Params
+plain_id bytes (characters, (scalars, is), good) = ap (reads Params) is ∙ all characters scalars good
+  where
+    all : (characters : List ℕ) → AreScalars characters → are_in_id characters ≡ true
+        → reads Params (encode_all characters) ≡ Params
+    all [] _ _ = refl
+    all (c ∷ rest) (scalar, scalars) good =
+        joined Params (encode c) (encode_all rest) (a_character_of_an_id c scalar (grind only good) (grind only good))
+          (all rest scalars (grind only good))
+
+an_opening : (id uri : List ℕ) → IsId id → IsPlain uri → IsClean (opened id uri)
+an_opening id uri good plain =
+    joined Params (cond (eqb (length id) 0) [] [ 0x69, 0x64, 0x3d ]) (id ++ 0x3b ∷ (uri ++ [ 0x1b, 0x5c ]))
+      (key (eqb (length id) 0))
+      (joined Params id (0x3b ∷ (uri ++ [ 0x1b, 0x5c ])) (plain_id id good)
+        (joined Title uri [ 0x1b, 0x5c ] (plain_title uri plain) refl))
+  where
+    key : (none : Bool) → reads Params (cond none [] [ 0x69, 0x64, 0x3d ]) ≡ Params
+    key true = refl
+    key false = refl
+
 -- ---- What was written so far
 
 pub nothing : {text : List ℕ} → Draws text text
@@ -181,6 +205,27 @@ pub penned : {start : List ℕ} (pen : Pen) (before after : Writer) → IsPenned
     → Draws start before.out → Draws start after.out
 penned pen before after (inl (_, is)) earlier = so (ap (λ it. it.out) is) earlier
 penned pen before after (inr (_, is)) earlier = with (sgr pen) (a_pen pen) (ap (λ it. it.out) is) earlier
+
+pub All_at : {A : Type 0} {Holds : A → Type 0} (all : List A) (index : ℕ) (it : A)
+    → get_elem? all index ≡ Some it → All Holds all → Holds it
+All_at [] _ _ is _ = absurd (grind only is)
+All_at {Holds} (first ∷ _) zero it is (holds, _) = subst Holds (grind only is) holds
+All_at (_ ∷ rest) (suc index) it is (_, are) = All_at rest index it is are
+
+pub linked_to : {start : List ℕ} (link : ℕ) (links : List Link) (before after : Writer) → All IsLink links
+    → IsLinked link links before after → Draws start before.out → Draws start after.out
+linked_to link links before after are (inl (_, is)) earlier = so (ap (λ it. it.out) is) earlier
+linked_to link links before after are (inr (_, is)) earlier =
+    with (linked (link_of link links)) (a_link (link_of link links) refl) (ap (λ it. it.out) is) earlier
+  where
+    a_link : (it : Option Link) → link_of link links ≡ it → IsClean (linked it)
+    a_link None _ = refl
+    a_link (Some found) is =
+        let good : IsLink found = by (eqb link 0) is in an_opening found.id found.uri good.0 good.1
+      where
+        by : (none : Bool) → cond none None (get_elem? links (link - 1)) ≡ Some found → IsLink found
+        by true is = absurd (grind only is)
+        by false is = All_at links (link - 1) found is are
 
 pub added : {start : List ℕ} {before after : Writer} (more : List ℕ) → IsClean more → after ≡ adds more before
     → Draws start before.out → Draws start after.out
@@ -206,12 +251,6 @@ pub All_after : {A : Type 0} {Holds : A → Type 0} (count : ℕ) (all : List A)
 All_after zero _ are = are
 All_after (suc _) [] _ = tt
 All_after (suc count) (_ ∷ rest) (_, are) = All_after count rest are
-
-pub All_at : {A : Type 0} {Holds : A → Type 0} (all : List A) (index : ℕ) (it : A)
-    → get_elem? all index ≡ Some it → All Holds all → Holds it
-All_at [] _ _ is _ = absurd (grind only is)
-All_at {Holds} (first ∷ _) zero it is (holds, _) = subst Holds (grind only is) holds
-All_at (_ ∷ rest) (suc index) it is (_, are) = All_at rest index it is are
 
 -- ---- What is taken from the text of a row
 

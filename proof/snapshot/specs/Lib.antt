@@ -5,12 +5,13 @@ from Rattle.core.specs.Text.Char use is_control
 from Rattle.core.specs.Text.Str use IsBoundary
 from Rattle.core.specs.Text.Utf8 use Encodes, encode, encode_all
 from Rattle.snapshot.types use
-    Ascii, Attrs, British, Cell, Charset, Color, Continuation, Default, Indexed, LineDrawing, Pen, Rgb, RowDump,
+    Ascii, Attrs, British, Cell, Charset, Color, Continuation, Default, Indexed, LineDrawing, Link, Pen, Rgb, RowDump,
     ScreenDump, TextRow, Writer
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], bit_and, cond, eqb, false, leb, length, ltb, not, take, true, ⊤, ◌&&◌, ◌++◌, ◌||◌, ◌∷◌,
-    ◌≡◌, ◌≢◌, ◌⊎◌
+    ◌≡◌, ◌≢◌, ◌⊎◌, ◌-◌
 from RattleOwnership.References use RefValue
+from native.List use get_elem?
 
 abbrev pub adds : List ℕ → Writer → Writer
 adds more writer = record writer { out = writer.out ++ more }
@@ -85,6 +86,26 @@ IsPenned pen before after =
     ((pen ≡ before.pen) × (after ≡ before))
     ⊎ ((pen ≢ before.pen) × (after ≡ record before { out = before.out ++ sgr pen; pen = pen }))
 
+-- `OSC 8 ; id=.. ; target ESC \`, without the `id=` if there is no id. Both are empty to end a link.
+abbrev pub opened : (id uri : List ℕ) → List ℕ
+opened id uri =
+    0x1b ∷ 0x5d ∷ 0x38 ∷ 0x3b ∷ (cond (eqb (length id) 0) [] [ 0x69, 0x64, 0x3d ]
+      ++ (id ++ 0x3b ∷ (uri ++ [ 0x1b, 0x5c ])))
+
+abbrev pub linked : Option Link → List ℕ
+linked (Some link) = opened link.id link.uri
+linked None = opened [] []
+
+-- The first link has the number 1, and 0 is for none.
+abbrev pub link_of : ℕ → List Link → Option Link
+link_of number links = cond (eqb number 0) None (get_elem? links (number - 1))
+
+-- Nothing is written for the link that is open.
+abbrev pub IsLinked : ℕ → List Link → (before after : Writer) → Type 0
+IsLinked link links before after =
+    ((link ≡ before.link) × (after ≡ before))
+    ⊎ ((link ≢ before.link) × (after ≡ record before { out = before.out ++ linked (link_of link links); link = link }))
+
 -- ---- What the client's terminal makes of it
 
 -- Where a terminal is in what it reads. It is `Wrong` for good after a control character or a sequence that isn't one of
@@ -101,6 +122,9 @@ pub data At : Type 0 where
   Slot : At
   Number : At
   Semicolon : At
+  Mark : At
+  Params : At
+  ParamsLead : At
   Title : At
   TitleLead : At
   Command : At
@@ -138,8 +162,12 @@ step Private byte =
 -- `CSI`, `>` or not, any of `0123456789:;`, and one of `AGHJXhlmru`. None of these is a query.
 step Sequence byte = in_sequence byte
 step Slot byte = cond (is_among [ 0x30, 0x41, 0x42 ] byte) Ground Wrong
--- `OSC 2 ;`, characters and `ESC \`.
-step Number byte = cond (eqb byte 0x32) Semicolon Wrong
+-- `OSC 2 ;`, characters and `ESC \`: a title. Or `OSC 8 ;`, characters, `;`, characters and `ESC \`: a link.
+step Number byte = cond (eqb byte 0x32) Semicolon (cond (eqb byte 0x38) Mark Wrong)
+step Mark byte = cond (eqb byte 0x3b) Params Wrong
+step Params byte =
+    cond (eqb byte 0x3b) Title (cond (is_low_control byte) Wrong (cond (eqb byte 0xc2) ParamsLead Params))
+step ParamsLead byte = cond (ltb byte 0xa0) Wrong Params
 step Semicolon byte = cond (eqb byte 0x3b) Title Wrong
 step Title byte =
     cond (eqb byte 0x1b) Ending (cond (is_low_control byte) Wrong (cond (eqb byte 0xc2) TitleLead Title))
@@ -178,6 +206,17 @@ are_plain (c ∷ rest) = not (is_control c) && are_plain rest
 abbrev pub IsPlain : List ℕ → Type 0
 IsPlain bytes = (characters : List ℕ) × Encodes characters bytes × (are_plain characters ≡ true)
 
+abbrev pub are_in_id : List ℕ → Bool
+are_in_id [] = true
+are_in_id (c ∷ rest) = not (is_control c) && not (eqb c 0x3b) && are_in_id rest
+
+-- The same without a `;` either, with which the target would begin.
+abbrev pub IsId : List ℕ → Type 0
+IsId bytes = (characters : List ℕ) × Encodes characters bytes × (are_in_id characters ≡ true)
+
+abbrev pub IsLink : Link → Type 0
+IsLink link = IsId link.id × IsPlain link.uri
+
 abbrev pub without_controls : List ℕ → List ℕ
 without_controls [] = []
 without_controls (c ∷ rest) = cond (is_control c) (without_controls rest) (c ∷ without_controls rest)
@@ -195,8 +234,8 @@ StartsWhole [] = ⊤
 StartsWhole (cell ∷ _) = cell.width ≢ Continuation
 
 -- A run ends between two characters, and up to there the text is plain.
-abbrev pub IsRunOf : (text : List ℕ) → (ℕ × Pen) → Type 0
-IsRunOf text (end, _) = IsBoundary text end × IsPlain (take end text)
+abbrev pub IsRunOf : (text : List ℕ) → (ℕ × Pen × ℕ) → Type 0
+IsRunOf text (end, _, _) = IsBoundary text end × IsPlain (take end text)
 
 abbrev pub IsText : TextRow → Type 0
 IsText row = All (IsRunOf row.text) row.runs
@@ -207,10 +246,10 @@ width_of row = elim row.text [ Some text ↦ text.cols | None ↦ length row.cel
 abbrev pub IsRow : RowDump → Type 0
 IsRow row =
     All IsCell row.cells × StartsWhole row.cells × (elim row.text [ Some text ↦ IsText text | None ↦ ⊤ ])
-      × (row.pushed_wide ≡ true → 1 ≤ width_of row)
+      × (row.pushed_wide ≡ true → 1 ≤ width_of row) × length row.links ≤ length row.cells
 
 abbrev pub IsDump : ScreenDump → Type 0
 IsDump dump =
-    All IsRow dump.active.rows
+    All IsRow dump.active.rows × All IsLink dump.links
       × (elim dump.main_under_alt [ Some main ↦ All IsRow main.rows | None ↦ ⊤ ])
       × (elim dump.scroll_region [ Some (top, _) ↦ top + 1 < 2 ^ 16 | None ↦ ⊤ ])

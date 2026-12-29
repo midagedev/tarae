@@ -63,6 +63,9 @@ pub enum Charset {
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 // item tarae-vt/src/cell.rs Pen
 
+#[derive(Drop)]
+// item tarae-vt/src/link.rs Link
+
 /// Stands for the pictures. That what `picture.rs` writes is like this is assumed.
 #[derive(Drop)]
 pub(crate) struct PicturesDump {}
@@ -116,6 +119,9 @@ fn color(out: &mut String, color: Color, foreground: bool)
 fn is_cluster(cell: &Cell) -> bool
 // body tarae-vt/src/snapshot.rs
 
+fn link_at(row: &RowDump, col: usize) -> u16
+// body tarae-vt/src/snapshot.rs
+
 impl Writer {
     fn pen(&mut self, pen: Pen)
         ensures { specs.IsPenned pen self.old self.new }
@@ -146,34 +152,44 @@ impl Writer {
         ensures { self.new ≡ specs.adds (specs.private_mode mode on initially) self.old }
     // body tarae-vt/src/snapshot.rs
 
-    fn cell(&mut self, cell: &Cell)
+    fn link(&mut self, link: u16, links: &[Link])
+        ensures { specs.IsLinked link links.now self.old self.new }
+    // body tarae-vt/src/snapshot.rs
+
+    fn cell(&mut self, cell: &Cell, link: u16, links: &[Link])
         requires { specs.IsCell cell.now }
+        requires { specs.All specs.IsLink links.now }
         ensures { specs.Draws self.old.out self.new.out }
     // body tarae-vt/src/snapshot.rs
 
-    fn cells(&mut self, cells: &[Cell])
-        requires { specs.All specs.IsCell cells.now }
+    fn cells(&mut self, row: &RowDump, end: usize, links: &[Link])
+        requires { specs.All specs.IsCell row.now.cells × end ≤ length row.now.cells }
+        requires { specs.All specs.IsLink links.now }
         ensures { specs.Draws self.old.out self.new.out }
     // body tarae-vt/src/snapshot.rs
 
-    fn row(&mut self, row: &RowDump, end: usize)
-        requires { specs.IsRow row.now }
-        requires { row.now.text ≡ None → end ≤ length row.now.cells }
+    fn row(&mut self, dump: &RowDump, end: usize, links: &[Link])
+        requires { specs.IsRow dump.now }
+        requires { dump.now.text ≡ None → end ≤ length dump.now.cells }
+        requires { specs.All specs.IsLink links.now }
         ensures { specs.Draws self.old.out self.new.out }
     // body tarae-vt/src/snapshot.rs
 
-    fn rows(&mut self, rows: &[RowDump], pictures: &PicturesDump)
+    fn rows(&mut self, rows: &[RowDump], pictures: &PicturesDump, links: &[Link])
         requires { specs.All specs.IsRow rows.now }
+        requires { specs.All specs.IsLink links.now }
         ensures { specs.Draws self.old.out self.new.out }
     // body tarae-vt/src/snapshot.rs
 
-    fn cursor(&mut self, cursor: &CursorDump, rows: &[RowDump], top: u16, autowrap: bool)
+    fn cursor(&mut self, cursor: &CursorDump, rows: &[RowDump], top: u16, autowrap: bool, links: &[Link])
         requires { specs.All specs.IsRow rows.now }
+        requires { specs.All specs.IsLink links.now }
         ensures { specs.Draws self.old.out self.new.out }
     // body tarae-vt/src/snapshot.rs
 
-    fn saved_cursor(&mut self, grid: &GridDump)
+    fn saved_cursor(&mut self, grid: &GridDump, links: &[Link])
         requires { specs.All specs.IsRow grid.now.rows }
+        requires { specs.All specs.IsLink links.now }
         ensures { specs.Draws self.old.out self.new.out }
     // body tarae-vt/src/snapshot.rs
 

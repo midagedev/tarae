@@ -9,28 +9,30 @@ from Rattle.core.specs.Text.Char use is_control
 from Rattle.core.specs.Text.Str use between
 from Rattle.core.specs.Text.Utf8 use IsScalar, encode
 from Rattle.snapshot.crate.needs use
-    build-returns-goal, impl-Writer-cell-returns-goal, impl-Writer-cells-loop-cell-preserved-goal,
+    build-returns-goal, impl-Writer-cell-returns-goal, impl-Writer-cells-loop-col-init-goal,
+    impl-Writer-cells-loop-col-preserved-goal,
     impl-Writer-cursor-cell-requires-goal, impl-Writer-cursor-overflow_sub-start-goal, impl-Writer-cursor-returns-goal,
     impl-Writer-end_saved_cursor-loop-slot-preserved-goal, impl-Writer-end_saved_cursor-returns-goal,
-    impl-Writer-pen-returns-goal, impl-Writer-row-cells-requires-goal, impl-Writer-row-loop-self-init-goal,
+    impl-Writer-link-returns-goal, impl-Writer-pen-returns-goal, impl-Writer-row-cells-requires-goal, impl-Writer-row-loop-self-init-goal,
     impl-Writer-row-loop-self-preserved-goal, impl-Writer-row-loop-to-preserved-goal,
     impl-Writer-rows-loop-index-init-goal, impl-Writer-rows-loop-index-preserved-goal, impl-Writer-saved_cursor-returns-goal,
     without_controls-loop-ch-preserved-goal, without_controls-returns-goal
 from Rattle.snapshot.crate.proofs.Reading use
-    All_after, All_at, All_first, a_character, a_goto, a_mode, a_region, a_title, added, cut_out, joined, kept, moded, nothing,
+    All_after, All_at, All_first, a_character, a_goto, a_mode, a_region, a_title, added, cut_out, joined, kept, linked_to, moded, nothing,
     penned, plain_text, so, some_keyboards, some_sets, then, was, with
 from Rattle.snapshot.crate.proofs.Writing use switched, wrote
 from Rattle.snapshot.specs use
     All, Draws, Escape, Ground, IsCell, IsClean, IsCleanIfAny, IsRow, IsRunOf, IsWithoutControls, Slot, StartsWhole,
-    codes, csi, designated, goto, keyboards, private_mode, reads, renditions
-from Rattle.snapshot.types use Cell, CellWidth, Continuation, RowDump, Writer
+    codes, csi, designated, goto, keyboards, link_of, linked, opened, private_mode, reads, renditions
+from Rattle.snapshot.types use Cell, CellWidth, Continuation, Link, RowDump, Writer
 from std.List use append-nil, append_assoc
 from RattleGenerated.Prelude use
-    List, None, Some, [], cond, drop, eqb, false, inl, inr, length, refl, take, true, ⊤, ℕ, ◌+◌, ◌++◌,
-    ◌-◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+    List, None, Option, Some, usize_bits, [], cond, drop, eqb, false, inl, inr, length, refl, take, true, ⊤, ℕ, ◌+◌, ◌++◌,
+    ◌-◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌<◌, ◌≤◌, ◌⊎◌
 from Prim.Native.Nat use suc, zero
 from Rattle.core.specs.Numbers.Decimal use of_natural
-from native.List use get_elem?
+from RattleOwnership.References use RefValue
+from native.List use get_elem?, get_elem?-eq-none
 from std.Path use ap, subst, sym, ◌∙◌
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc)
@@ -54,6 +56,43 @@ impl-Writer-pen-returns known =
     grind only (out, known.color.ensures.value, known.color-2.ensures.value, known.push.ensures.value,
       known.eq.ensures.value, known.if-eq.is, known.end-self, append_assoc)
 
+-- What was found is the link that the number means: 0 wraps around to a place that no list has.
+pub impl-Writer-link-returns {𝓁} : impl-Writer-link-returns-goal {𝓁}
+impl-Writer-link-returns known =
+    let number = known.args.link in
+    let links = known.args.links.now in
+    let id = known.map_or-id.result.0.now in
+    let uri = known.map_or-id.result.1.now in
+    let here : known.from.result ≡ number = grind only (known.from.ensures.value) in
+    let width : 2 ^ usize_bits ≡ 2 ^ 64 = sym known.target-width ∙ known.wide_words.address_space in
+    let at : (number ≡ 0) ⊎ (known.wrapping_sub.result ≡ number - 1) =
+      grind only (here, known.wrapping_sub.ensures.exact) in
+    let beyond : number ≡ 0 → length links ≤ known.wrapping_sub.result =
+      λ none. grind only (none, here, width, known.wrapping_sub.ensures.value, known.ranges.links-length,
+        known.wide_words.address_space) in
+    let same_as : (it : Option (RefValue Link)) → known.get-link.result ≡ it → linked (link_of number links) ≡ opened id uri =
+      λ it. elim it as (λ k. known.get-link.result ≡ k → linked (link_of number links) ≡ opened id uri) [
+        | Some found ↦ λ got.
+            let there : (known.wrapping_sub.result < length links)
+                × (get_elem? links known.wrapping_sub.result ≡ Some found.now) =
+              grind only (known.get-link.ensures.value, got) in
+            let names : (id ≡ found.now.id) × (uri ≡ found.now.uri) = grind (known.map_or-id.ensures.value, got) in
+            let is : link_of number links ≡ Some found.now = grind only (there, at, beyond) in
+            grind only (is, names)
+        | None ↦ λ got.
+            let past : length links ≤ known.wrapping_sub.result = grind (known.get-link.ensures.value, got) in
+            let none : get_elem? links known.wrapping_sub.result ≡ None = get_elem?-eq-none links past in
+            let is : link_of number links ≡ None = grind only (none, at) in
+            let names : (id ≡ []) × (uri ≡ []) = grind (known.map_or-id.ensures.value, got) in
+            grind only (is, names)
+      ] in
+    let same = same_as known.get-link.result refl in
+    let (bytes, fits, is) = wrote known.write!write_fmt.ensures.shows known.write!write_fmt.ensures.passes in
+    let spelled : bytes ≡ opened id uri = grind (append_assoc, fits, known.write!new.ensures.value,
+      known.write!display.ensures.value, known.write!display-2.ensures.value, known.write!display-3.ensures.value,
+      known.is_empty.ensures.value, known.if-is_empty.branch) in
+    inr (known.if-link-link.is, grind only (known.end-self, is, spelled, same))
+
 pub impl-Writer-cell-returns {𝓁} : impl-Writer-cell-returns-goal {𝓁}
 impl-Writer-cell-returns known =
     let before = known.args.self.old in
@@ -66,20 +105,29 @@ impl-Writer-cell-returns known =
       | inl way ↦ with [ 0 ] refl (way.self-out-is ∙ way.push.ensures.value) one
       | inr way ↦ so way.self-out-is one
     ] in
+    let opened : Draws start known.borrow-link.new.out =
+      linked_to known.args.link known.args.links.now (record clustered { out = known.if-clusters.self-out })
+        known.borrow-link.new known.requires.unnamed-2 known.link.ensures.value two in
     let three : Draws start known.borrow-pen.new.out =
-      penned known.args.cell.now.pen (record clustered { out = known.if-clusters.self-out }) known.borrow-pen.new
-        known.pen.ensures.value two in
+      penned known.args.cell.now.pen known.borrow-link.new known.borrow-pen.new known.pen.ensures.value opened in
     let four : Draws start known.borrow-push-2.new = with (encode known.args.cell.now.ch)
-      (a_character known.args.cell.now.ch (grind only known.ranges.cell-ch-is_char) known.requires.0) known.push-2.ensures.value three in
+      (a_character known.args.cell.now.ch (grind only known.ranges.cell-ch-is_char) known.requires.unnamed-1.0) known.push-2.ensures.value three in
     let five : Draws start known.borrow-push_str.new =
-      with known.args.cell.now.combining (plain_text known.args.cell.now.combining known.requires.1)
+      with known.args.cell.now.combining (plain_text known.args.cell.now.combining known.requires.unnamed-1.1)
         (grind only (known.push_str.ensures.value, known.deref.ensures.value)) four in
     was known.end-self five
 
-pub impl-Writer-cells-loop-cell-preserved {𝓁} : impl-Writer-cells-loop-cell-preserved-goal {𝓁}
-impl-Writer-cells-loop-cell-preserved known =
-    let (drawn, are) = known.loop-cell.invariant in
-    let next : known.loop-cell.cell-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new =
+pub impl-Writer-cells-loop-col-init {𝓁} : impl-Writer-cells-loop-col-init-goal {𝓁}
+impl-Writer-cells-loop-col-init known =
+    let cells = known.args.row.now.cells in
+    let is : known.enumerate.result.source ≡ take known.args.end cells =
+      grind only (known.enumerate.ensures.value, known.iter.ensures.value, known.index.ensures.value, known.deref.ensures.value) in
+    (nothing, subst (All IsCell) (sym is) (All_first known.args.end cells known.requires.unnamed-1.0))
+
+pub impl-Writer-cells-loop-col-preserved {𝓁} : impl-Writer-cells-loop-col-preserved-goal {𝓁}
+impl-Writer-cells-loop-col-preserved known =
+    let (drawn, are) = known.loop-col.invariant in
+    let next : known.loop-col.col-iterator.source ≡ known.in-Some.field-0.1.now ∷ known.borrow-next.new.source =
       grind only (known.next.ensures.value, known.in-Some.is) in
     ((elim known.if-not-eq.branch [
       | inl way ↦ was way.self-is (then way.cell.ensures.value drawn)
@@ -88,9 +136,10 @@ impl-Writer-cells-loop-cell-preserved known =
 
 pub impl-Writer-row-cells-requires {𝓁} : impl-Writer-row-cells-requires-goal {𝓁}
 impl-Writer-row-cells-requires known =
-    let is : known.index.result.now ≡ take known.args.end known.args.row.now.cells =
-      grind only (known.index.ensures.value, known.deref.ensures.value) in
-    subst (All IsCell) (sym is) (All_first known.args.end known.args.row.now.cells known.requires.unnamed-1.0)
+    record {
+      unnamed-1 = (known.requires.unnamed-1.0, known.requires.unnamed-2 (grind only (known.in-None.is)));
+      unnamed-2 = known.requires.unnamed-3;
+    }
 
 pub impl-Writer-row-loop-to-preserved {𝓁} : impl-Writer-row-loop-to-preserved-goal {𝓁}
 impl-Writer-row-loop-to-preserved known =
@@ -107,9 +156,12 @@ impl-Writer-row-loop-to-preserved known =
           let one : Draws known.args.self.old.out clustered.out =
             with (private_mode 2027 false known.loop-to.self.clusters) (a_mode 2027 false known.loop-to.self.clusters)
               (ap (λ it. it.out) way.grapheme_clusters.ensures.value) drawn in
-          let two = penned run.1 clustered way.borrow-pen.new way.pen.ensures.value one in
-          let piece : way.index-then-to-at.result.now ≡ between text known.loop-to.at run.0 =
-            grind only (way.index-then-to-at.ensures.value, way.deref-then-to-at.ensures.value) in
+          let opened : Draws known.args.self.old.out way.borrow-link.new.out =
+            linked_to run.2 known.args.links.now clustered way.borrow-link.new known.requires.unnamed-3
+              way.link.ensures.value one in
+          let two = penned run.1 way.borrow-link.new way.borrow-pen.new way.pen.ensures.value opened in
+          let piece : way.index.result.now ≡ between text known.loop-to.at run.0 =
+            grind only (way.index.ensures.value, way.deref.ensures.value) in
           let three : Draws known.args.self.old.out way.borrow-push_str.new =
             with (between text known.loop-to.at run.0)
               (cut_out text known.loop-to.at run.0 (omega only way.if-to-at.is) clean whole)
@@ -125,7 +177,11 @@ impl-Writer-row-loop-self-init known =
     let one : Draws known.args.self.old.out clustered.out =
       with (private_mode 2027 false known.loop-to.self.clusters) (a_mode 2027 false known.loop-to.self.clusters)
         (ap (λ it. it.out) known.grapheme_clusters-then-end-used.ensures.value) known.loop-to.invariant.0 in
-    penned known.default.result clustered known.borrow-pen-then-end-used.new known.pen-then-end-used.ensures.value one
+    let closed : Draws known.args.self.old.out known.borrow-link-then-end-used.new.out =
+      linked_to 0 known.args.links.now clustered known.borrow-link-then-end-used.new known.requires.unnamed-3
+        known.link-then-end-used.ensures.value one in
+    penned known.default.result known.borrow-link-then-end-used.new known.borrow-pen-then-end-used.new
+      known.pen-then-end-used.ensures.value closed
 
 pub impl-Writer-row-loop-self-preserved {𝓁} : impl-Writer-row-loop-self-preserved-goal {𝓁}
 impl-Writer-row-loop-self-preserved known = with [ 0x20 ] refl known.push.ensures.value known.loop-self.invariant
@@ -212,7 +268,7 @@ impl-Writer-cursor-overflow_sub-start known =
     let hidden = known.len.result - known.args.self.old.screen_rows in
     let good : IsRow row = row_of known.args.rows.now known.index-visible.result.now hidden known.from.result row
       (grind only (known.index-visible.ensures.value, known.saturating_sub.ensures.value))
-      (grind only (known.get.ensures.value, known.in-Some.is)) known.requires in
+      (grind only (known.get.ensures.value, known.in-Some.is)) known.requires.unnamed-1 in
     let col = known.from-2.result in
     let cell = known.element-value.value in
     let here : get_elem? row.cells col ≡ Some cell = grind only (known.element-value.is, known.deref.ensures.value) in
@@ -227,9 +283,12 @@ impl-Writer-cursor-cell-requires known =
     let hidden = known.len.result - known.args.self.old.screen_rows in
     let good : IsRow row = row_of known.args.rows.now known.index-visible.result.now hidden known.from.result row
       (grind only (known.index-visible.ensures.value, known.saturating_sub.ensures.value))
-      (grind only (known.get.ensures.value, known.in-Some.is)) known.requires in
-    All_at row.cells known.start.result known.element-value-2.value
-      (grind only (known.element-value-2.is, known.deref-else-wrapped.ensures.value)) good.0
+      (grind only (known.get.ensures.value, known.in-Some.is)) known.requires.unnamed-1 in
+    record {
+      unnamed-1 = All_at row.cells known.start.result known.element-value-2.value
+        (grind only (known.element-value-2.is, known.deref-else-wrapped.ensures.value)) good.0;
+      unnamed-2 = known.requires.unnamed-2;
+    }
 
 pub impl-Writer-cursor-returns {𝓁} : impl-Writer-cursor-returns-goal {𝓁}
 impl-Writer-cursor-returns known =
@@ -255,7 +314,10 @@ impl-Writer-cursor-returns known =
       ])
       | inr way ↦ was way.self-is (added (goto line col) (a_goto line col) way.goto-else-get.ensures.value nothing)
     ] in
-    penned known.args.cursor.now.pen known.after-match-get.self known.args.self.new known.pen.ensures.value placed
+    let coloured : Draws start known.borrow-pen.new.out =
+      penned known.args.cursor.now.pen known.after-match-get.self known.borrow-pen.new known.pen.ensures.value placed in
+    linked_to known.args.cursor.now.link known.args.links.now known.borrow-pen.new known.args.self.new
+      known.requires.unnamed-2 known.link.ensures.value coloured
 
 -- ---- The rows
 
@@ -268,7 +330,7 @@ impl-Writer-rows-loop-index-init known =
       with (csi (0x48 ∷ csi [ 0x4a ])) refl known.push_str.ensures.value one in
     let three : Draws start known.borrow-push_str-2.new =
       with known.send.result.now known.send.ensures.value known.push_str-2.ensures.value two in
-    (three, grind only (known.enumerate.ensures.value, known.iter.ensures.value, known.requires),
+    (three, grind only (known.enumerate.ensures.value, known.iter.ensures.value, known.requires.unnamed-1),
       grind only (known.enumerate.ensures.value, known.iter.ensures.value))
 
 pub impl-Writer-rows-loop-index-preserved {𝓁} : impl-Writer-rows-loop-index-preserved-goal {𝓁}
@@ -281,11 +343,14 @@ impl-Writer-rows-loop-index-preserved known =
             let one : Draws start way.borrow-pen-then-pushed_wide.new.out =
               penned way.map_or-pen.result known.loop-index.self way.borrow-pen-then-pushed_wide.new
                 way.pen-then-pushed_wide.ensures.value drawn in
+            let opened : Draws start way.borrow-link.new.out =
+              linked_to way.link_at.result known.args.links.now way.borrow-pen-then-pushed_wide.new way.borrow-link.new
+                known.requires.unnamed-2 way.link.ensures.value one in
             let two : Draws start way.borrow-push_str-then-pushed_wide.new =
-              with (encode 0x3000 ++ [ 0x0d ]) refl way.push_str-then-pushed_wide.ensures.value one in
+              with (encode 0x3000 ++ [ 0x0d ]) refl way.push_str-then-pushed_wide.ensures.value opened in
             let three : Draws start way.borrow-pen-then-pushed_wide-2.new.out =
               penned way.default-then-pushed_wide.result
-                (record way.borrow-pen-then-pushed_wide.new { out = way.borrow-push_str-then-pushed_wide.new })
+                (record way.borrow-link.new { out = way.borrow-push_str-then-pushed_wide.new })
                 way.borrow-pen-then-pushed_wide-2.new way.pen-then-pushed_wide-2.ensures.value two in
             let four : Draws start way.borrow-push_str-then-pushed_wide-2.new =
               with (csi [ 0x32, 0x58 ]) refl way.push_str-then-pushed_wide-2.ensures.value three in
@@ -321,11 +386,11 @@ impl-Writer-rows-loop-index-preserved known =
 
 -- ---- All of it
 
--- `CSI ?1049l`, `0m`, `r`, `?6l`, `?7h`, `4l`, `20l`, SI and `ESC ( B`.
+-- `CSI ?1049l`, `0m`, `OSC 8 ;;`, `r`, `?6l`, `?7h`, `4l`, `20l`, SI and `ESC ( B`.
 abbrev opening : List ℕ
 opening =
-    csi ([ 0x3f, 0x31, 0x30, 0x34, 0x39, 0x6c ] ++ csi (0x30 ∷ 0x6d ∷ csi (0x72 ∷ csi (0x3f ∷ 0x36 ∷ 0x6c
-      ∷ csi (0x3f ∷ 0x37 ∷ 0x68 ∷ csi (0x34 ∷ 0x6c ∷ csi (0x32 ∷ 0x30 ∷ 0x6c ∷ [ 0x0f, 0x1b, 0x28, 0x42 ])))))))
+    csi ([ 0x3f, 0x31, 0x30, 0x34, 0x39, 0x6c ] ++ csi (0x30 ∷ 0x6d ∷ (opened [] [] ++ csi (0x72 ∷ csi (0x3f ∷ 0x36 ∷ 0x6c
+      ∷ csi (0x3f ∷ 0x37 ∷ 0x68 ∷ csi (0x34 ∷ 0x6c ∷ csi (0x32 ∷ 0x30 ∷ 0x6c ∷ [ 0x0f, 0x1b, 0x28, 0x42 ]))))))))
 
 pub build-returns {𝓁} : build-returns-goal {𝓁}
 build-returns known =
