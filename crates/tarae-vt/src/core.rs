@@ -3,6 +3,7 @@
 use yeoul::{Attrs, Charset, Cursor, Event, Grid, Row, Term, char_width};
 
 use crate::cell::{Cell, Pen};
+use crate::link::{self, Link, Links};
 use crate::picture::PicturesDump;
 use crate::{Modes, MouseMode};
 
@@ -10,6 +11,8 @@ use crate::{Modes, MouseMode};
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RowDump {
     pub cells: Vec<Cell>,
+    /// Which link each of `cells` has, from 1, or 0 for none. It ends with the last that has one.
+    pub links: Vec<u16>,
     pub wrapped: bool,
     /// The last cell is empty because the wide character that came next did not fit and went to the next row.
     pub pushed_wide: bool,
@@ -25,8 +28,8 @@ pub(crate) struct TextRow {
     /// The columns that `text` takes. The ones after it are blank.
     pub used: usize,
     pub cols: usize,
-    /// Up to which byte of `text`, and with which pen.
-    pub runs: Vec<(usize, Pen)>,
+    /// Up to which byte of `text`, with which pen and which link.
+    pub runs: Vec<(usize, Pen, u16)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +39,8 @@ pub(crate) struct CursorDump {
     /// It sits on the last column and the next printed character wraps first.
     pub pending_wrap: bool,
     pub pen: Pen,
+    /// The link that is open, or 0.
+    pub link: u16,
     /// What is designated as G0–G3.
     pub charsets: [Charset; 4],
 }
@@ -67,6 +72,8 @@ pub(crate) struct ScreenDump {
     pub kitty_stack_hidden: Vec<u8>,
     /// Mode 2027: characters that belong together share a cell.
     pub grapheme_clusters: bool,
+    /// What the numbers of links in both grids mean: the first of these is 1.
+    pub links: Vec<Link>,
 }
 
 /// The most bytes of pictures that a session keeps.
@@ -103,7 +110,7 @@ fn stands_alone(ch: char) -> bool {
 }
 
 /// `row` as text, unless there is something in it that text doesn't tell.
-fn text_row(row: Row<'_>, cols: usize) -> Option<TextRow> {
+fn text_row(row: Row<'_>, cols: usize, links: &mut Links<'_>) -> Option<TextRow> {
     if row.is_wide_pushed() {
         return None;
     }
@@ -116,7 +123,7 @@ fn text_row(row: Row<'_>, cols: usize) -> Option<TextRow> {
     // How far the loop is, in bytes and in columns.
     let (mut at, mut col) = (0, 0);
     for (range, core) in row.runs() {
-        let pen = pen(core);
+        let (pen, link) = (pen(core), links.number(core.link));
         if ascii {
             col = col.max(range.end.min(text.len()));
             at = at.max(col);
@@ -129,18 +136,18 @@ fn text_row(row: Row<'_>, cols: usize) -> Option<TextRow> {
                 col += char_width(ch);
             }
         }
-        if col < range.end && pen != Pen::default() {
-            // Blanks with a colour of their own, after the last character. Perhaps there are plain ones before them.
+        if col < range.end && (pen != Pen::default() || link != 0) {
+            // Blanks with a colour or a link of their own, after the last character. Perhaps there are plain ones before them.
             if col < range.start {
                 text.extend(std::iter::repeat_n(' ', range.start - col));
-                runs.push((text.len(), Pen::default()));
+                runs.push((text.len(), Pen::default(), 0));
                 col = range.start;
             }
             text.extend(std::iter::repeat_n(' ', range.end - col));
             at = text.len();
             col = range.end;
         }
-        runs.push((at, pen));
+        runs.push((at, pen, link));
     }
     Some(TextRow {
         text,
@@ -150,29 +157,42 @@ fn text_row(row: Row<'_>, cols: usize) -> Option<TextRow> {
     })
 }
 
-fn row_dump(row: Row<'_>) -> RowDump {
+fn cells(row: Row<'_>) -> Vec<Cell> {
+    row.cells()
+        .map(|cell| Cell {
+            ch: cell.ch,
+            combining: cell.marks().collect(),
+            pen: pen(cell.pen()),
+            width: cell.width,
+        })
+        .collect()
+}
+
+fn row_dump(row: Row<'_>, links: &mut Links<'_>) -> RowDump {
+    let mut linked = Vec::new();
+    for (range, core) in row.runs() {
+        let link = links.number(core.link);
+        if link != 0 {
+            linked.resize(range.start, 0);
+            linked.resize(range.end, link);
+        }
+    }
     RowDump {
-        cells: row
-            .cells()
-            .map(|cell| Cell {
-                ch: cell.ch,
-                combining: cell.marks().collect(),
-                pen: pen(cell.pen()),
-                width: cell.width,
-            })
-            .collect(),
+        cells: cells(row),
+        links: linked,
         wrapped: row.is_wrapped(),
         pushed_wide: row.is_wide_pushed(),
         text: None,
     }
 }
 
-fn cursor_dump(cursor: &Cursor) -> CursorDump {
+fn cursor_dump(cursor: &Cursor, links: &mut Links<'_>) -> CursorDump {
     CursorDump {
         row: clamp(cursor.row),
         col: clamp(cursor.col),
         pending_wrap: cursor.pending_wrap,
         pen: pen(cursor.pen),
+        link: links.number(cursor.pen.link),
         charsets: cursor.charsets,
     }
 }
@@ -280,8 +300,26 @@ impl Core {
         self.term.row(line)
     }
 
-    pub(crate) fn row_dump(&self, line: isize) -> Option<RowDump> {
-        self.row(line).map(row_dump)
+    pub(crate) fn cells(&self, line: isize) -> Option<Vec<Cell>> {
+        self.row(line).map(cells)
+    }
+
+    /// The link of a cell: the number that all cells of the same link have for now, its `id` and its target.
+    pub(crate) fn link(&self, line: isize, col: usize) -> Option<(u16, &str, &str)> {
+        let id = self.row(line)?.cells().nth(col)?.pen().link;
+        let link = self.term.hyperlink(id)?;
+        Some((id.number(), &link.id, &link.uri))
+    }
+
+    /// For a test that takes rows by themselves.
+    #[cfg(test)]
+    pub(crate) fn links(&self) -> Links<'_> {
+        Links::new(&self.term, true)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn row_dump(&self, line: isize, links: &mut Links<'_>) -> Option<RowDump> {
+        self.row(line).map(|row| row_dump(row, links))
     }
 
     /// How many entries the kitty keyboard stack of the active screen holds.
@@ -289,32 +327,40 @@ impl Core {
         self.term.grid().kitty_stack().len()
     }
 
-    fn grid_dump(&self, grid: &Grid, history_lines: usize, image_bytes: usize) -> GridDump {
+    fn grid_dump(
+        &self,
+        grid: &Grid,
+        history_lines: usize,
+        image_bytes: usize,
+        links: &mut Links<'_>,
+        link_bytes: usize,
+    ) -> GridDump {
         let history = grid.history_len().min(history_lines);
         let first = 0isize.saturating_sub_unsigned(history);
         let end = 0isize.saturating_add_unsigned(self.term.rows());
         let (width, height) = self.cell.unwrap_or(CELL);
+        let mut rows: Vec<RowDump> = (first..end)
+            .filter_map(|line| Some((line, grid.row(line)?)))
+            .map(|(line, row)| {
+                // The cursor may be in one that is on the screen, and that takes cells.
+                let text = (line < 0)
+                    .then(|| text_row(row, self.term.cols(), links))
+                    .flatten();
+                match text {
+                    Some(text) => RowDump {
+                        wrapped: row.is_wrapped(),
+                        text: Some(text),
+                        ..RowDump::default()
+                    },
+                    None => row_dump(row, links),
+                }
+            })
+            .collect();
+        link::limit(&mut rows, &links.found, link_bytes);
         GridDump {
-            rows: (first..end)
-                .filter_map(|line| Some((line, grid.row(line)?)))
-                .map(|(line, row)| {
-                    // The cursor may be in one that is on the screen, and that takes cells.
-                    let text = (line < 0)
-                        .then(|| text_row(row, self.term.cols()))
-                        .flatten();
-                    match text {
-                        Some(text) => RowDump {
-                            cells: Vec::new(),
-                            wrapped: row.is_wrapped(),
-                            pushed_wide: false,
-                            text: Some(text),
-                        },
-                        None => row_dump(row),
-                    }
-                })
-                .collect(),
-            cursor: cursor_dump(grid.cursor()),
-            saved_cursor: cursor_dump(grid.saved_cursor()),
+            rows,
+            cursor: cursor_dump(grid.cursor(), links),
+            saved_cursor: cursor_dump(grid.saved_cursor(), links),
             saved_origin: grid.saved_origin(),
             pictures: PicturesDump::new(
                 grid,
@@ -327,21 +373,31 @@ impl Core {
         }
     }
 
-    /// Both grids, with up to `history_lines` of scrollback for the main one and `image_bytes` of pictures for each.
-    pub(crate) fn dump(&self, history_lines: usize, image_bytes: usize) -> ScreenDump {
+    /// Both grids, with up to `history_lines` of scrollback for the main one, and `image_bytes` of pictures and
+    /// `link_bytes` of links for each.
+    pub(crate) fn dump(
+        &self,
+        history_lines: usize,
+        image_bytes: usize,
+        link_bytes: usize,
+    ) -> ScreenDump {
+        let mut links = Links::new(&self.term, link_bytes > 0);
+        let mut dump =
+            |grid| self.grid_dump(grid, history_lines, image_bytes, &mut links, link_bytes);
         let (main, alt) = (self.term.main_grid(), self.term.alt_grid());
         let on_alt = self.term.modes().alt_screen;
         let (shown, hidden) = if on_alt { (alt, main) } else { (main, alt) };
         let (top, bottom) = self.term.scroll_region();
         ScreenDump {
             screen_rows: self.term.rows(),
-            main_under_alt: on_alt.then(|| self.grid_dump(main, history_lines, image_bytes)),
-            active: self.grid_dump(shown, history_lines, image_bytes),
+            main_under_alt: on_alt.then(|| dump(main)),
+            active: dump(shown),
             scroll_region: (top > 0 || bottom < self.term.rows())
                 .then_some((clamp(top), clamp(bottom))),
             kitty_stack: shown.kitty_stack().to_vec(),
             kitty_stack_hidden: hidden.kitty_stack().to_vec(),
             grapheme_clusters: self.term.modes().grapheme_clusters,
+            links: links.found,
         }
     }
 }

@@ -24,6 +24,7 @@
 
 mod cell;
 mod core;
+mod link;
 pub mod lists;
 mod picture;
 mod scan;
@@ -219,6 +220,9 @@ pub struct Terminal {
     last_output_ms: Option<u64>,
 }
 
+/// The most bytes of links that a snapshot has for each screen, unless it is asked for fewer.
+const MAX_LINK_BYTES: usize = 1 << 20;
+
 /// How many entries the kitty keyboard stack holds; a push beyond is ignored. (kitty itself keeps 8.)
 const MAX_KITTY_STACK: usize = 64;
 
@@ -398,10 +402,14 @@ impl Terminal {
     /// The cells of a visible row, `cols` of them. Empty for a row that does not exist.
     #[must_use]
     pub fn row(&self, row: u16) -> Vec<Cell> {
-        match self.core.row_dump(row as isize) {
-            Some(row) => row.cells,
-            None => Vec::new(),
-        }
+        self.core.cells(row as isize).unwrap_or_default()
+    }
+
+    /// The link (OSC 8) of a cell of the active screen, of which `-1` is the newest row of the scrollback: a number that
+    /// all cells of the link have until more is fed, its `id`, which may be empty, and its target.
+    #[must_use]
+    pub fn link(&self, row: isize, col: usize) -> Option<(u16, &str, &str)> {
+        self.core.link(row, col)
     }
 
     /// Whether a visible row soft-wraps into the next one.
@@ -514,7 +522,8 @@ impl Terminal {
     /// marks and grapheme clusters, which rows soft-wrap, which screen is active — and, under an active alternate
     /// screen, the main screen that returns when the program leaves it — the cursor position, its pending wrap and
     /// visibility, the pen, the saved cursor, the scrolling region, the modes in [`Modes`], the kitty keyboard
-    /// stack, the line-drawing and British designations and the title; with `history_lines`, also that much
+    /// stack, the line-drawing and British designations, the title and hyperlinks (OSC 8), also the one that is open at
+    /// the cursor or the saved cursor; with `history_lines`, also that much
     /// scrollback. Bytes the program writes afterwards therefore land as they would have: a snapshot plus the
     /// stream from its position is a checkpoint.
     ///
@@ -522,7 +531,11 @@ impl Terminal {
     /// * tab stops set with `ESC H` (the default every-8 stops are assumed), and which of G0–G3 is shifted in;
     /// * the title stack (the current title is), modes put aside with XTSAVE, and the character `CSI b` would
     ///   repeat;
-    /// * hyperlinks (OSC 8), underline colour (SGR 58), cursor shape, palette changes (OSC 4/104), protection from
+    /// * that pieces of a hyperlink are one, if it has no `id` and there is something else between them. What is printed
+    ///   next into a link that is open is such a piece too if the saved cursor is not in that link, and so is the last
+    ///   cell of a row while a cursor is about to wrap there;
+    /// * hyperlinks above the last ones, with their targets a megabyte for each screen, and any with a control character;
+    /// * underline colour (SGR 58), cursor shape, palette changes (OSC 4/104), protection from
     ///   selective erase (DECSCA);
     /// * left and right margins (DECSLRM), which tarae does not say it has;
     /// * the alternate screen's saved cursor while the main screen is active, and what `CSI ? 47 h` would find on
@@ -553,11 +566,28 @@ impl Terminal {
     /// the pixel, a piece of a scaled one that something else has overwritten a part of.
     #[must_use]
     pub fn snapshot_with_images(&self, opts: SnapshotOpts, image_bytes: usize) -> Vec<u8> {
-        snapshot::build(
-            &self.core.dump(opts.history_lines, image_bytes),
-            &self.modes(),
-            &self.scan.title,
-        )
+        self.snapshot_within(opts, image_bytes, MAX_LINK_BYTES, usize::MAX)
+    }
+
+    /// The same for a place with room for `room` bytes: with at most `link_bytes` of hyperlinks for each screen, and with
+    /// none if there is no room for the rest with them. It can still be larger without.
+    #[must_use]
+    pub fn snapshot_within(
+        &self,
+        opts: SnapshotOpts,
+        image_bytes: usize,
+        link_bytes: usize,
+        room: usize,
+    ) -> Vec<u8> {
+        let mut link_bytes = link_bytes;
+        loop {
+            let dump = self.core.dump(opts.history_lines, image_bytes, link_bytes);
+            let bytes = snapshot::build(&dump, &self.modes(), &self.scan.title);
+            if bytes.len() <= room || dump.links.is_empty() {
+                return bytes;
+            }
+            link_bytes = 0;
+        }
     }
 }
 

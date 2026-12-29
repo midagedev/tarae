@@ -27,6 +27,8 @@ pub fn config(cases: u32) -> ProptestConfig {
 pub struct View {
     pub size: (u16, u16),
     pub rows: Vec<Vec<Cell>>,
+    /// The `id` and the target of the link that each cell has.
+    pub links: Vec<Vec<Option<(String, String)>>>,
     /// The soft-wrap mark of every row.
     pub wrapped: Vec<bool>,
     pub cursor: (u16, u16),
@@ -34,11 +36,60 @@ pub struct View {
     pub title: String,
 }
 
+/// The links of all cells, with `history` rows of the scrollback: the `id`, the target, and whether it is the same link as
+/// that of the cell before. That one can be in the row above.
+pub fn links(term: &Terminal, history: usize) -> Vec<Option<(String, String, bool)>> {
+    let (cols, rows) = term.size();
+    let first = -(term.history_len().min(history) as isize);
+    let mut before = None;
+    (first..rows as isize)
+        .flat_map(|row| (0..usize::from(cols)).map(move |col| (row, col)))
+        .map(|(row, col)| {
+            let link = term.link(row, col);
+            let number = link.map(|link| link.0);
+            let goes_on = number == std::mem::replace(&mut before, number);
+            link.map(|(_, id, uri)| (id.to_owned(), uri.to_owned(), goes_on))
+        })
+        .collect()
+}
+
+/// That the copy has the links of the original, as [`links`] gives them. A cell that is painted once more for a cursor that
+/// is about to wrap may be in a link of its own; there are two cursors. Links that were two are never one.
+pub fn assert_links(
+    original: &Terminal,
+    copy: &Terminal,
+    history: usize,
+    what: &str,
+) -> Result<(), TestCaseError> {
+    let (mut left, right) = (links(original, history), links(copy, history));
+    let mut cut = 0;
+    for (left, right) in left.iter_mut().zip(&right) {
+        if let (Some(left), Some(right)) = (left, right)
+            && left.2
+            && !right.2
+        {
+            left.2 = false;
+            cut += 1;
+        }
+    }
+    prop_assert_eq!(left, right, "links, from snapshot {}", what);
+    // Before the cell and after it.
+    prop_assert!(cut <= 4, "{} links were cut, from snapshot {}", cut, what);
+    Ok(())
+}
+
 pub fn view(term: &Terminal) -> View {
-    let (_, rows) = term.size();
+    let (cols, rows) = term.size();
+    let link = |row: u16, col| {
+        let link = term.link(row as isize, col);
+        link.map(|(_, id, uri)| (id.to_owned(), uri.to_owned()))
+    };
     View {
         size: term.size(),
         rows: (0..rows).map(|row| term.row(row)).collect(),
+        links: (0..rows)
+            .map(|row| (0..usize::from(cols)).map(|col| link(row, col)).collect())
+            .collect(),
         wrapped: (0..rows).map(|row| term.row_wrapped(row)).collect(),
         cursor: term.cursor(),
         modes: term.modes(),
@@ -164,6 +215,19 @@ fn sgr() -> impl Strategy<Value = Vec<u8>> {
         .prop_map(|codes| format!("\x1b[{}m", codes.join(";")).into_bytes())
 }
 
+fn link() -> impl Strategy<Value = Vec<u8>> {
+    let id = prop::sample::select(vec!["", "", "id=1", "id=2", "x=y:id=1"]);
+    let uri = prop::sample::select(vec![
+        "https://example.com/a",
+        "https://example.com/b?c;d:e",
+        "file:///한",
+    ]);
+    prop_oneof![
+        3 => (id, uri).prop_map(|(id, uri)| format!("\x1b]8;{id};{uri}\x1b\\").into_bytes()),
+        2 => Just(b"\x1b]8;;\x07".to_vec()),
+    ]
+}
+
 fn csi(final_byte: &'static str) -> impl Strategy<Value = Vec<u8>> {
     prop_oneof![Just(String::new()), (0u16..30).prop_map(|n| n.to_string())]
         .prop_map(move |n| format!("\x1b[{n}{final_byte}").into_bytes())
@@ -208,6 +272,7 @@ pub fn step(rows_floor: u16) -> impl Strategy<Value = Vec<u8>> {
     prop_oneof![
         10 => text(),
         5 => sgr(),
+        3 => link(),
         5 => movement(),
         3 => edit(),
         3 => state(rows_floor),
