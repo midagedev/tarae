@@ -47,12 +47,10 @@ pub fn main() -> ! {
     {
         std::process::exit(1);
     }
-    let mut raw = Vec::new();
-    if io::stdin().lock().read_to_end(&mut raw).is_err() {
-        verdict_and_exit("err reading the spec");
-    }
-    let Some(spec) = Spec::decode(&raw) else {
-        verdict_and_exit("err the spec does not parse")
+    let spec = match Spec::read_from(&mut io::stdin().lock()) {
+        Ok(Some(spec)) => spec,
+        Ok(None) => verdict_and_exit("err the spec does not parse"),
+        Err(_) => verdict_and_exit("err reading the spec"),
     };
 
     // SAFETY: this process has one thread and the child continues with a full copy of it.

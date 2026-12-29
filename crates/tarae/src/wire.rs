@@ -5,6 +5,7 @@
 //! than fatal.
 
 use std::ffi::OsString;
+use std::io::{self, Read};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 
@@ -226,6 +227,26 @@ impl Spec {
         out
     }
 
+    /// The spec that comes from `from`, or `None` if what came until its end isn't one. It returns with the last byte of
+    /// the spec and waits for no end: macOS now and then doesn't wake a reader of a unix socket for a `shutdown` that
+    /// follows the last bytes closely, and the keeper then slept forever, with the daemon waiting for its verdict.
+    pub fn read_from(from: &mut impl Read) -> io::Result<Option<Spec>> {
+        let mut raw = Vec::new();
+        let mut some = [0; 16 << 10];
+        loop {
+            match from.read(&mut some) {
+                Ok(0) => return Ok(None),
+                Ok(n) => raw.extend_from_slice(&some[..n]),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            }
+            // No beginning of a spec is one itself.
+            if let Some(spec) = Spec::decode(&raw) {
+                return Ok(Some(spec));
+            }
+        }
+    }
+
     pub fn decode(buf: &[u8]) -> Option<Spec> {
         let mut rest = Rest { bytes: buf };
         let [version, ring_is_file] = rest.array::<2>()?;
@@ -401,6 +422,48 @@ mod tests {
             - 4;
         lying[argv_count..argv_count + 4].copy_from_slice(&u32::MAX.to_le_bytes());
         assert_eq!(Spec::decode(&lying), None);
+    }
+
+    /// Gives what it has in parts of `part` bytes, and fails whoever asks for more than that.
+    struct Parts<'a> {
+        left: &'a [u8],
+        part: usize,
+        ends: bool,
+    }
+
+    impl Read for Parts<'_> {
+        fn read(&mut self, to: &mut [u8]) -> io::Result<usize> {
+            assert!(self.ends || !self.left.is_empty(), "waits for an end");
+            let n = self.part.min(self.left.len()).min(to.len());
+            let (front, rest) = self.left.split_at(n);
+            to[..n].copy_from_slice(front);
+            self.left = rest;
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn a_spec_is_read_without_waiting_for_an_end() {
+        let mut large = spec();
+        large
+            .env
+            .put(OsString::from("A=".to_owned() + &"x".repeat(40_000)));
+        for (spec, part) in [(spec(), 1), (spec(), 1 << 20), (large, 8192)] {
+            let whole = spec.encode();
+            let mut from = Parts {
+                left: &whole,
+                part,
+                ends: false,
+            };
+            assert_eq!(Spec::read_from(&mut from).unwrap(), Some(spec));
+        }
+        let whole = spec().encode();
+        let mut cut = Parts {
+            left: &whole[..whole.len() - 1],
+            part: 100,
+            ends: true,
+        };
+        assert_eq!(Spec::read_from(&mut cut).unwrap(), None);
     }
 
     #[test]

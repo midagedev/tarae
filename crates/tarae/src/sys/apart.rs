@@ -35,7 +35,9 @@ pub fn ask(program: &Path, argument: &str, dir: &Path, input: &[u8]) -> io::Resu
         return Ok(None);
     };
     stream.write_all(input)?;
-    stream.shutdown(std::net::Shutdown::Write)?;
+    // For a keeper of an older build, which reads to the end. This one may have answered and let go by now, and that is no
+    // failure: what it said is still there to read.
+    let _ = stream.shutdown(std::net::Shutdown::Write);
     let mut answer = String::new();
     stream.read_to_string(&mut answer)?;
     Ok(Some(answer))
