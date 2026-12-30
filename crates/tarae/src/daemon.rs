@@ -696,6 +696,10 @@ impl Daemon {
         name_home(&mut spec.env);
         // The program has it now, and nobody else needs it: not the record, and not this process.
         spec.forget_environment();
+        // As little is what the caller says so of, such as what a person asks of an agent first. What runs is always known.
+        let unkept = usize::try_from(uint(p, "unkept", 0)).unwrap_or(usize::MAX);
+        spec.argv
+            .truncate(spec.argv.len().saturating_sub(unkept).max(1));
         let started = keeper.and_then(|pid| {
             write_meta(&dir, &spec, label.as_deref())?;
             let (cols, rows) = (spec.cols, spec.rows);

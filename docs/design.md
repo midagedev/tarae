@@ -282,7 +282,8 @@ The environment can have tokens in it, so it goes to the keeper through a pipe a
 them, see above). The session's record
 (`sessions/ID/spec`, mode 0600) keeps two variables, `HOME` and `CLAUDE_CONFIG_DIR`: a caller that looks for what an agent
 wrote about itself needs the folder, also when the agent is gone. The arguments are in the record, as everybody can see them
-in `ps`. Records from before this had everything; a daemon that finds one writes it anew. What programs print is another
+in `ps`, but for as many of the last ones as `unkept` of `session.run` says: the program gets those, and no record, `list` or
+`get` has them, so whoever starts a session with a person's words says how many arguments these are. Records from before this had everything; a daemon that finds one writes it anew. What programs print is another
 matter: see the ring's file above.
 
 Methods: `session.run`, `list`, `get`, `read`, `paste`, `send`, `keys`, `signal`, `resize`, `wait`, `kill`,

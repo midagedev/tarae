@@ -1981,6 +1981,42 @@ fn the_environment_reaches_the_program_and_no_file() {
 }
 
 #[test]
+fn what_is_said_not_to_be_kept_reaches_the_program_and_no_file() {
+    let home = Home::new();
+    let script = "stty -echo; echo \"up ${#2}\"; while read go; do echo \"$1 ${#2}\"; done";
+    let run = |unkept: u64| -> String {
+        let argv = ["/bin/sh", "-c", script, "sh", "--", SECRET];
+        let answer = request(
+            &home,
+            "run",
+            serde_json::json!({"argv": argv, "cwd": "/tmp", "unkept": unkept}),
+        );
+        answer["result"]["id"].as_str().unwrap().to_owned()
+    };
+    home.ok(&["ls"]);
+    let id = run(2);
+    let up = format!("up {}", SECRET.len());
+    home.until(&id, "the program", |s| s.contains(&up));
+    let kept = ["/bin/sh", "-c", script, "sh"].map(std::ffi::OsString::from);
+    assert_eq!(record(&home, &id).1.argv, kept);
+    assert_eq!(files_with_the_secret(&home.0), NONE);
+    assert!(
+        !home.ok(&["get", &id]).contains(SECRET) && !home.ok(&["ls", "--json"]).contains(SECRET)
+    );
+    // The next daemon has it from the record, and starts nothing again.
+    // SAFETY: kills the daemon this test started.
+    unsafe { libc::kill(home.daemon_pid(), libc::SIGKILL) };
+    home.ok(&["keys", &id, "enter"]);
+    let again = format!("-- {}", SECRET.len());
+    home.until(&id, "the program after the daemon", |s| s.contains(&again));
+    assert_eq!(home.screen(&id).matches(&up).count(), 1);
+    assert_eq!(record(&home, &id).1.argv, kept);
+    // What runs is always known.
+    let all = run(99);
+    assert_eq!(record(&home, &all).1.argv, kept[..1]);
+}
+
+#[test]
 fn a_record_from_before_loses_the_environment_and_the_session_goes_on() {
     let home = Home::new();
     let id = run_with_the_secret(&home);
