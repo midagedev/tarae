@@ -181,7 +181,7 @@ pub struct Status {
     pub bracketed_paste: bool,
     /// An attached person has typed something and not sent it.
     pub draft: Has,
-    /// Whether `busy_children` leaves out only those that were seen to be the program's helpers.
+    /// Whether `busy_children` leaves out only those that were seen to be the program's helpers, or none at all.
     pub helpers_known: bool,
     pub child: ChildState,
 }
@@ -675,6 +675,7 @@ impl Session {
             if status.busy_children > 0 {
                 state.last_busy.set(Instant::now());
             }
+            status.helpers_known |= !running.iter().any(|pid| state.helpers.has(*pid));
         }
         status.quiet_ms = state.quiet_ms();
         if stated {

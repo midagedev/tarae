@@ -12,9 +12,9 @@ use std::time::{Duration, Instant};
 
 use crate::home;
 use crate::json::{self, Value, json};
-#[cfg(not(feature = "windows"))]
-use crate::sys::c;
 use crate::sys::start;
+#[cfg(not(feature = "windows"))]
+use crate::sys::{c, proc};
 
 /// The longest answer that is taken. One that never ends, as from another machine that isn't what it says, would otherwise be
 /// gathered until there is no memory left.
@@ -204,28 +204,93 @@ pub fn daemon_from(program: PathBuf) {
     *PROGRAM.lock().unwrap_or_else(PoisonError::into_inner) = Some(program);
 }
 
-/// Ends the daemon of this home, which was started and answers nobody, for another to take its place. The sessions go on. Says
-/// whether there is none any more.
+/// What came of asking a daemon about itself.
+pub enum Said {
+    Info(Value),
+    /// It took the call and said nothing in all that time.
+    Silent(Silent),
+}
+
+/// The connection to a daemon that answers nobody. It is the only thing that such a daemon can be ended with: whoever is at its other
+/// end is who was asked. A number out of a file may be anybody's by now.
+pub struct Silent(UnixStream);
+
+impl Client {
+    /// Asks what `daemon.info` tells, and waits so long for it.
+    pub fn info(mut self, patience: Duration) -> io::Result<Said> {
+        // None at all would be for ever.
+        let patience = patience.max(Duration::from_millis(1));
+        self.stream.get_ref().set_read_timeout(Some(patience))?;
+        match self.ask("daemon.info", &json!({})) {
+            Ok(Ok(info)) => Ok(Said::Info(info)),
+            Ok(Err(refused)) => Err(io::Error::other(refused.message)),
+            Err(e) if is_timeout(&e) => Ok(Said::Silent(Silent(self.stream.into_inner()))),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+fn is_timeout(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+    )
+}
+
 #[cfg(not(feature = "windows"))]
-pub fn end_silent() -> io::Result<bool> {
-    let path = home::dir()?.join("daemon.lock");
-    let lock = std::fs::File::open(&path)?;
-    let mut before = None;
-    for _ in 0..100 {
-        // SAFETY: flock on a descriptor that this function owns. It lets go of it when it returns.
-        if unsafe { c::flock(lock.as_raw_fd(), c::LOCK_EX | c::LOCK_NB) } == 0 {
+impl Silent {
+    /// Ends it, for another to take its place. The sessions go on. Says whether it is gone. An error if the system doesn't tell who it
+    /// is: then nobody was touched.
+    pub fn end(mut self) -> io::Result<bool> {
+        let unknown = |why: &str| io::Error::other(format!("the daemon isn't ended: {why}"));
+        if self.is_gone()? {
             return Ok(true);
         }
-        // Whoever has the lock writes its pid there at once. The one that is read could still be that of the daemon before it.
-        let now = std::fs::read_to_string(&path)?.trim().parse::<i32>().ok();
-        if let Some(pid) = now.filter(|pid| *pid > 1 && before == now) {
-            // SAFETY: kill has no preconditions.
-            unsafe { c::kill(pid, c::SIGKILL) };
+        let pid = proc::peer(&self.0).ok_or_else(|| unknown("the system doesn't say who it is"))?;
+        if pid <= 1 || pid == std::process::id() as i32 {
+            return Err(unknown("it isn't a process of its own"));
         }
-        before = now;
-        std::thread::sleep(Duration::from_millis(20));
+        let born = proc::stamp(pid).ok_or_else(|| unknown("it isn't a process of this user"))?;
+        // Linux knows the number also of one that is gone. As the connection is there still, the process that was just looked at is it.
+        if self.is_gone()? {
+            return Ok(true);
+        }
+        if proc::stamp(pid) != Some(born) {
+            return Ok(true);
+        }
+        // SAFETY: kill has no preconditions.
+        if unsafe { c::kill(pid, c::SIGKILL) } != 0 {
+            return Err(c::last_error());
+        }
+        // Its end of the connection is closed when it is gone, and by nobody else.
+        self.0.set_read_timeout(Some(Duration::from_secs(2)))?;
+        Ok(!matches!(self.0.read(&mut [0]), Err(e) if is_timeout(&e)))
     }
-    Ok(false)
+
+    /// Whether the other end is closed. An error if it says something after all.
+    fn is_gone(&mut self) -> io::Result<bool> {
+        self.0.set_nonblocking(true)?;
+        let read = self.0.read(&mut [0]);
+        self.0.set_nonblocking(false)?;
+        match read {
+            Err(e) if is_timeout(&e) => Ok(false),
+            Ok(1..) => Err(io::Error::other(
+                "the daemon isn't ended: it answers after all",
+            )),
+            _ => Ok(true),
+        }
+    }
+}
+
+/// Whether some process is the daemon of `home`, or was and hasn't quite gone, also if nobody can connect to it. Nothing says which one.
+#[cfg(not(feature = "windows"))]
+pub fn has_holder(home: &Path) -> io::Result<bool> {
+    let lock = match std::fs::File::open(home.join("daemon.lock")) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        it => it?,
+    };
+    // SAFETY: flock on a descriptor that this function owns. It lets go of it when it returns.
+    Ok(unsafe { c::flock(lock.as_raw_fd(), c::LOCK_EX | c::LOCK_NB) } != 0)
 }
 
 #[cfg(test)]

@@ -311,8 +311,8 @@ pub fn run(options: Options) -> Result<ExitCode, String> {
                 let since = Instant::now();
                 let lock = || shared.stream.lock().unwrap_or_else(PoisonError::into_inner);
                 let mut typing = Some(lock());
-                // A daemon that makes way reads until here.
-                let _ = stream.get_ref().shutdown(std::net::Shutdown::Both);
+                // A daemon that makes way reads until here. `Both` does nothing on macOS once the other side has ended its half.
+                let _ = stream.get_ref().shutdown(std::net::Shutdown::Write);
                 for _ in 0..if is_here { 20 } else { 300 } {
                     if let Ok((_, next)) = open(&options)
                         && let Ok(writer) = next.get_ref().try_clone()

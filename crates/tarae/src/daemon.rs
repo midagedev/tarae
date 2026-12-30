@@ -108,10 +108,6 @@ pub fn run() -> io::Result<()> {
         }
         std::thread::sleep(Duration::from_millis(2));
     }
-    // For whoever started this one and hears nothing of it: see `client::end_silent`.
-    let _ = lock
-        .set_len(0)
-        .and_then(|()| (&lock).write_all(std::process::id().to_string().as_bytes()));
     #[cfg(not(feature = "windows"))]
     // SAFETY: ignoring signals has no preconditions. A caller that vanished mid-answer, or the terminal that
     // started the daemon closing, must not take it down.

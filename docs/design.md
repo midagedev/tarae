@@ -296,6 +296,11 @@ gets `stopping`, and the client asks the next daemon), hangs up on whoever is at
 for the keepers to have it, and ends. `stops_when_quiet` in `daemon.info` says that it can; an older one stops at once. A program that
 has the daemon in it holds it back with `halfway::begin` while it does something of its own.
 
+A daemon that takes a call and answers nobody can be ended by a program that has asked it (`client::Client::info`, then `Silent::end`). It
+is ended through the connection on which it was asked: the kernel says which process is at its other end, and that this is still there.
+`daemon.lock` has no number in it, and nobody is ended for one in a file: numbers are given out again. Who holds the lock without a socket
+that can be asked is left alone, and `client::has_holder` says that there is one.
+
 ## API
 
 One unix socket in the runtime directory (0700 directory, 0600 socket). The daemon checks the peer's uid on every
