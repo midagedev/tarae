@@ -5,7 +5,6 @@
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -18,9 +17,11 @@ use tarae_ring::{ChildState, Writer};
 use tarae_vt::TaskStatus;
 use tarae_vt::table::Table;
 
+use crate::halfway::{self, Halfway};
 use crate::home;
 use crate::host::{self, Host};
 use crate::json::{self, Value, json};
+use crate::kept::{self, Has, Left};
 use crate::loan::{self, whose};
 use crate::resume;
 use crate::session::{
@@ -45,6 +46,8 @@ const CHECKPOINT_BYTES: u64 = 512 << 10;
 /// A picture from here on is worth giving its memory back for: sessions are attached to one after the other, each on a
 /// thread of its own.
 const LARGE: usize = 256 << 10;
+/// Who has typed so lately may go on in a moment.
+const TYPES_ON: Duration = Duration::from_secs(3);
 
 struct Daemon {
     home: PathBuf,
@@ -105,6 +108,10 @@ pub fn run() -> io::Result<()> {
         }
         std::thread::sleep(Duration::from_millis(2));
     }
+    // For whoever started this one and hears nothing of it: see `client::end_silent`.
+    let _ = lock
+        .set_len(0)
+        .and_then(|()| (&lock).write_all(std::process::id().to_string().as_bytes()));
     #[cfg(not(feature = "windows"))]
     // SAFETY: ignoring signals has no preconditions. A caller that vanished mid-answer, or the terminal that
     // started the daemon closing, must not take it down.
@@ -112,6 +119,7 @@ pub fn run() -> io::Result<()> {
         c::signal(c::SIGPIPE, c::SIG_IGN);
         c::signal(c::SIGHUP, c::SIG_IGN);
     }
+    let left = Left::read(&home);
     let _ = std::fs::remove_file(&path).or_else(|_| std::fs::remove_dir(&path));
     let listener = Listener::bind(&path)?;
 
@@ -122,7 +130,8 @@ pub fn run() -> io::Result<()> {
         next_id: Mutex::new(1),
         starting: Mutex::default(),
     });
-    daemon.recover();
+    daemon.recover(left);
+    Left::note(&daemon.home);
 
     loop {
         let Ok(stream) = listener.accept() else {
@@ -181,7 +190,7 @@ impl Daemon {
     }
 
     /// Finds the sessions a previous daemon left running, or left finished and not yet removed.
-    fn recover(&self) {
+    fn recover(&self, left: Left) {
         let Ok(entries) = std::fs::read_dir(self.home.join("sessions")) else {
             return;
         };
@@ -203,7 +212,8 @@ impl Daemon {
             if spec.forget_environment() {
                 let _ = write_spec(&dir, &spec);
             }
-            match Session::recover(id.clone(), label, dir.clone(), spec, Arc::clone(&self.host)) {
+            let host = Arc::clone(&self.host);
+            match Session::recover(id.clone(), label, dir.clone(), spec, host, left) {
                 Ok(session) => drop(self.sessions().insert(id, session)),
                 // The ring is gone (a reboot, for a shared-memory ring): nothing of the session is left to show.
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -251,7 +261,9 @@ impl Daemon {
                         return;
                     }
                     (_, Ok(Some(session))) => {
-                        let _ = attach(&session, requests, out, &id, &params);
+                        // If this daemon makes way, the caller joins the next one, and has typed nothing here.
+                        let begins = halfway::begin();
+                        let _ = attach(&session, requests, out, &id, &params, begins);
                         return;
                     }
                     (_, Ok(None)) => refuse("bad_request", "which session? pass its id or label"),
@@ -263,27 +275,80 @@ impl Daemon {
                 continue;
             }
             let stop = method == "daemon.stop";
-            let response = match self.call(method, &params) {
+            // Of what only looks, or waits, nothing is lost with the answer: the caller asks the next daemon.
+            let only_looks = matches!(
+                method,
+                "daemon.info" | "daemon.stop" | "list" | "get" | "read" | "wait"
+            );
+            let halfway = if only_looks {
+                None
+            } else {
+                halfway::try_begin()
+            };
+            let answer = if halfway.is_some() || only_looks {
+                self.call(method, &params)
+            } else {
+                Err(refuse(
+                    "stopping",
+                    "nothing was done: this daemon is about to make way for another; ask again",
+                ))
+            };
+            let response = match answer {
                 Ok(result) => json!({"id": id, "result": result}),
                 Err(r) => json!({"id": id, "error": json!({"code": r.code, "message": r.message})}),
             };
-            if json::write_line(&mut out, &response).is_err() {
+            let is_told = json::write_line(&mut out, &response).is_ok();
+            drop(halfway);
+            if !is_told && !stop {
                 return;
             }
-            if stop {
-                // Sessions are not the daemon's to end: their keepers carry on, and the next daemon finds them.
-                let _ = std::fs::remove_file(home::socket(&self.home));
+            if stop && response.get("error").is_none() {
+                // Sessions are not the daemon's to end: their keepers carry on, and the next daemon finds them. The socket
+                // stays, for that one to know who was here: see `Left`.
                 std::process::exit(0);
             }
         }
     }
 
+    /// Finds a moment in which nobody loses anything if this daemon stops, or refuses. After it nothing begins here any more.
+    fn make_way(&self) -> Result<(), Refusal> {
+        let busy = |why: String| Err(refuse("busy", why));
+        let sessions: Vec<_> = self.sessions().values().cloned().collect();
+        if let Some(it) = sessions.iter().find(|it| it.is_typed_at(TYPES_ON)) {
+            return busy(format!("a person is typing in session {}", it.id));
+        }
+        if !halfway::end(Duration::from_secs(1)) {
+            return busy("something is being started, sent or ended".to_owned());
+        }
+        // Over a dead line nobody closes. Whoever typed nothing in all that time has nothing on the way either.
+        let patience = Duration::from_secs(1);
+        if !halfway::hang_up(patience) && sessions.iter().any(|it| it.is_typed_at(patience)) {
+            halfway::go_on();
+            return busy("a person has just typed something".to_owned());
+        }
+        let deadline = Instant::now() + Duration::from_millis(300);
+        let left = || deadline.saturating_duration_since(Instant::now());
+        if let Some(it) = sessions.iter().find(|it| !it.hand_over(left())) {
+            halfway::go_on();
+            return busy(format!(
+                "the program in session {} hasn't read what was typed",
+                it.id
+            ));
+        }
+        Ok(())
+    }
+
     fn call(&self, method: &str, p: &Value) -> Result<Value, Refusal> {
         match method {
             "daemon.info" => Ok(
-                json!({"version": VERSION, "pid": std::process::id(), "sessions": self.sessions().len(), "guests": true}),
+                json!({"version": VERSION, "pid": std::process::id(), "sessions": self.sessions().len(), "guests": true, "stops_when_quiet": true}),
             ),
-            "daemon.stop" => Ok(json!({"stopping": true})),
+            "daemon.stop" => {
+                if p.get("when_quiet").and_then(Value::as_bool) == Some(true) {
+                    self.make_way()?;
+                }
+                Ok(json!({"stopping": true}))
+            }
             "run" => self.run_session(p),
             "list" => {
                 let mut processes = None;
@@ -334,6 +399,12 @@ impl Daemon {
                     session.input(text.as_bytes())?;
                 }
                 Ok(json!({"typed": text.len()}))
+            }
+            "recall" => {
+                let word = |key: &str| p.get(key).and_then(Value::as_bool);
+                let session = self.find(p)?;
+                session.recall(word("draft"), word("helpers") == Some(true));
+                Ok(describe(&session, &mut None))
             }
             "wait" => {
                 let session = self.find(p)?;
@@ -749,11 +820,22 @@ impl Daemon {
             })?;
         }
         let waited_ready = started.elapsed();
-        if !force && session.has_draft() {
-            return Err(refuse(
-                "draft_present",
-                "a person attached to this session is writing something; pass force to paste into it anyway",
-            ));
+        if !force {
+            match session.draft() {
+                Has::Nothing => {}
+                Has::Something => {
+                    return Err(refuse(
+                        "draft_present",
+                        "a person attached to this session is writing something; pass force to paste into it anyway",
+                    ));
+                }
+                Has::Unknown => {
+                    return Err(refuse(
+                        "draft_unknown",
+                        "a person may have left something half-written here, before this daemon came; it is known again once something is sent there by hand, or pass force",
+                    ));
+                }
+            }
         }
         // An Enter at a question picks whatever answer is highlighted: "Update now", "No, exit", "Yes".
         let at_a_question = || {
@@ -823,6 +905,7 @@ fn attach(
     mut out: UnixStream,
     id: &Value,
     p: &Value,
+    begins: Halfway,
 ) -> io::Result<()> {
     struct Joined<'a>(&'a Arc<Session>, Option<u64>, Arc<AtomicBool>, u64);
     impl Drop for Joined<'_> {
@@ -884,7 +967,13 @@ fn attach(
         let (session, left) = (Arc::clone(session), Arc::clone(&left));
         let again = Arc::clone(&again);
         let (stops, inputs) = (Arc::clone(&stops), Arc::clone(&inputs));
-        sys::thread("attached").spawn(move || {
+        let types = if read_only {
+            None
+        } else {
+            halfway::types(&out)
+        };
+        drop(begins);
+        let listens = sys::thread("attached").spawn(move || {
             let mut report = loan::Report::default();
             while let Ok((kind, payload)) = crate::attach::read_frame(&mut requests) {
                 let done = match (kind, payload.as_slice()) {
@@ -901,8 +990,11 @@ fn attach(
                         Ok(())
                     }
                     (from_client::INPUT, bytes) => {
-                        if !guest && report.is_use(bytes) {
-                            session.is_used();
+                        if report.is_use(bytes) {
+                            session.is_typed_at_now();
+                            if !guest {
+                                session.is_used();
+                            }
                         }
                         inputs.fetch_add(1, Ordering::Relaxed);
                         let done = session.typed_by_person(bytes, || left.load(Ordering::Acquire));
@@ -930,9 +1022,14 @@ fn attach(
                     break;
                 }
             }
+            halfway::types_no_more(types);
             left.store(true, Ordering::Release);
             session.nudge();
-        })?;
+        });
+        if let Err(why) = listens {
+            halfway::types_no_more(types);
+            return Err(why);
+        }
     }
 
     let mut send = |kind: u8, payload: &[u8]| {
@@ -1107,7 +1204,12 @@ fn status_json(status: &crate::session::Status) -> Value {
         "quiet_ms": status.quiet_ms,
         "ready": status.ready,
         "bracketed_paste": status.bracketed_paste,
-        "draft": status.draft,
+        "draft": match status.draft {
+            Has::Nothing => Some(false),
+            Has::Something => Some(true),
+            Has::Unknown => None,
+        },
+        "helpers_known": status.helpers_known,
     })
 }
 
@@ -1211,17 +1313,9 @@ fn write_meta(dir: &Path, spec: &Spec, label: Option<&str>) -> io::Result<()> {
     Ok(())
 }
 
-/// Puts the record in the place of an older one in one step: without it a session is lost.
+/// In one step: without it a session is lost.
 fn write_spec(dir: &Path, spec: &Spec) -> io::Result<()> {
-    let new = dir.join("spec.new");
-    let _ = std::fs::remove_file(&new);
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&new)?;
-    file.write_all(&spec.encode())?;
-    std::fs::rename(new, dir.join("spec"))
+    kept::replace(dir, "spec", &spec.encode())
 }
 
 fn read_meta(dir: &Path) -> Option<(Spec, Option<String>)> {

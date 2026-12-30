@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::json::{self, Value, json};
 #[cfg(not(feature = "windows"))]
@@ -23,6 +23,8 @@ const RESET: &[u8] = b"\x1b[?2026l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x
 \x1b[?2004l\x1b[?2031l\x1b[<99u\x1b[=0u\x1b[>4;0m\x1b[?1l\x1b>\x1b[?6l\x1b[?7h\x1b[4l\x1b[20l\x1b(B\x0f\
 \x1b[r\x1b[0m\x1b]8;;\x1b\\\x1b[0 q\x1b[?25h";
 const LEAVE_ALT: &[u8] = b"\x1b[?1049l";
+/// How long after the daemon went away what is typed is still taken.
+const BLIND: Duration = Duration::from_secs(2);
 
 pub struct Options {
     /// Where to look for the session, if not at this home's daemon. See `hosts::socket`.
@@ -305,13 +307,22 @@ pub fn run(options: Options) -> Result<ExitCode, String> {
             Err(_) => {
                 // The daemon went away; the session did not. Come back to it through the next daemon. Another machine's may
                 // take as long as an `ssh` does.
+                // What is typed meanwhile waits for that one, but not for long: nobody sees what it would be the answer to.
+                let since = Instant::now();
+                let lock = || shared.stream.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut typing = Some(lock());
+                // A daemon that makes way reads until here.
+                let _ = stream.get_ref().shutdown(std::net::Shutdown::Both);
                 for _ in 0..if is_here { 20 } else { 300 } {
                     if let Ok((_, next)) = open(&options)
                         && let Ok(writer) = next.get_ref().try_clone()
                     {
-                        *shared.stream.lock().unwrap_or_else(PoisonError::into_inner) = writer;
+                        *typing.take().unwrap_or_else(lock) = writer;
                         stream = next;
                         continue 'session;
+                    }
+                    if since.elapsed() > BLIND {
+                        typing = None;
                     }
                     std::thread::sleep(Duration::from_millis(100));
                 }

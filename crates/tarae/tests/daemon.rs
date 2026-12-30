@@ -2624,3 +2624,236 @@ fn a_session_can_be_in_a_coalition_of_its_own() {
         "{two}"
     );
 }
+
+/// What people write, a line at a time, as an agent's input box has it: a paste goes in where the cursor is, and Enter sends all of it.
+const AN_INPUT_BOX: &str = "stty raw -echo; printf '\\033[?2004hready\\r\\n'; exec perl -e '$|=1; $b=\"\"; \
+     while (sysread STDIN, $c, 1) { $e .= $c; next if $e =~ /^\\x1b(\\[[0-9]*)?$/; \
+     if ($e =~ /^\\x1b/) { $e = \"\"; next } $e = \"\"; \
+     if ($c eq \"\\r\") { print \"\\r\\ngot[$b]\\r\\n\"; $b = \"\" } else { $b .= $c; print $c } }'";
+
+impl Home {
+    fn draft(&self, id: &str) -> Value {
+        self.json(&["get", id])["status"]["draft"].clone()
+    }
+
+    fn kill_the_daemon(&self) {
+        // SAFETY: the daemon of this test.
+        unsafe { libc::kill(self.daemon_pid(), libc::SIGKILL) };
+    }
+
+    fn refusal(&self, args: &[&str]) -> Value {
+        let out = self.cmd(args);
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "{args:?}: {}",
+            text(&out.stdout)
+        );
+        parsed(&text(&out.stdout))["error"]["code"].clone()
+    }
+
+    /// As a daemon from before these were kept leaves it: it takes the socket of the one before it away, and its own when it stops.
+    fn an_older_daemon_was_here(&self) {
+        self.ok(&["daemon", "stop"]);
+        let _ = std::fs::remove_file(self.0.join("daemon.sock"));
+    }
+}
+
+#[test]
+fn what_a_person_left_half_written_is_still_theirs_after_the_daemon() {
+    let home = Home::new();
+    let id = home.run(AN_INPUT_BOX);
+    home.until(&id, "its start", |s| s.contains("ready"));
+    let mut person = Person::attach(&home, &[&id], 80, 24);
+    person.types(b"rm -rf build and ");
+    home.until(&id, "the draft", |s| s.contains("and"));
+    drop(person);
+    for crashes in [true, false] {
+        if crashes {
+            home.kill_the_daemon();
+        } else {
+            home.ok(&["daemon", "stop"]);
+        }
+        assert_eq!(home.draft(&id), true);
+        assert_eq!(home.refusal(&["send", &id, "a letter"]), "draft_present");
+        assert!(!home.screen(&id).contains("a letter"));
+    }
+    // This is what it would have been: one line, sent by somebody who didn't write it.
+    home.cmd(&["send", "--watch", "100", "--force", &id, "a letter"]);
+    home.until(&id, "both in one", |s| {
+        s.contains("got[rm -rf build and a letter]")
+    });
+    // Sent is sent, for the next daemon too.
+    assert_eq!(home.draft(&id), false);
+    home.kill_the_daemon();
+    assert_eq!(home.draft(&id), false);
+    home.cmd(&["send", "--watch", "100", &id, "alone"]);
+    home.until(&id, "it alone", |s| s.contains("got[alone]"));
+}
+
+#[test]
+fn a_draft_that_no_daemon_saw_is_unknown_and_not_none() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = Home::new();
+    let id = home.run(AN_INPUT_BOX);
+    home.until(&id, "its start", |s| s.contains("ready"));
+    let file = home.0.join("sessions").join(&id).join("draft");
+    let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+    home.an_older_daemon_was_here();
+    assert_eq!(home.draft(&id), Value::Null);
+    for verb in ["send", "paste"] {
+        assert_eq!(home.refusal(&[verb, &id, "a letter"]), "draft_unknown");
+    }
+    // It stays so for the daemons after it.
+    home.kill_the_daemon();
+    assert_eq!(home.draft(&id), Value::Null);
+    let mut person = Person::attach(&home, &[&id], 80, 24);
+    person.sees("ready");
+    person.types(b"ab\x7f\x7f");
+    home.until(&id, "what is typed", |s| s.contains("ab"));
+    assert_eq!(home.draft(&id), Value::Null);
+    person.types(b"\r");
+    home.until(&id, "the Enter", |s| s.contains("got["));
+    assert_eq!(home.draft(&id), false);
+    home.cmd(&["send", "--watch", "100", &id, "a letter"]);
+    home.until(&id, "the letter", |s| s.contains("got[a letter]"));
+    // Half a file says nothing.
+    home.ok(&["daemon", "stop"]);
+    std::fs::write(&file, "").unwrap();
+    assert_eq!(home.draft(&id), Value::Null);
+    // Whoever had asked the daemon before can say it.
+    let told = parsed(&format!(
+        r#"{{"session":"{id}","draft":false,"helpers":true}}"#
+    ));
+    assert_eq!(
+        request(&home, "recall", told)["result"]["status"]["draft"],
+        false
+    );
+    home.kill_the_daemon();
+    assert_eq!(home.draft(&id), false);
+}
+
+#[test]
+fn helpers_stay_helpers_and_a_command_stays_one() {
+    let home = Home::new();
+    // A helper from the start, and a command that begins with the prompt.
+    let id = home.run(
+        "sleep 60 & stty -echo; printf '\\033[?2004hready\\n'; read a; sleep 61 & echo began; wait",
+    );
+    home.until(&id, "its start", |s| s.contains("ready"));
+    let busy = || {
+        let status = &home.json(&["get", &id])["status"];
+        (
+            status["busy_children"].as_u64().unwrap(),
+            status["helpers_known"].clone(),
+        )
+    };
+    assert_eq!(busy(), (0, true.into()));
+    home.kill_the_daemon();
+    assert_eq!(busy(), (0, true.into()));
+    home.cmd(&["send", "--watch", "300", &id, "go"]);
+    home.until(&id, "the command", |s| s.contains("began"));
+    assert_eq!(busy(), (1, true.into()));
+    home.kill_the_daemon();
+    assert_eq!(busy(), (1, true.into()));
+    // Without a word of them all are taken for helpers, and it is said that nobody knows.
+    home.an_older_daemon_was_here();
+    assert_eq!(busy(), (0, false.into()));
+}
+
+#[test]
+fn a_daemon_that_stops_when_it_is_quiet_takes_no_letter_with_it() {
+    let home = Home::new();
+    let log = home.0.join("log");
+    let id = home.run(&format!(
+        "stty raw -echo; printf ready; exec cat > {}",
+        log.display()
+    ));
+    home.until(&id, "its start", |s| s.contains("ready"));
+    let mut person = Person::attach(&home, &[&id], 80, 24);
+    person.sees("ready");
+    let first = home.daemon_pid();
+    person.types(b"x");
+    let written = || std::fs::read_to_string(&log).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while written().is_empty() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Somebody types.
+    assert_eq!(home.refusal(&["daemon", "stop", "--when-quiet"]), "busy");
+    assert_eq!(home.daemon_pid(), first);
+    // Somebody starts again just when it stops. All that they type arrives, once, whichever daemon had it.
+    let mut all = String::from("x");
+    for round in 0.. {
+        assert!(round < 6, "it was never quiet");
+        std::thread::sleep(Duration::from_millis(3100));
+        let stops = std::thread::scope(|scope| {
+            let stops =
+                scope.spawn(|| request(&home, "daemon.stop", parsed(r#"{"when_quiet":true}"#)));
+            // At the first key the daemon has to have found that nobody types.
+            std::thread::sleep(Duration::from_micros(500 << round));
+            for n in 0..100 {
+                let key = format!("{round}.{n} ");
+                for b in key.bytes() {
+                    person.types(&[b]);
+                    std::thread::sleep(Duration::from_micros(200));
+                }
+                all.push_str(&key);
+            }
+            stops.join().unwrap()
+        });
+        if stops["error"].is_null() {
+            break;
+        }
+        assert_eq!(stops["error"]["code"], "busy");
+    }
+    assert_ne!(home.daemon_pid(), first);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while written().len() < all.len() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(written(), all);
+}
+
+#[test]
+fn a_daemon_that_makes_way_finishes_what_it_began_and_begins_nothing() {
+    let home = Home::new();
+    let id = home.run(WORKS_ON_ENTER);
+    home.until(&id, "its start", |s| s.contains("ready"));
+    let waits = Command::new(tarae())
+        .args(["wait", &id])
+        .env("TARAE_HOME", &home.0)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // One after the other, until the daemon has been another twice.
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for n in 1..=12 {
+                home.ok(&["send", &id, &format!("prompt {n}")]);
+            }
+        });
+        let mut seen = vec![home.daemon_pid()];
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while seen.len() < 3 {
+            assert!(Instant::now() < deadline, "it was never quiet");
+            if home
+                .cmd(&["daemon", "stop", "--when-quiet"])
+                .status
+                .success()
+            {
+                seen.push(home.daemon_pid());
+            }
+        }
+    });
+    home.until(&id, "each answer, once", |s| {
+        s.contains("answer 12") && !s.contains("answer 13")
+    });
+    assert!(
+        within(Duration::from_secs(10), waits, "the wait")
+            .status
+            .success()
+    );
+}

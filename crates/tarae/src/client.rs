@@ -3,13 +3,17 @@
 use std::ffi::OsString;
 use std::io::{self, BufRead, BufReader, Read};
 use std::net::Shutdown;
+#[cfg(not(feature = "windows"))]
+use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::home;
 use crate::json::{self, Value, json};
+#[cfg(not(feature = "windows"))]
+use crate::sys::c;
 use crate::sys::start;
 
 /// The longest answer that is taken. One that never ends, as from another machine that isn't what it says, would otherwise be
@@ -89,21 +93,32 @@ impl Client {
             let _ = self.call("get", json!({}))?;
         }
         let mut tries = if again { 5 } else { 0 };
+        let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             match self.ask(method, &params) {
+                // It makes way for the next daemon and has begun nothing.
+                Ok(Err(refused)) if refused.code == "stopping" && Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(20));
+                    self.connect_again()?;
+                }
                 // The next answer would be as long.
                 Err(e) if tries > 0 && e.kind() != io::ErrorKind::InvalidData => {
                     tries -= 1;
                     std::thread::sleep(Duration::from_millis(20));
-                    *self = match &self.whose {
-                        Whose::Own => Client::connect()?,
-                        Whose::Running => Client::connect_existing()?,
-                        Whose::At(path) => Client::connect_to(path)?,
-                    };
+                    self.connect_again()?;
                 }
                 answer => return answer,
             }
         }
+    }
+
+    fn connect_again(&mut self) -> io::Result<()> {
+        *self = match &self.whose {
+            Whose::Own => Client::connect()?,
+            Whose::Running => Client::connect_existing()?,
+            Whose::At(path) => Client::connect_to(path)?,
+        };
+        Ok(())
     }
 
     fn ask(&mut self, method: &str, params: &Value) -> io::Result<Result<Value, Refused>> {
@@ -162,8 +177,12 @@ fn start_daemon() -> io::Result<()> {
             "this program was started as the daemon, and has none in it",
         ));
     }
-    let program = match PROGRAM.get() {
-        Some(it) => it.clone(),
+    let named = PROGRAM
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    let program = match named {
+        Some(it) => it,
         None => crate::sys::program()?,
     };
     // Not waited for on purpose: a second starter loses the lock and exits; the winner runs on.
@@ -176,13 +195,37 @@ fn is_started_as_daemon(mut arguments: impl Iterator<Item = OsString>) -> bool {
     arguments.next().is_some_and(|it| it == "daemon") && arguments.next().is_none()
 }
 
-static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
+static PROGRAM: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 /// For a program that has the daemon in it: from here on the daemon is started from this file, which is a copy of the program, and so
 /// are the keepers. Windows starts no newer version of a package from its Store while a process of the older one runs, and sessions run
-/// for days. The first call counts.
+/// for days. Or it is the last program whose daemon worked, when this one's doesn't.
 pub fn daemon_from(program: PathBuf) {
-    let _ = PROGRAM.set(program);
+    *PROGRAM.lock().unwrap_or_else(PoisonError::into_inner) = Some(program);
+}
+
+/// Ends the daemon of this home, which was started and answers nobody, for another to take its place. The sessions go on. Says
+/// whether there is none any more.
+#[cfg(not(feature = "windows"))]
+pub fn end_silent() -> io::Result<bool> {
+    let path = home::dir()?.join("daemon.lock");
+    let lock = std::fs::File::open(&path)?;
+    let mut before = None;
+    for _ in 0..100 {
+        // SAFETY: flock on a descriptor that this function owns. It lets go of it when it returns.
+        if unsafe { c::flock(lock.as_raw_fd(), c::LOCK_EX | c::LOCK_NB) } == 0 {
+            return Ok(true);
+        }
+        // Whoever has the lock writes its pid there at once. The one that is read could still be that of the daemon before it.
+        let now = std::fs::read_to_string(&path)?.trim().parse::<i32>().ok();
+        if let Some(pid) = now.filter(|pid| *pid > 1 && before == now) {
+            // SAFETY: kill has no preconditions.
+            unsafe { c::kill(pid, c::SIGKILL) };
+        }
+        before = now;
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    Ok(false)
 }
 
 #[cfg(test)]

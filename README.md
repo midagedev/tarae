@@ -88,6 +88,7 @@ do next:
 | 3 | nothing showed that it was taken | `tarae read` and look; don't send again, the text may still be in the input box |
 | 1, code `blocked` | the program waits for an answer | `tarae read`, then answer with `tarae keys fix-login down enter` or ask a person |
 | 1, code `draft_present` | a person is writing there | leave it to them |
+| 1, code `draft_unknown` | a person may have been, before this daemon came | read the screen; `--force` if the input box is empty |
 | 124, with `--wait` | `--timeout` passed and the turn isn't over | `tarae wait` again |
 
 A long prompt goes in on stdin: `tarae send fix-login < prompt.md`. To follow several sessions at once, read

@@ -74,7 +74,7 @@ Beside the bytes the mapping carries three small things that make recovery exact
 
 **taraed** — the daemon. Everything a caller sees is derived state it computes by reading rings: the screen, the
 modes (bracketed paste, alternate screen), the title, the status, the events. It holds nothing that cannot be
-rebuilt: after a crash, `kill -9` or an upgrade it scans the state directory, reconnects to the keepers, replays
+rebuilt, or it writes it down ([what a daemon leaves to the next one](#what-a-daemon-leaves-to-the-next-one)): after a crash, `kill -9` or an upgrade it scans the state directory, reconnects to the keepers, replays
 each ring, and is back with the same screens. Callers auto-start it.
 
 It answers nobody until that replay is done, five seconds at most, because a screen half replayed would pass for
@@ -259,6 +259,8 @@ name, an empty text if that process had gone already, or `null` if nobody told t
 - A person's draft is not overwritten. All input passes through tarae, so it knows when an attached client has
   typed since the last submit, and not deleted as much again; `send` and `paste` then refuse with `draft_present` unless
   `--force`. `type` with `person` counts as such typing, for a client that has a person's keys and isn't attached.
+- A daemon that wasn't there can't know. `draft` is then `null`, and both refuse with `draft_unknown` until somebody has pressed
+  Enter or Ctrl-C there: a prompt that is added to a line nobody remembers is sent together with it.
 - A program that doesn't read its input holds up nobody. Input for it waits in the keeper, up to 16 MiB; `send`, `paste`,
   `type` and `keys` that don't fit are refused with `input_full` before any of it is typed. The last 64 KiB are for keys, so
   that a paste that was taken can still be submitted. An attached person's input waits for room instead, on its own
@@ -267,6 +269,32 @@ name, an empty text if that process had gone already, or `null` if nobody told t
 - A keeper from before that says nothing, and stops reading at 4 MiB. The daemon keeps up to 16 MiB more for it, in whole
   frames, and signals the program itself, after checking that it is still that keeper's child. A resize gets
   there when the program reads. What such a keeper hasn't taken is lost if the daemon ends.
+
+## What a daemon leaves to the next one
+
+The ring brings the screen back, but not what the daemon knew from having been there. Two things of that matter, and it keeps them
+in the session's directory (`kept.rs`), each written in one step and readable for its owner only:
+
+- `draft`: whether a person has something half-written, as `1` or `0` and never what. It is written when that changes, which is at
+  the first key of a message and at its Enter, and not for the keys between (a change costs about 0.6 ms, a key 0.06 ms as before).
+  `1` is there before the program gets the key, and `0` only after it has the Enter, so a daemon that dies in between leaves no
+  wrong `0`.
+- `helpers`: the pids of the baseline above. Without them all children are taken for helpers, and `helpers_known` in the status is
+  `false`: one of them may be a command that the turn had begun, so whoever would end the session because nothing runs should ask.
+
+A missing file says "unknown" and not "no". So does one that an older daemon had under its hands without knowing of it. That is
+noticed by the socket: a daemon that keeps these notes the time of its socket in `daemon.keeps` and leaves the socket where it is
+when it stops; an older one makes another, or takes its own away. Whoever asks an older daemon before it stops can tell the next one
+with `recall` (`draft`, and `helpers`: those that are there are helpers). It counts only while nothing better is known.
+
+What is lost with a daemon: `quiet_ms` starts anew, so do the revisions and `used`, and calls in flight. `list`, `get`, `read`,
+`wait` and `events` are asked again by the client, and whoever is attached joins the next one, with what they type meanwhile.
+
+`daemon.stop` with `when_quiet` loses none of the rest. It refuses with `busy` while a person has typed in the last three seconds or a
+call is under way that does something, such as `send` between its text and its Enter. Otherwise it begins nothing any more (a call
+gets `stopping`, and the client asks the next daemon), hangs up on whoever is attached, reads what they had typed until then, waits
+for the keepers to have it, and ends. `stops_when_quiet` in `daemon.info` says that it can; an older one stops at once. A program that
+has the daemon in it holds it back with `halfway::begin` while it does something of its own.
 
 ## API
 

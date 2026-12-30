@@ -13,6 +13,7 @@ pub mod daemon;
 pub mod draft;
 pub mod filter;
 mod flow;
+pub mod halfway;
 mod held;
 pub mod home;
 mod host;
@@ -24,6 +25,7 @@ pub mod keeper;
 #[cfg(feature = "windows")]
 #[path = "keeper_windows.rs"]
 pub mod keeper;
+pub mod kept;
 pub mod link;
 pub mod loan;
 mod mux;

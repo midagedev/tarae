@@ -20,9 +20,9 @@ use tarae_vt::{
 };
 
 use crate::behind::Behind;
-use crate::draft::Draft;
 use crate::host::Host;
 use crate::json::Value;
+use crate::kept::{Has, Helpers, Left, Written};
 use crate::link::{Heard, Link};
 use crate::loan::{self, Follower, Loan, Size};
 use crate::resume::Resume;
@@ -136,15 +136,16 @@ struct State {
     history_cut: bool,
     /// The keeper said the program is gone, or the keeper itself is.
     ended: bool,
-    /// The program's helpers: descendants that were alive before a prompt was submitted, and so say nothing
-    /// about whether a turn is running.
-    baseline: Option<Vec<i32>>,
+    /// Descendants that were alive before a prompt was submitted.
+    helpers: Helpers,
     /// Counts what was put into the program, from anyone.
     inputs: u64,
     /// Counts what the daemon was told about the session: reports and labels.
     told: u64,
     last_checkpoint: u64,
-    draft: Draft,
+    draft: Written,
+    /// When a person last typed at the program.
+    last_typed: Option<Instant>,
     /// Whether the terminal is dark, as the program heard it last or could have asked. `None` if nobody has said it.
     heard_dark: Option<bool>,
 }
@@ -179,7 +180,9 @@ pub struct Status {
     pub ready: bool,
     pub bracketed_paste: bool,
     /// An attached person has typed something and not sent it.
-    pub draft: bool,
+    pub draft: Has,
+    /// Whether `busy_children` leaves out only those that were seen to be the program's helpers.
+    pub helpers_known: bool,
     pub child: ChildState,
 }
 
@@ -221,7 +224,7 @@ impl Session {
         host: Arc<Host>,
         resume_token: Option<String>,
     ) -> io::Result<Arc<Session>> {
-        Self::open(id, label, dir, spec, host, true, resume_token)
+        Self::open(id, label, dir, spec, host, None, resume_token)
     }
 
     /// Attaches to a session found on disk after a daemon start: what the ring already holds is history.
@@ -231,8 +234,9 @@ impl Session {
         dir: PathBuf,
         spec: Spec,
         host: Arc<Host>,
+        left: Left,
     ) -> io::Result<Arc<Session>> {
-        Self::open(id, label, dir, spec, host, false, None)
+        Self::open(id, label, dir, spec, host, Some(left), None)
     }
 
     fn open(
@@ -241,7 +245,7 @@ impl Session {
         dir: PathBuf,
         spec: Spec,
         host: Arc<Host>,
-        fresh: bool,
+        left: Option<Left>,
         resume_token: Option<String>,
     ) -> io::Result<Arc<Session>> {
         let backing = if spec.ring_is_file {
@@ -253,6 +257,7 @@ impl Session {
                 name: spec.ring.to_string_lossy().into_owned(),
             }
         };
+        let fresh = left.is_none();
         let reader = Reader::open(&backing)?;
         let keeper = Link::new(UnixStream::connect(&spec.socket).ok())?;
 
@@ -307,6 +312,15 @@ impl Session {
         if !fresh && let Some(status) = read_report(&dir) {
             term.report(Some(status));
         }
+        let (mut draft, helpers) = match left {
+            None => (Written::none(), Helpers::none()),
+            Some(left) => {
+                let now = || descendants(&reader, &Processes::now());
+                (Written::read(&dir, left), Helpers::read(&dir, left, now))
+            }
+        };
+        draft.keep(&dir);
+        helpers.keep(&dir);
         let session = Arc::new(Session {
             id,
             label: Mutex::new(label),
@@ -330,11 +344,12 @@ impl Session {
                 partial,
                 history_cut,
                 ended: false,
-                baseline: None,
+                helpers,
                 inputs: 0,
                 told: 0,
                 last_checkpoint: last_checkpoint.unwrap_or(pos),
-                draft: Draft::default(),
+                draft,
+                last_typed: None,
                 heard_dark: colors.and_then(|colors| colors.dark),
             }),
             turn: Mutex::new(()),
@@ -554,9 +569,9 @@ impl Session {
             self.reader.advance_answered(end);
             let _ = self.keeper.input(&replies);
         }
-        if !was_ready && state.term.modes().bracketed_paste && state.baseline.is_none() {
+        if !was_ready && state.term.modes().bracketed_paste && state.helpers.pids.is_none() {
             // The program just finished starting up: what runs under it now are its helpers.
-            state.baseline = Some(self.descendant_pids());
+            state.helpers.are(self.descendant_pids(), &self.dir);
         }
         self.has_changed();
     }
@@ -611,12 +626,7 @@ impl Session {
     }
 
     fn pids_among(&self, processes: &Processes) -> Vec<i32> {
-        match self.reader.child() {
-            ChildState::Running { pid } => {
-                processes.below(pid as i32).iter().map(|p| p.pid).collect()
-            }
-            _ => Vec::new(),
-        }
+        descendants(&self.reader, processes)
     }
 
     fn status_of(&self, state: &State) -> Status {
@@ -643,7 +653,8 @@ impl Session {
             quiet_ms: 0,
             ready: false,
             bracketed_paste,
-            draft: state.draft.present(),
+            draft: state.draft.has(),
+            helpers_known: state.helpers.are_known,
             child,
         };
         if !matches!(child, ChildState::Running { .. }) || state.ended {
@@ -656,9 +667,11 @@ impl Session {
         let said = state.term.status();
         let stated = said.source != StatusSource::None && said.state != SessionState::Unknown;
         if count || !stated {
-            let baseline = state.baseline.as_deref().unwrap_or(&[]);
             let running = self.pids_among(processes.get_or_insert_with(Processes::now));
-            status.busy_children = running.iter().filter(|pid| !baseline.contains(pid)).count();
+            status.busy_children = running
+                .iter()
+                .filter(|pid| !state.helpers.has(**pid))
+                .count();
             if status.busy_children > 0 {
                 state.last_busy.set(Instant::now());
             }
@@ -765,7 +778,7 @@ impl Session {
             {
                 return Ok(());
             }
-            state.person_typed(bytes);
+            self.person_typed(&mut state, bytes);
         }
         self.has_input();
         self.host.bell.ring();
@@ -774,19 +787,74 @@ impl Session {
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock && !left() => {
                     std::thread::sleep(Duration::from_millis(20));
                 }
-                done => return done,
+                done => {
+                    if done.is_ok() {
+                        self.keep_draft();
+                    }
+                    return done;
+                }
             }
         }
     }
 
-    /// Bytes that a person typed elsewhere than in a terminal that is attached. See `input`.
-    pub fn input_of_person(&self, bytes: &[u8]) -> io::Result<()> {
-        self.lock().person_typed(bytes);
-        self.input(bytes)
+    /// That there is a draft is written down before the program gets it, and that there is none any more only after that, see
+    /// `Written::keep`: whenever this daemon dies, what the next one reads is no wrong no.
+    fn person_typed(&self, state: &mut State, bytes: &[u8]) {
+        state.person_typed(bytes);
+        if state.draft.has() == Has::Something {
+            state.draft.keep(&self.dir);
+        }
     }
 
-    pub fn has_draft(&self) -> bool {
-        self.lock().draft.present()
+    pub fn is_typed_at_now(&self) {
+        self.lock().last_typed = Some(Instant::now());
+    }
+
+    /// Whether a person has typed here so lately that they may still be at it.
+    pub fn is_typed_at(&self, within: Duration) -> bool {
+        let last = self.lock().last_typed;
+        last.is_some_and(|last| last.elapsed() < within)
+    }
+
+    /// What the daemon before this one knew and couldn't leave behind. See `Written::told`.
+    pub fn recall(&self, draft: Option<bool>, are_helpers: bool) {
+        let mut state = self.lock();
+        if let Some(draft) = draft {
+            state.draft.told(draft);
+            state.draft.keep(&self.dir);
+        }
+        if are_helpers {
+            state.helpers.told(&self.dir);
+        }
+        drop(state);
+        self.has_changed();
+    }
+
+    /// Not while there is something that the keeper hasn't taken: an Enter among it would be lost with this daemon.
+    fn keep_draft(&self) {
+        if !self.keeper.is_backed_up() {
+            self.lock().draft.keep(&self.dir);
+        }
+    }
+
+    /// Waits a moment for the keeper to have all that was typed, and says whether it does.
+    pub fn hand_over(&self, patience: Duration) -> bool {
+        self.keeper.hand_over(patience);
+        self.keep_draft();
+        !self.keeper.is_backed_up()
+    }
+
+    /// Bytes that a person typed elsewhere than in a terminal that is attached. See `input`.
+    pub fn input_of_person(&self, bytes: &[u8]) -> io::Result<()> {
+        self.is_typed_at_now();
+        self.person_typed(&mut self.lock(), bytes);
+        self.input(bytes)?;
+        self.keep_draft();
+        Ok(())
+    }
+
+    pub fn draft(&self) -> Has {
+        self.lock().draft.has()
     }
 
     /// What paints the current screen, with up to `history_lines` of what scrolled off it, and with up to
@@ -1355,10 +1423,11 @@ impl Session {
             state.draft.clear();
             // Whatever runs under the program right now was there before this prompt.
             let pids = self.descendant_pids();
-            state.baseline = Some(pids.clone());
+            state.helpers.are(pids.clone(), &self.dir);
             (state.output_seq, pids, line_at_cursor(&state.term))
         };
         self.input(b"\r")?;
+        self.keep_draft();
         let mut gone_since = None;
         let evidence = self.until(started + watch, Duration::from_millis(5), |state| {
             let status = self.status_of(state);
@@ -1595,6 +1664,13 @@ fn read_view(dir: &std::path::Path) -> Option<View> {
 const REPORT_FILE: &str = "report";
 /// The label, as text; no file is no label.
 pub const LABEL_FILE: &str = "label";
+
+fn descendants(reader: &Reader, processes: &Processes) -> Vec<i32> {
+    match reader.child() {
+        ChildState::Running { pid } => processes.below(pid as i32).iter().map(|p| p.pid).collect(),
+        _ => Vec::new(),
+    }
+}
 
 /// The name of the program that had the keeper stop, if it wasn't the daemon. The keeper writes it.
 pub const STOPPED_FILE: &str = "stopped";

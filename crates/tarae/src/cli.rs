@@ -39,7 +39,8 @@ tarae keeps terminal programs alive and lets other programs talk to them.
   tarae signal SESSION NAME      INT TERM HUP KILL …
   tarae kill SESSION             end the program; the session's last screen stays readable
   tarae rm SESSION [--force]     forget an ended session
-  tarae daemon [stop|info]       run the daemon in the foreground, stop it, or ask what runs
+  tarae daemon [stop|info]       run the daemon in the foreground, stop it, or ask what runs; `stop --when-quiet` refuses with
+                                 `busy` while a person types or something is being started or sent
 
   tarae link NAME [--while-stdin] -- COMMAND…
                                  reach the sessions of another machine, where COMMAND runs `tarae bridge`, such as
@@ -225,14 +226,23 @@ fn run(mut argv: Vec<String>) -> Result<ExitCode, String> {
                     return Ok(ExitCode::SUCCESS);
                 };
                 // One that hangs up at a question doesn't take orders from this process, or it is about to end anyway.
-                if let Err(why) = client.call("daemon.info", json!({})) {
-                    std::thread::sleep(std::time::Duration::from_millis(300));
-                    return match running()? {
-                        None => Ok(ExitCode::SUCCESS),
-                        Some(_) => Err(format!("cannot reach the daemon: {why}")),
-                    };
+                let info = match client.call("daemon.info", json!({})) {
+                    Ok(info) => info,
+                    Err(why) => {
+                        std::thread::sleep(std::time::Duration::from_millis(300));
+                        return match running()? {
+                            None => Ok(ExitCode::SUCCESS),
+                            Some(_) => Err(format!("cannot reach the daemon: {why}")),
+                        };
+                    }
+                };
+                let when_quiet = args.rest.get(1).map(String::as_str) == Some("--when-quiet");
+                // One that doesn't know the word would stop at once.
+                if when_quiet && !info.is_ok_and(|it| it.get("stops_when_quiet").is_some()) {
+                    return Err("daemon stop: this daemon is older than --when-quiet".into());
                 }
-                return finish(&whose, "daemon.stop", client.call("daemon.stop", json!({})));
+                let how = json!({"when_quiet": when_quiet});
+                return finish(&whose, "daemon.stop", client.call("daemon.stop", how));
             }
             Some("info") => {
                 if whose.0.is_some() {
